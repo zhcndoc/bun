@@ -36,7 +36,7 @@ bun update '@babel/*' '!@babel/core'
 ### 哪些内容会被保留
 
 - Bun 从不扩大范围。依赖 `foo@^1.0.0` 的软件包永远不会获得 `foo@2.x`。
-- `patchedDependencies` 中的版本只要仍在其范围内，就会保持不变。Bun 会将它们报告为 `kept name@version (patched, v1.2.3 available)`。`--latest` 和 [`bun audit fix`](/pm/cli/audit#bun-audit-fix) 会更新它们；之后请使用 [`bun patch`](/pm/patch) 重新创建补丁。
+- `patchedDependencies` 中的版本只要仍在其范围内，就会保持不变。Bun 会将它们报告为 `kept name@version (patched, v1.2.3 available)`。`--latest` 和 [`bun audit fix`](/pm/cli/audit#bun-audit-fix) 会更新它们；之后请使用 [`bun patch`](/pm/cli/patch) 重新创建补丁。
 - 如果针对某个传递依赖的软件包的注册表请求失败，该软件包会保留其锁定版本，Bun 会打印警告。针对直接依赖的请求失败则会报错。
 
 ## `--interactive`
