@@ -1,6 +1,6 @@
 ---
 title: SQL
-description: Bun 提供原生绑定，通过统一的基于 Promise 的 API 来操作 SQL 数据库，支持 PostgreSQL、MySQL 和 SQLite。
+description: Bun 提供用于 SQL 数据库的原生绑定，通过统一的 Promise API 支持 PostgreSQL、MySQL、MariaDB 和 SQLite。
 ---
 
 You write queries as tagged template literals, and the client supports connection pooling, transactions, and prepared statements.
@@ -8,44 +8,49 @@ You write queries as tagged template literals, and the client supports connectio
 ```ts title="db.ts" icon="/icons/typescript.svg"
 import { sql, SQL } from "bun";
 
-// PostgreSQL（默认）
+// PostgreSQL (default)
 const users = await sql`
   SELECT * FROM users
   WHERE active = ${true}
   LIMIT ${10}
 `;
 
-// 使用 MySQL
+// With MySQL
 const mysql = new SQL("mysql://user:pass@localhost:3306/mydb");
 const mysqlResults = await mysql`
-  SELECT * FROM users 
+  SELECT * FROM users
   WHERE active = ${true}
 `;
 
-// 使用 SQLite
+// With SQLite
 const sqlite = new SQL("sqlite://myapp.db");
 const sqliteResults = await sqlite`
-  SELECT * FROM users 
+  SELECT * FROM users
   WHERE active = ${1}
 `;
 ```
+
+<a id="features" />
 
 ### 功能特性
 
 - 带标签的模板字面量，可防止 SQL 注入
 - 事务
-- 命名参数和位置参数
+- 位置参数，以及 SQLite 中的具名参数
 - 连接池
 - `BigInt` 支持
-- SASL（SCRAM-SHA-256）、MD5 和明文身份验证
+- SASL（SCRAM-SHA-256、SCRAM-SHA-256-PLUS）、MD5 和明文身份验证
 - 连接超时
 - 将行作为数据对象、数组的数组或 Buffer 返回
 - 二进制协议支持，可提升速度
 - TLS 支持（以及身份验证模式）
 - 使用环境变量自动配置
 - PostgreSQL `LISTEN` / `NOTIFY`
+- PostgreSQL `COPY` 可使用 Web 流
 
 ---
+
+<a id="database-support" />
 
 ## 数据库支持
 
@@ -55,9 +60,9 @@ const sqliteResults = await sqlite`
 
 Bun uses PostgreSQL when:
 
-- 连接字符串不符合 SQLite 或 MySQL 格式（作为默认适配器）
-- 明确使用 `postgres://` 或 `postgresql://` 协议的连接字符串
-- 无连接字符串，但环境变量指向 PostgreSQL
+- 连接字符串采用 `postgres://` 或 `postgresql://` 协议
+- 连接字符串不含协议，例如 `localhost:5432/mydb`
+- 没有传入连接字符串，也没有环境变量选择其他适配器
 
 ```ts title="db.ts" icon="/icons/typescript.svg"
 import { sql } from "bun";
@@ -69,18 +74,23 @@ const pg = new SQL("postgres://user:pass@localhost:5432/mydb");
 await pg`SELECT ...`;
 ```
 
-### MySQL
+<a id="mysql-and-mariadb" />
 
-MySQL 内置于 `Bun.SQL` 中，使用相同的标签模板字面量接口，并兼容 MySQL 5.7+ 和 MySQL 8.0+：
+### MySQL 和 MariaDB
+
+MySQL 支持内置于 `Bun.SQL`，采用相同的标签模板字面量接口，兼容 MySQL 5.7+、MySQL 8.0+ 和 MariaDB：
 
 ```ts title="db.ts" icon="/icons/typescript.svg"
 import { SQL } from "bun";
 
-// MySQL 连接
+// MySQL connection
 const mysql = new SQL("mysql://user:password@localhost:3306/database");
-const mysql2 = new SQL("mysql2://user:password@localhost:3306/database"); // mysql2 协议同样支持
+const mysql2 = new SQL("mysql2://user:password@localhost:3306/database"); // mysql2 protocol also works
 
-// 使用选项对象
+// MariaDB connection
+const mariadb = new SQL("mariadb://user:password@localhost:3306/database");
+
+// Using options object
 const mysql3 = new SQL({
   adapter: "mysql",
   hostname: "localhost",
@@ -90,16 +100,16 @@ const mysql3 = new SQL({
   password: "secretpass",
 });
 
-// 支持参数 — 会自动使用预处理语句
+// Works with parameters - automatically uses prepared statements
 const users = await mysql`SELECT * FROM users WHERE id = ${userId}`;
 
-// 事务和 PostgreSQL 使用方法相同
+// Transactions work the same as PostgreSQL
 await mysql.begin(async tx => {
   await tx`INSERT INTO users (name) VALUES (${"Alice"})`;
   await tx`UPDATE accounts SET balance = balance - 100 WHERE user_id = ${userId}`;
 });
 
-// 批量插入
+// Bulk inserts
 const newUsers = [
   { name: "Alice", email: "alice@example.com" },
   { name: "Bob", email: "bob@example.com" },
@@ -107,22 +117,29 @@ const newUsers = [
 await mysql`INSERT INTO users ${mysql(newUsers)}`;
 ```
 
+`mariadb://` 和 `adapter: "mariadb"` 使用与 MySQL 相同的驱动程序。对于 MySQL 读取的 `MYSQL_*` 环境变量，MariaDB 对应读取 `MARIADB_*`。
+
+URL 和选项均未指定数据库时，Bun 不会选择数据库。`SELECT DATABASE()` 返回 `NULL`，表名需要 `database.` 前缀。
+
 <Accordion title="MySQL 连接字符串格式">
 
 MySQL 支持多种 URL 格式作为连接字符串：
 
 ```ts
-// 标准 mysql:// 协议
+// Standard mysql:// protocol
 new SQL("mysql://user:pass@localhost:3306/database");
-new SQL("mysql://user:pass@localhost/database"); // 默认端口 3306
+new SQL("mysql://user:pass@localhost/database"); // Default port 3306
 
-// mysql2:// 协议（兼容 mysql2 npm 包）
+// mysql2:// protocol (compatibility with mysql2 npm package)
 new SQL("mysql2://user:pass@localhost:3306/database");
 
-// 含查询参数
+// mariadb:// protocol
+new SQL("mariadb://user:pass@localhost:3306/database");
+
+// With query parameters
 new SQL("mysql://user:pass@localhost/db?ssl=true");
 
-// Unix 套接字连接
+// Unix socket connection
 new SQL("mysql://user:pass@/database?socket=/var/run/mysqld/mysqld.sock");
 ```
 
@@ -144,7 +161,9 @@ MySQL 数据库支持：
 
 <Accordion title="MySQL 8 在明文 TCP 上进行身份验证（allowPublicKeyRetrieval）">
 
-MySQL 8 账户默认使用 `caching_sha2_password` 插件。用户的首次连接需要完整身份验证：在未加密的连接上，客户端必须下载服务器的 RSA 公钥来加密密码。Bun 默认拒绝这样做（与 mysql2 和 Connector/J 的默认设置相同），因为网络路径上的攻击者可能替换自己的密钥并获取密码。连接会失败，并显示 `ERR_MYSQL_PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`。
+MySQL 8 账户默认使用 `caching_sha2_password` 插件。用户首次连接时需要完整认证。如果连接未加密，客户端必须下载服务器的 RSA 公钥来加密密码。Bun 默认拒绝自动下载公钥，与 MariaDB 连接器和 Connector/J 的默认设置一致，因为网络路径上的公钥若遭到替换，密码可能泄露。连接会以 `ERR_MYSQL_PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` 失败。`sha256_password` 账户在每次连接时都需要该密钥。
+
+通过 Unix 套接字连接时，`caching_sha2_password` 不需要公钥。`sha256_password` 仍然需要。
 
 请使用 TLS 连接；如果你信任网络环境（例如本地开发数据库），也可以显式选择启用：
 
@@ -168,20 +187,20 @@ SQLite 内置于 `Bun.SQL` 中，使用相同的标签模板字面量接口：
 ```ts
 import { SQL } from "bun";
 
-// 内存数据库
+// In-memory database
 const memory = new SQL(":memory:");
 const memory2 = new SQL("sqlite://:memory:");
 
-// 文件数据库
+// File-based database
 const sql1 = new SQL("sqlite://myapp.db");
 
-// 使用选项对象
+// Using options object. `filename` selects SQLite, so `adapter` is optional
 const sql2 = new SQL({
   adapter: "sqlite",
   filename: "./data/app.db",
 });
 
-// 简单文件名必须明确告知适配器
+// A connection string that is a plain filename needs the adapter
 const sql3 = new SQL("myapp.db", { adapter: "sqlite" });
 ```
 
@@ -215,7 +234,7 @@ new SQL("sqlite://data.db?mode=rwc"); // 读写并允许创建（默认）
 ```
 
     <Note>
-    简单文件名（如 `"myapp.db"`）必须显式设置 `{ adapter: "sqlite" }`，以避免和 PostgreSQL 混淆。
+    缺少协议的连接字符串（如 `"myapp.db"`）需要设置 `{ adapter: "sqlite" }`，因为 Bun 会将它当作 PostgreSQL 主机读取。在这种情况下，从第一个 `?` 开始同样属于查询字符串。`"data.db?mode=ro"` 会以只读方式打开 `data.db`。
     </Note>
 
 </Accordion>
@@ -240,13 +259,19 @@ const sql = new SQL({
 });
 ```
 
-Bun parses query parameters in the URL to set these options:
+`readwrite: false` 等同于 `readonly: true`。只读数据库会忽略 `create` 和 `readwrite`。对于可写数据库，如果文件不存在，则 Bun 会新建文件，除非把 `create` 设为 `false`。
+
+Bun 从 URL 读取 `mode` 并设置这些选项。显式传入的选项优先于 `mode`。
 
 - `?mode=ro` → `readonly: true`
 - `?mode=rw` → `readonly: false, create: false`
 - `?mode=rwc` → `readonly: false, create: true`（默认）
+- `?mode=memory` 不起作用。若要使用内存数据库，请使用 `:memory:`
+- 其他 `mode` 值都会抛出异常
 
 </Accordion>
+
+<a id="inserting-data" />
 
 ## 插入数据
 
@@ -255,14 +280,14 @@ Bun parses query parameters in the URL to set these options:
 ```ts
 import { sql } from "bun";
 
-// 基础插入，直接传值
+// Basic insert with direct values
 const [user] = await sql`
-  INSERT INTO users (name, email) 
+  INSERT INTO users (name, email)
   VALUES (${name}, ${email})
   RETURNING *
 `;
 
-// 使用对象辅助，语法更简洁
+// Using object helper for cleaner syntax
 const userData = {
   name: "Alice",
   email: "alice@example.com",
@@ -272,8 +297,10 @@ const [newUser] = await sql`
   INSERT INTO users ${sql(userData)}
   RETURNING *
 `;
-// 展开为：INSERT INTO users (name, email) VALUES ('Alice', 'alice@example.com')
+// Expands to: INSERT INTO users ("name", "email") VALUES ($1, $2)
 ```
+
+<a id="bulk-insert" />
 
 ### 批量插入
 
@@ -289,9 +316,19 @@ const users = [
 await sql`INSERT INTO users ${sql(users)}`;
 ```
 
+列对应第一行的键。Bun 会忽略只在后续行出现的键，相应列会在每一行使用默认值。若后续某行缺少某个键，或者值为 `undefined`，该行此列为 `NULL`。如果某列在每行都是 `undefined`，Bun 会省略该列，使其采用默认值，除非设置了 [`transform.undefined`](#column-name-transforms)。
+
+值也可以是 SQL 片段：
+
+```ts
+await sql`INSERT INTO users ${sql({ name: "Alice", created_at: sql`now()` })}`;
+```
+
+<a id="picking-columns-to-insert" />
+
 ### 选择插入列
 
-使用 `sql(object, ...string)` 选择要插入的列。每一列都必须在对象中定义。
+用 `sql(object, ...string)` 选择要插入的列。
 
 ```ts
 const user = {
@@ -304,7 +341,61 @@ await sql`INSERT INTO users ${sql(user, "name", "email")}`;
 // 仅插入 name 和 email 列，其余字段忽略
 ```
 
+<a id="parameter-types" />
+
+### 参数类型
+
+Bun 根据参数的 JavaScript 类型执行转换。对于 PostgreSQL，还会考虑服务端预期的参数类型。
+
+| JavaScript 值 | PostgreSQL | MySQL / MariaDB | SQLite |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------------------------------------------------------------ |
+| `Date` | 对于 `timestamp` 和 `timestamptz`，使用该时间点。对于 `date`、`time`、`text`，使用 ISO 8601 文本 | UTC 时间的 `DATETIME` | 不支持。请传入 `date.toISOString()` 或 `date.getTime()` |
+| 普通对象 | JSON | JSON | 不支持。请传入 `sql.json(value)` |
+| `Array` | 内置数组类型使用 `{1,2}` 等数组字面量。`json` 和 `jsonb` 使用 JSON。其他类型使用 `String(value)`，例如 `1,2` | JSON | 不支持。请传入 `sql.json(value)` |
+| `Int32Array` | 与由其中数值组成的 `Array` 一样。对于 `bytea`，使用其字节 | 其字节 | 保存其字节的 `BLOB` |
+| `Buffer`、`ArrayBuffer`、`DataView` 和其他类型化数组 | `bytea` | 二进制数据 | `BLOB` |
+| `string` | `json` 和 `jsonb` 使用 JSON 字符串。其他类型按原样传输 | 按原样传输 | `TEXT` |
+| `null`, `undefined`                                          | `NULL`                                                                                                                                        | `NULL`            | `NULL`                                                       |
+
+数值参阅[数字与 BigInt](#numbers-and-bigint)，`Date` 参阅[日期和时区](#dates-and-time-zones)。
+
+在 PostgreSQL 预期数组的所有位置都可以使用 JavaScript 数组：
+
+```ts
+await sql`SELECT * FROM users WHERE id = ANY(${[1, 2, 3]})`;
+await sql`INSERT INTO posts ${sql({ title: "Hello", tags: ["bun", "sql"] })}`; // tags text[]
+```
+
+对于枚举等用户自定义类型的数组，以及 `Float32Array`、`Float64Array` 或 `BigInt64Array`，请使用 [`sql.array`](#sql-array-helper)，因为 Bun 无法判断前者属于数组类型：
+
+```ts
+await sql`INSERT INTO people ${sql({ name: "Alice", moods: sql.array(["ok", "happy"], "mood") })}`; // moods mood[]
+await sql`INSERT INTO samples (points) VALUES (${sql.array(new Float32Array([1.5, 2.5]))})`; // points float4[]
+```
+
+### `sql.json`
+
+PostgreSQL 会将 `json` 或 `jsonb` 列中的字符串保存为 JSON 字符串。请传入对象本身，无需使用 `JSON.stringify(object)`：
+
+```ts
+await sql`INSERT INTO settings (data) VALUES (${{ theme: "dark" }})`; // {"theme": "dark"}
+await sql`INSERT INTO settings (data) VALUES (${"dark"})`; // "dark"
+await sql`INSERT INTO settings (data) VALUES (${'{"theme":"dark"}'})`; // "{\"theme\":\"dark\"}", a string
+```
+
+`sql.json(value)` 可以在所有适配器中将任意值存为 JSON。适用于数字、布尔值或 `null`：
+
+```ts
+await sql`INSERT INTO settings (data) VALUES (${sql.json(42)})`; // 42
+await sql`INSERT INTO settings (data) VALUES (${sql.json(null)})`; // JSON null. A bare null is SQL NULL
+await sql`INSERT INTO settings (data) VALUES (${sql.json("dark")})`; // "dark"
+```
+
+MySQL、MariaDB、SQLite 和设有 [`prepare: false`](#prepared-statements) 的 PostgreSQL 会按原样发送字符串，因此字符串必须已经是 JSON 文本。这种情况下 `${"dark"}` 不是 JSON，而 `${sql.json("dark")}` 会存储 `"dark"`。
+
 ---
+
+<a id="query-results" />
 
 ## 查询结果
 
@@ -339,15 +430,127 @@ const rows = await sql`SELECT * FROM users`.raw();
 console.log(rows); // [[Buffer, Buffer], [Buffer, Buffer], [Buffer, Buffer]]
 ```
 
+- 在 PostgreSQL 上，各个 `Buffer` 保存服务器发来的字节。预处理查询会以 PostgreSQL 的二进制格式接收 `bool`、`int4`、`float4`、`float8`、`numeric`、`bytea`、`time`、`timestamp`、`timestamptz`、`int4[]` 与 `float4[]`，所以 `bytea` 列对应其字节。其他类型都是文本。无参数查询首次运行，以及使用 `.simple()` 或 `prepare: false` 时，所有类型均以文本返回。
+- 在 MySQL 上，各个 `Buffer` 保存服务器发来的字节。预处理查询得到二进制格式，`.simple()` 查询得到文本格式。
+- SQLite 返回 `Uint8Array` 对象。
+
+请在查询启动之前调用 `.raw()`，也就是在 `await`、`.then()` 或 `.execute()` 之前。否则 Bun 可能已经为 PostgreSQL 指定了要解码的格式。此时 `numeric` 和 `time` 以文本返回，`int2[]` 和 `float8[]` 以二进制返回。在 SQLite 中，`.execute()` 返回时查询已执行，所以之后调用 `.raw()` 或 `.values()` 不起作用。
+
+<a id="result-metadata" />
+
+### 结果元数据
+
+查询返回的数组另有六个属性。`console.log`、`Object.keys` 和展开操作会在各行旁边列出 `count`、`command`、`lastInsertRowid` 和 `affectedRows`。`columns` 和 `statement` 不可枚举，`JSON.stringify` 只读取各行。
+
+| 属性 | 含义 | PostgreSQL | MySQL / MariaDB | SQLite |
+| ----------------- | -------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `count` | 返回的行数，若语句不返回行则为写入的行数 | 数字 | 数字 | 数字 |
+| `affectedRows` | 写入的行数。无写入的语句返回 `0` | 数字 | 数字 | 数字 |
+| `lastInsertRowid` | `INSERT` 生成的键 | `null`。使用 `RETURNING` 获取 | 语句生成的第一个 `AUTO_INCREMENT` 值，没有则为 `0` | 插入的最后一行的 `rowid`。仅读取的语句返回 `null` |
+| `command` | 语句类型 | 命令标签，例如 `"INSERT"` 或 `"CREATE TABLE"` | `null` | 第一个关键字，例如 `"INSERT"` 或 `"CREATE"` |
+| `columns` | 结果的[列](#column-metadata) | 数组 | 数组 | `null` |
+| `statement` | 语句文本、参数类型及结果列 | `{ string, types, columns }` | `{ string, types, columns }` | `null` |
+
+```ts
+const result = await sql`UPDATE users SET active = ${false} WHERE age < ${18}`;
+console.log(result.count); // rows updated, on every adapter
+```
+
+- 包含多条语句的查询会得到普通的结果数组。每个内层数组都带有自己的元数据。
+- PostgreSQL 将 `CREATE TABLE AS`，以及包含写入型 CTE 的 `SELECT` 都标记为 `SELECT`。这些语句的 `affectedRows` 为 `0`。
+- MariaDB 将 `INSERT ... RETURNING` 报告为结果集：行数位于 `count` 中，`affectedRows` 为 `0`。
+
+<a id="column-metadata" />
+
+### 列元数据
+
+在 PostgreSQL 与 MySQL 中，`result.columns` 按服务器报告的信息描述每一列。可通过 `type` 区分转换为相同 JavaScript 值的列，例如 `jsonb` 和 `text[]`。
+
+```ts
+const result = await sql`SELECT id, tags, data FROM posts WHERE id = ${1}`;
+
+result.columns;
+// [
+//   { name: "id", type: 23, table: 16388, number: 1 }, // int4
+//   { name: "tags", type: 1009, table: 16388, number: 2 }, // text[]
+//   { name: "data", type: 3802, table: 16388, number: 3 }, // jsonb
+// ]
+
+result.statement.string; // the text that Bun sent, with $1 for the parameter
+result.statement.types; // [23], the parameter types that the server reported
+```
+
+| 字段 | PostgreSQL | MySQL / MariaDB |
+| ----------------- | -------------------------------------------------------- | -------------------------------------------------------------------- |
+| `name` | 列名 | 列名 |
+| `type` | 类型 OID，例如 `23` 的 OID 是 `int4` | 协议类型码，例如 `INT` 的类型码是 `3`，`JSON` 的类型码是 `245` |
+| `table` | 表的 OID。表达式为 `0` | 表名，或查询中的表别名。表达式为 `""` |
+| `number` | 列在表中的编号。表达式为 `0` | |
+| `length`、`flags` | | 采用服务器发送的值 |
+
+- 没有结果行时，结果仍带有 `columns`。使用 `.values()` 或 `.raw()` 时也有此属性。不返回结果行的语句，例如普通 `[]`，其属性值为 `INSERT`。
+- `columns` 会列出每一列，包括行对象无法同时保存的重名列。
+- 同一条预处理语句的多次执行会共用一个 `statement` 对象，因此请将其视为只读。
+
 ---
+
+<a id="column-name-transforms" />
+
+## 列名转换
+
+`transform` 选项在数据库的命名风格和代码的命名风格之间转换列名。`SQL.camel`、`SQL.pascal` 和 `SQL.kebab` 是针对数据库采用 `snake_case` 命名的预设，在各个适配器上都可使用。
+
+```ts
+import { SQL } from "bun";
+
+const sql = new SQL({ transform: SQL.camel });
+
+await sql`INSERT INTO users ${sql({ firstName: "Alice", createdAt: new Date() })}`;
+// INSERT INTO users ("first_name", "created_at") VALUES ($1, $2)
+
+const [user] = await sql`SELECT first_name, created_at FROM users`;
+console.log(user.firstName, user.createdAt);
+```
+
+| 预设 | `user_id` 在代码中的名称 | 仅用于结果 | 仅用于辅助函数 |
+| ------------ | ---------------------- | -------------- | ---------------- |
+| `SQL.camel`  | `userId`               | `SQL.toCamel`  | `SQL.fromCamel`  |
+| `SQL.pascal` | `UserId`               | `SQL.toPascal` | `SQL.fromPascal` |
+| `SQL.kebab`  | `user-id`              | `SQL.toKebab`  | `SQL.fromKebab`  |
+
+如果需要自定义规则，请传入函数：
+
+```ts
+const sql = new SQL({
+  transform: {
+    column: {
+      from: name => name.toLowerCase(), // a name that comes from the database
+      to: name => name.toUpperCase(), // a name that goes to the database
+    },
+    undefined: null, // the value that Bun sends for `undefined`
+  },
+});
+```
+
+- `column.from` 会重命名行对象的键以及 [`result.columns`](#column-metadata) 中各条目的 `name`。给 `column` 传入函数时，它会作为 `from` 使用。
+- `column.to` 会重命名 `sql(object)` 的键、在 `sql(object, "a", "b")` 中选择的列，以及每个 `sql("name")`（包括其中的表名）所对应的名称。
+- Bun 对一条语句中的每个列只调用一次 `from`，不会按行调用。因此，每次都需要返回相同的名称。
+- Bun 未提供 postgres.js 中的 `transform.value` 或 `transform.row`，因此预设不会重命名 `json` 和 `jsonb` 值内部的键。
+- 如果设置 `transform.undefined`，所有 `undefined` 参数会被替换为指定的值，插入和更新辅助函数也不会省略列。未设置时，`undefined` 对应 `NULL`。
+
+---
+
+<a id="sql-fragments" />
 
 ## SQL 片段
 
 Bun 可以根据运行时条件动态构建查询，同时避免 SQL 注入风险。
 
+<a id="dynamic-table-names" />
+
 ### 动态表名
 
-要动态引用表或模式，请使用 `sql()` 辅助函数，它会对其进行转义：
+要动态引用表、schema 或列，请使用 `sql()` 辅助函数，它会将名称作为标识符加引号：
 
 ```ts
 // 安全动态引用表名
@@ -357,12 +560,18 @@ await sql`SELECT * FROM ${sql("users")}`;
 await sql`SELECT * FROM ${sql("public.users")}`;
 ```
 
+点号用于分隔 schema、表和列，Bun 会分别引用每部分。`sql("public.users")` 会变为 `"public"."users"`，MySQL 上则为 `` `public`.`users` ``。
+
+对标识符加引号可以防止 SQL 注入，却不会限制名称可以访问哪张表或哪一列。用户提供的名称必须对照允许列表检查。
+
+<a id="conditional-queries" />
+
 ### 条件查询
 
 使用 `sql()` 辅助函数构建包含条件子句的查询：
 
 ```ts
-// 可选 WHERE 子句
+// Optional WHERE clauses
 const filterAge = true;
 const minAge = 21;
 const ageFilter = sql`AND age > ${minAge}`;
@@ -371,17 +580,25 @@ await sql`
   WHERE active = ${true}
   ${filterAge ? ageFilter : sql``}
 `;
+
+// Bun joins an array of fragments with spaces
+const filters = [sql`AND age > ${minAge}`, sql`AND name LIKE ${"A%"}`];
+await sql`SELECT * FROM users WHERE active = ${true} ${filters}`;
 ```
+
+<a id="dynamic-columns-in-updates" />
 
 ### 更新时动态列
 
-Use `sql(object, ...string)` to pick which columns to update. Each column must be defined on the object. If you don't list any columns, Bun uses all keys on the object.
+用 `sql(object, ...string)` 挑选要更新的列。如果不列出列，Bun 就使用对象中的所有键。值为 `undefined` 的列会跳过，除非设置 [`transform.undefined`](#column-name-transforms)。
 
 ```ts
 await sql`UPDATE users SET ${sql(user, "name", "email")} WHERE id = ${user.id}`;
 // 使用对象所有键更新
 await sql`UPDATE users SET ${sql(user)} WHERE id = ${user.id}`;
 ```
+
+<a id="dynamic-values-and-where-in" />
 
 ### 动态值和 `WHERE IN`
 
@@ -398,21 +615,36 @@ const users = [
 await sql`SELECT * FROM users WHERE id IN ${sql(users, "id")}`;
 ```
 
+空列表不会匹配任何行。在 PostgreSQL 和 MySQL 上，它会变成 `IN (NULL)`，因此使用空列表的 `NOT IN` 也不会匹配任何行。在 SQLite 上，它会变成 `IN ()`，而 `NOT IN ()` 会匹配每一行。
+
+<a id="sql-array-helper" />
+
 ### `sql.array` 辅助
 
-`sql.array` 用于将 JS 数组转换为 PostgreSQL 数组字面量：
+`sql.array` 辅助函数将 JavaScript 数组作为一个 PostgreSQL 数组参数绑定：
 
 ```ts
-// PostgreSQL 数组字面量
+// PostgreSQL infers text[] from the column
 await sql`INSERT INTO tags (items) VALUES (${sql.array(["red", "blue", "green"])})`;
-// 生成：INSERT INTO tags (items) VALUES (ARRAY['red', 'blue', 'green'])
 
-// 也适用于数值数组
-await sql`SELECT * FROM products WHERE ids = ANY(${sql.array([1, 2, 3])})`;
-// 生成：SELECT * FROM products WHERE ids = ANY(ARRAY[1, 2, 3])
+// PostgreSQL infers the element type from the compared column
+await sql`SELECT * FROM products WHERE id = ANY(${sql.array([1, 2, 3])})`;
+
+// Pass the element type when the query gives PostgreSQL no context
+await sql`SELECT ${sql.array([1, 2, 3], "INT")} AS ids`;
+// Sends: SELECT $1::INT[] AS ids
 ```
 
-<Note>`sql.array` 仅支持 PostgreSQL，多维数组和 NULL 元素可能暂不支持。</Note>
+`null` 元素表示 SQL `NULL`，嵌套数组则会生成多维数组。
+
+对于 `json[]` 或 `jsonb[]` 列，请传入 `"JSON"` 或 `"JSONB"`，让 Bun 将每个元素编码为 JSON。此时 `null` 对应 JSON 值 `null`，而 `undefined` 对应 SQL `NULL`。嵌套数组仍视为一个维度。若要将 JSON 数组只存成一个元素，请用 [`sql.json`](#sql-json) 将它包裹：
+
+```ts
+await sql`INSERT INTO events (payloads) VALUES (${sql.array([{ a: 1 }, null, sql.json([1, 2])], "JSONB")})`;
+// three elements: {"a": 1}, null and [1, 2]
+```
+
+<Note>`sql.array` 只支持 PostgreSQL。</Note>
 
 ---
 
@@ -434,6 +666,14 @@ await sql`
 
 简单查询不能使用参数（`${value}`）。如果需要使用参数，请将查询拆分为多个独立语句。
 
+这些规则适用于包含多条语句的所有字符串，包括通过 `sql.file` 和 `sql.unsafe` 执行的字符串：
+
+- 在 PostgreSQL 和 MySQL 上，查询会兑现为结果数组，每条语句对应一项。
+- 在 SQLite 上，各条语句都会运行，但查询只返回一个结果。若第一条语句返回行，结果保存第一条语句的行。否则 `count` 为所有语句所更改的总行数。只有第一条语句可以带参数。遇到后续任何带参数的语句时会拒绝，其行为与其他语句执行失败相同。
+- 只有 PostgreSQL 会把整个字符串作为一个隐式事务执行。在 MySQL 和 SQLite 上，失败前的语句仍已生效。如果需要全有或全无，请用 [`sql.begin`](#transactions) 包裹调用。
+
+<a id="queries-in-files" />
+
 ### 文件查询
 
 `sql.file` 从文件中读取查询并执行。如果文件使用 `$1` 和 `$2` 之类的占位符，可以向查询传递参数。不传递参数时，文件可以包含多个命令。
@@ -442,7 +682,11 @@ await sql`
 const result = await sql.file("query.sql", [1, 2, 3]);
 ```
 
+`sql.file` 与其他查询一样会返回惰性查询，Bun 会在等待查询时读取文件。
+
 使用 SQLite 适配器时，参数也可以是命名参数对象（`:name`、`$name` 或 `@name` 占位符），形式与下文 `sql.unsafe` 接受的对象相同。
+
+<a id="unsafe-queries" />
 
 ### 不安全查询
 
@@ -459,149 +703,255 @@ const result = await sql.unsafe(`
 const result = await sql.unsafe("SELECT " + dangerous + " FROM users WHERE id = $1", [id]);
 ```
 
-使用 SQLite 适配器时，参数也可以是使用 `:name`、`$name` 或 `@name` 占位符的命名参数对象。对象键会保留前缀（`{ ":id": 1 }`），除非连接设置了 `strict: true`，此时允许使用不带前缀的键：
+字符串会原样发送给数据库，所以 `sql.unsafe` 和 `sql.file` 使用数据库自身的占位符：
+
+| 适配器 | 占位符 |
+| --------------- | ------------------------------------------ |
+| PostgreSQL | `$1`、`$2` |
+| MySQL / MariaDB | `?` |
+| SQLite | `?`、`?1`、`$1`、`:name`、`$name`、`@name` |
+
+请用数组传入位置参数。Bun 会在调用时复制数组，因此以后修改数组不会影响查询。
+
+使用 SQLite 适配器时，参数也可为具名参数对象。键可以带前缀也可以不带，例如 `{ ":id": 1 }` 或 `{ id: 1 }`。没有对应键的参数会变成 `NULL`，若连接设置了 `strict: true`，则会报错。
 
 ```ts
-const sql = new SQL({ adapter: "sqlite", filename: "myapp.db", strict: true });
+const sql = new SQL({ adapter: "sqlite", filename: "myapp.db" });
 const result = await sql.unsafe("SELECT * FROM users WHERE id = :id", { id: 1 });
 ```
 
-### 执行和取消查询
-
-查询是惰性的：只有在使用 `await` 或通过 `.execute()` 运行时才会开始执行。
-要取消正在运行的查询，请在查询对象上调用 `cancel()`。
+可以将 `sql.unsafe` 嵌入标签模板，Bun 会原样追加其中的 SQL 文本。在 PostgreSQL 中，带参数的嵌套 `sql.unsafe` 不能跟在其他参数之后，因为嵌套文本中的 `$1` 指整个查询的第一个参数。此类查询会以 `SyntaxError` 拒绝。带值的条件应使用 `sql` 片段：
 
 ```ts
-const query = sql`SELECT * FROM users`.execute();
+await sql`SELECT * FROM users WHERE active = ${true} ORDER BY ${sql.unsafe("name DESC")}`;
+await sql`SELECT * FROM users WHERE active = ${true} AND ${sql`age > ${21}`}`;
+```
+
+<a id="execute-and-cancelling-queries" />
+
+### 执行和取消查询
+
+查询是惰性的，只有在等待它或调用 `.execute()` 时才会开始执行。
+
+查询会在调用 `.then()`、`.catch()`、`.finally()` 或 `.execute()` 时启动。`await query` 会调用 `.then()`。始终未等待或执行的查询不会运行。查询在连接中运行期间，`query.active` 会是 `true`。
+
+Bun 也会延后读取参数。它保留对每个插入值的引用，在实际发送查询时才序列化，而不是在标签模板求值时处理。请等查询完成后再修改 `TypedArray`、`Buffer`、`ArrayBuffer`、`Date` 或 `sql(object)` 的值。如果需要立即复用缓冲区，请传入副本：`typedArray.slice()`、`Buffer.from(buffer)` 或 `arrayBuffer.slice(0)`。`subarray()` 和 `Buffer#slice()` 返回的是同一内存的视图。
+
+```ts
+const bytes = new Uint8Array([1, 2, 3, 4]);
+const query = sql`INSERT INTO files (data) VALUES (${bytes})`;
+bytes.fill(0); // the query hasn't read `bytes` yet
+await query; // stores 00000000, not 01020304
+```
+
+要取消查询，请在查询对象上调用 `cancel()`。
+
+```ts
+const query = sql`SELECT pg_sleep(30)`.execute();
 setTimeout(() => query.cancel(), 100);
-await query;
+await query; // rejects: canceling statement due to user request
+```
+
+`cancel()` 的行为取决于查询进度：
+
+| 查询状态 | PostgreSQL | MySQL / MariaDB |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| Bun 尚未发送 | 不会运行，以 `ERR_POSTGRES_QUERY_CANCELLED` 拒绝 | 不会运行，以 `ERR_MYSQL_QUERY_CANCELLED` 拒绝 |
+| 服务器正在执行，且之后未发送其他查询 | Bun 要求服务器停止该查询。查询使用服务器的错误 `ERR_POSTGRES_SERVER_ERROR`（`errno` 为 `"57014"`）拒绝 | 继续执行至结束，并以查询结果确定状态 |
+| Bun 在仍运行的查询后发送了它，或之后又发送了其他查询 | 以 `ERR_POSTGRES_QUERY_CANCELLED` 拒绝。由于服务器仍可能运行它，错误中会带有 `hint` | 继续执行至结束，并以查询结果确定状态 |
+
+- 调用 `cancel()` 后，无论哪种情况，`query.cancelled` 都是 `true`。
+- PostgreSQL 仅通过另一条连接接收取消请求，因此 Bun 会用相同的 TLS 设置打开另一条连接。如果查询在取消请求到达之前结束，就按通常方式兑现。
+- 取消请求会停止抵达时该连接正在执行的查询，因此如果 Bun 已在同一连接上发送其他仍在等待结果的查询，就不会发送取消请求。若无法递送取消请求，查询将按表中最后一行的方式拒绝。
+- 没有 `hint` 的 `ERR_POSTGRES_QUERY_CANCELLED` 错误表示查询从未到达服务器，因此可以安全重试。
+- SQLite 会在启动查询的调用中执行查询。`cancel()` 只能停止尚未启动的查询，错误码为 `ERR_SQLITE_QUERY_CANCELLED`。
+
+<a id="unhandled-rejections" />
+
+### 未处理的拒绝
+
+`.then()` 和 `.catch()` 会像其他异步方法一样返回 Promise。如果没有处理拒绝，Bun 会报告未处理的拒绝，并结束进程，除非监听了 [`unhandledRejection`](https://nodejs.org/api/process.html#event-unhandledrejection)。`.finally()` 回调抛出的异常也一样。
+
+仅通过 `.execute()` 或 `.finally()` 启动、但未等待的查询是例外。在以下情况下，不会报告查询本身的失败，错误会丢失：
+
+- 查询已获得连接，但服务器拒绝了它，或连接已中断。
+- 查询在等待连接时，`close({ timeout: 0 })` 关闭了连接池。
+- 在启动查询前调用了 `.cancel()`。
+- 查询保留的连接已释放，或其事务或保存点已经结束。
+
+调用 `.execute()` 之后，Bun 在以下情况下仍会报告失败：
+
+- 无法连接，例如没有服务监听、登录失败或连接超时。
+- 连接池已经关闭。
+- 查询等待连接期间，超时大于 0 的 `close({ timeout })` 已到时。
+- 在查询等待连接期间调用了 `.cancel()`。
+- 无法构建查询或读取 `sql.file()` 指定的文件。
+- 适配器为 SQLite 且查询在事务外运行。
+
+对于启动后不等待的查询，请添加 `.catch()`：
+
+```ts
+sql`UPDATE stats SET hits = hits + 1`.catch(err => console.error(err));
+```
+
+<a id="when-bun-reads-parameters" />
+
+### Bun 读取参数的时机
+
+Bun 在发送查询时读取标签模板的参数，因此模板求值时并不会立即读取。在查询完成前，请勿改动 `Buffer`、`TypedArray`、`Date` 或对象，或者传入副本。
+
+```ts
+const bytes = new Uint8Array([1, 2, 3, 4]);
+const query = sql`INSERT INTO files (data) VALUES (${bytes})`;
+bytes.fill(0); // the query has not read `bytes` yet
+await query; // stores 00000000, not 01020304
 ```
 
 ---
 
+<a id="database-environment-variables" />
+
 ## 数据库环境变量
 
-你可以使用环境变量配置 `sql` 连接参数。客户端会按照优先级顺序检查这些变量，并根据连接字符串的格式检测数据库类型。
+`Bun.sql` 和 `new SQL()` 会从环境变量中读取连接配置。
+
+<a id="precedence" />
+
+### 优先顺序
+
+Bun 对每项设置采用以下首个有值的来源：
+
+1. 显式选项，例如 `new SQL({ hostname: "db" })` 或 `new SQL(url, options)` 的第二个实参
+2. 直接传入的连接 URL，包括查询字符串
+3. 环境中的连接 URL，例如 `DATABASE_URL`
+4. 单项的环境变量，例如 `PGHOST` 或 `MYSQL_USER`
+5. 默认值
+
+数据库名称例外，`PGDATABASE`、`MYSQL_DATABASE` 和 `MARIADB_DATABASE` 优先于 URL 中的数据库名称。
+
+选项对象可以改变环境中 URL 的某个字段。URL 的其余部分仍然适用，包括用户名、密码和 `sslmode`：
+
+```ts
+// DATABASE_URL=postgres://app:secret@primary.internal:6543/shop?sslmode=verify-full
+const replica = new SQL({ hostname: "replica.internal" });
+// replica.internal:6543, user app, database shop, sslmode=verify-full
+```
+
+第一个实参是连接字符串时，Bun 不会从环境读取 URL。如果传入 `url` 选项，只会用变量名决定部分选项。例如，当 `url` 不含协议时，`MYSQL_URL` 会选择 MySQL，而 `TLS_*` 变量会要求 `sslmode=require`。
+
+<a id="automatic-database-detection" />
 
 ### 自动数据库检测
 
-当你不带参数使用 `Bun.sql()`，或使用带连接字符串的 `new SQL()` 时，Bun 会根据 URL 格式检测适配器：
+Bun 根据连接字符串检测适配器：
 
-#### MySQL 自动检测
+| 连接字符串 | 适配器 |
+| ---------------------------------------------------------------------- | ---------- |
+| `postgres://`、`postgresql://` 或不带协议（`localhost:5432/mydb`） | PostgreSQL |
+| `mysql://`、`mysql2://` | MySQL |
+| `mariadb://` | MariaDB |
+| `sqlite://`、`sqlite:`、`file://`、`file:`、`:memory:` | SQLite |
 
-Bun selects MySQL when the connection string matches these patterns:
-
-- `mysql://...` — MySQL 协议
-- `mysql2://...` — MySQL2 协议（兼容别名）
-
-```ts
-// 以下均自动使用 MySQL（无需指定适配器）
-const sql1 = new SQL("mysql://user:pass@localhost/mydb");
-const sql2 = new SQL("mysql2://user:pass@localhost:3306/mydb");
-
-// 也支持通过环境变量 DATABASE_URL
-DATABASE_URL="mysql://user:pass@localhost/mydb" bun run app.js
-DATABASE_URL="mysql2://user:pass@localhost:3306/mydb" bun run app.js
-```
-
-#### SQLite 自动检测
-
-Bun selects SQLite when the connection string matches these patterns:
-
-- `:memory:` — 内存数据库
-- `sqlite://...` — SQLite 协议
-- `sqlite:...` — 无斜杠的 SQLite 协议
-- `file://...` — 文件协议
-- `file:...` — 无斜杠的文件协议
-
-```ts
-// 以下均自动使用 SQLite
-const sql1 = new SQL(":memory:");
-const sql2 = new SQL("sqlite://app.db");
-const sql3 = new SQL("file://./database.db");
-
-// 也支持环境变量 DATABASE_URL
-DATABASE_URL=":memory:" bun run app.js
-DATABASE_URL="sqlite://myapp.db" bun run app.js
-DATABASE_URL="file://./data/app.db" bun run app.js
-```
-
-#### PostgreSQL 自动检测
-
-当不匹配 MySQL 或 SQLite 格式时，默认使用 PostgreSQL：
+`pg://` 或 `sqlite3://` 等未知协议会抛出异常。`adapter` 选项优先于协议，带 `filename` 的选项对象会选择 SQLite。
 
 ```bash
-# PostgreSQL 检测示例
 DATABASE_URL="postgres://user:pass@localhost:5432/mydb" bun run app.js
-DATABASE_URL="postgresql://user:pass@localhost:5432/mydb" bun run app.js
-
-# 或者任何其他不匹配 MySQL 和 SQLite 的 URL
-DATABASE_URL="localhost:5432/mydb" bun run app.js
+DATABASE_URL="mysql://user:pass@localhost:3306/mydb" bun run app.js
+DATABASE_URL="sqlite://./data/app.db" bun run app.js
 ```
 
-### MySQL 环境变量
+<a id="connection-url-variables" />
 
-You can configure MySQL connections with environment variables:
+### 连接 URL 环境变量
 
-```bash
-# 优先使用的连接 URL
-MYSQL_URL="mysql://user:pass@localhost:3306/mydb"
+Bun 会使用下列已设置且非空的第一个变量：
 
-# 兼容 DATABASE_URL 格式（MySQL 协议）
-DATABASE_URL="mysql://user:pass@localhost:3306/mydb"
-DATABASE_URL="mysql2://user:pass@localhost:3306/mydb"
-```
+| 顺序 | 变量 | 适配器 |
+| ----- | -------------------------------------------------------------- | ----------------------- |
+| 1 | `DATABASE_URL`、`TLS_DATABASE_URL` | 取决于 URL 协议 |
+| 2 | `POSTGRES_URL`、`PGURL`、`PG_URL`、`TLS_POSTGRES_DATABASE_URL` | PostgreSQL |
+| 3 | `MYSQL_URL`、`TLS_MYSQL_DATABASE_URL` | MySQL |
+| 4 | `MARIADB_URL`、`TLS_MARIADB_DATABASE_URL` | MariaDB |
+| 5 | `SQLITE_URL` | SQLite |
 
-Without a connection URL, Bun checks these individual parameters:
+- Bun 从 `TLS_*` 变量读取的 URL 默认采用 `sslmode=require`，除非 URL 或选项指定了模式。如果直接将 `process.env.TLS_DATABASE_URL` 传给 `new SQL()`，请添加 `?sslmode=require` 或 `tls: true`。
+- 设置 `adapter` 后，Bun 会先读取 `DATABASE_URL`，然后只读取该适配器的变量。如果 `DATABASE_URL` 指向其他适配器，则不会连接该地址。如果没有其他 URL 可用，连接仍会采用该 URL 要求的 TLS 模式，除非 `tls: false` 或 `ssl` 另有设置。不含主机的 URL 没有指定其他服务器，因此其用户名、密码、数据库和 TLS 模式均可应用。
+- 如果同时设置 `hostname`、`host`、`path`、`socket` 或 `url`，Bun 会跳过 SQLite URL。
 
-| 环境变量                  | 默认值       | 说明                  |
-| ------------------------- | ------------ | --------------------- |
-| `MYSQL_HOST`              | `localhost`  | 数据库主机            |
-| `MYSQL_PORT`              | `3306`       | 端口                  |
-| `MYSQL_USER`               | `root`       | 用户名                |
-| `MYSQL_PASSWORD`          | 空字符串     | 密码                  |
-| `MYSQL_DATABASE`           | `mysql`      | 数据库名              |
-| `MYSQL_URL`                | 空字符串     | MySQL 主要连接 URL    |
-| `TLS_MYSQL_DATABASE_URL`   | 空字符串     | 启用 SSL/TLS 的连接 URL |
+<a id="postgresql-environment-variables" />
 
 ### PostgreSQL 环境变量
 
-以下环境变量用于定义 PostgreSQL 连接：
+| 环境变量                  | 默认值       | 说明                  |
+| ------------------------------------------ | ------------- | ------------------------------------------------------------------------------ |
+| `PGHOST` | `localhost` | 数据库主机。如果值以 `/` 开头，则表示 Unix 套接字所在目录 |
+| `PGPORT` | `5432` | 数据库端口 |
+| `PGUSERNAME`、`PGUSER`、`USER`、`USERNAME` | `postgres` | 数据库用户。Bun 采用其中第一个已设置的值 |
+| `PGPASSWORD` | （空） | 数据库密码 |
+| `PGDATABASE` | 用户名 | 数据库名称 |
+| `PGSSLMODE` | `disable` | SSL 模式（`disable`、`allow`、`prefer`、`require`、`verify-ca`、`verify-full`） |
+| `PGCONNECT_TIMEOUT` | `30` | `connectionTimeout`，单位为秒 |
+| `PGAPPNAME` | （空） | 会话的 `application_name` |
+| `PGOPTIONS` | （空） | 服务端命令行选项，例如 `-c geqo=off` |
+| `PGCHANNELBINDING`                         | `disable`     | [`channelBinding`](#channel-binding)                                           |
 
-| 环境变量                      | 说明                           |
-| ----------------------------- | ------------------------------ |
-| `POSTGRES_URL`                | PostgreSQL 主要连接 URL        |
-| `DATABASE_URL`                | 兼容的另一个连接 URL           |
-| `PGURL`                       | 兼容连接 URL                  |
-| `PG_URL`                      | 兼容连接 URL                  |
-| `TLS_POSTGRES_DATABASE_URL`   | 启用 SSL/TLS 的连接 URL        |
-| `TLS_DATABASE_URL`            | 另一个启用 SSL/TLS 的连接 URL   |
+如果使用连接 URL，`PGSSLMODE` 仍会生效。来自 `TLS_*` 变量的 URL 至少要求 `require`，`PGSSLMODE=verify-ca` 和 `PGSSLMODE=verify-full` 则可提高要求。
 
-Without a connection URL, Bun checks these individual parameters:
+URL 中的 `sslmode` 优先于上述两种配置，而 `tls` 或 `ssl` 选项里指定的模式优先于 URL。`tls: true` 和 `tls` 对象至少要求 `require`，不会降低更严格的模式。
 
-| 环境变量 | 备用变量 | 默认值 | 说明 |
-| -------------------- | ---------------------------- | ------------- | ------------------------------------------------------------------------------ |
-| `PGHOST`             | -                            | `localhost`   | 数据库主机 |
-| `PGPORT`             | -                            | `5432`        | 数据库端口 |
-| `PGUSERNAME`         | `PGUSER`, `USER`, `USERNAME` | `postgres`    | 数据库用户 |
-| `PGPASSWORD`         | -                            | （空）       | 数据库密码 |
-| `PGDATABASE`         | -                            | username      | 数据库名称 |
-| `PGSSLMODE`          | -                            | `disable`     | SSL 模式（`disable`、`allow`、`prefer`、`require`、`verify-ca`、`verify-full`） |
+<a id="mysql-and-mariadb-environment-variables" />
+
+### MySQL 和 MariaDB 环境变量
+
+| MySQL | MariaDB | 默认值 | 说明 |
+| ---------------- | ------------------ | --------------- | ---------------------------------------------------------- |
+| `MYSQL_HOST` | `MARIADB_HOST` | `localhost` | 数据库主机 |
+| `MYSQL_PORT` | `MARIADB_PORT` | `3306` | 数据库端口 |
+| `MYSQL_USER` | `MARIADB_USER` | `root` | 数据库用户。Bun 随后会依次读取 `USER`、`USERNAME` |
+| `MYSQL_PASSWORD` | `MARIADB_PASSWORD` | （空） | 数据库密码 |
+| `MYSQL_DATABASE` | `MARIADB_DATABASE` | `mysql`、（无） | 数据库名称 |
+
+这些变量不会决定适配器。只有已通过 URL 或 `adapter` 选项选为 MySQL 或 MariaDB 的客户端才会读取它们。
+
+<a id="sqlite-environment-variables" />
 
 ### SQLite 环境变量
 
-You can configure SQLite connections with `DATABASE_URL` when it contains a SQLite-compatible URL:
+将 `SQLITE_URL` 设为文件名或 SQLite URL，或者将 `DATABASE_URL` 设为 SQLite URL：
 
 ```bash
-# SQLite 连接示例
+SQLITE_URL="./app.db"
 DATABASE_URL=":memory:"
 DATABASE_URL="sqlite://./app.db"
 DATABASE_URL="file:///absolute/path/to/db.sqlite"
 ```
 
-**Note:** Bun ignores PostgreSQL-specific environment variables such as `POSTGRES_URL` and `PGHOST` when you use SQLite.
+SQLite 客户端不读取其他变量。`PGHOST` 等变量对其无效。
+
+<a id="connection-url-parameters" />
+
+### 连接 URL 参数
+
+Bun 会从连接 URL 的查询字符串读取以下键：
+
+| 键 | 适配器 | 等效选项 |
+| ------------------------------------------------- | ----------------- | ------------------------------------------------------------- |
+| `sslmode`、`ssl`、`tls` | PostgreSQL、MySQL | `tls`。MySQL 也接受 `ssl-mode` |
+| `path`、`socket` | PostgreSQL、MySQL | `path` |
+| `connect_timeout`, `idle_timeout`, `max_lifetime` | PostgreSQL, MySQL | `connectionTimeout`, `idleTimeout`, `maxLifetime`             |
+| `max`                                             | PostgreSQL, MySQL | `max`                                                         |
+| `prepare`                                         | PostgreSQL        | `prepare`                                                     |
+| `channel_binding`                                 | PostgreSQL        | `channelBinding`                                              |
+| `foundRows`                                       | MySQL             | `foundRows`                                                   |
+| `host`, `port`, `user`, `password`, `dbname`      | PostgreSQL        | `hostname`, `port`, `username`, `password`, `database`        |
+| `sslrootcert`, `sslcert`, `sslkey`, `sslpassword` | PostgreSQL        | `tls.caFile`, `tls.certFile`, `tls.keyFile`, `tls.passphrase` |
+| `mode`                                            | SQLite            | `readonly`, `create`                                          |
+
+对于 PostgreSQL，Bun 会将其他键作为启动参数发送给服务器，行为与 `connection` 选项相同，例如 `?application_name=api&search_path=app`。Bun 会省略仅用于配置 libpq 的键，例如 `keepalives` 和 `target_session_attrs`。
 
 ---
+
+<a id="runtime-preconnection" />
 
 ## 运行时预连接
 
@@ -618,13 +968,47 @@ DATABASE_URL=postgres://user:pass@localhost:5432/db bun --sql-preconnect index.j
 bun --sql-preconnect --hot index.js
 ```
 
-The `--sql-preconnect` flag establishes a PostgreSQL connection at startup using your configured environment variables. If the connection fails, Bun handles the error without crashing your application.
+`--sql-preconnect` 标志会在启动时依据已配置的环境变量连接默认客户端 `Bun.sql`。`DATABASE_URL` 是 MySQL 或 MariaDB URL 时也适用。连接失败时，Bun 会处理错误，应用仍可继续运行。
 
 ---
+
+<a id="connection-options" />
 
 ## 连接选项
 
 你可以通过向 `SQL` 构造函数传递选项来手动配置连接。选项因适配器而异：
+
+<a id="postgresql-and-mysql-options" />
+
+### PostgreSQL 和 MySQL 选项
+
+| 选项               | 默认值  | 描述                                                                                                         |
+| ------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `url` | | 连接 URL |
+| `adapter` | 根据 URL 决定 | `"postgres"`、`"mysql"`、`"mariadb"` 或 `"sqlite"` |
+| `hostname` | `localhost` | 数据库主机 |
+| `port` | `5432` 或 `3306` | 数据库端口 |
+| `username` | `postgres` 或 `root` | 数据库用户 |
+| `password` | （空） | 字符串或返回字符串的[函数](#dynamic-passwords) |
+| `database` | PostgreSQL：用户名 | 数据库名。MySQL 默认为 `mysql`。MariaDB 默认不选择数据库 |
+| `path` | | 用于代替 TCP 的 Unix 套接字。`socket` 是其别名。在 PostgreSQL 上，若值为目录，Bun 会在末尾追加 `/.s.PGSQL.<port>` |
+| `tls` | `false` | `true`、[SSL 模式](#ssl-modes-overview)、TLS 选项或包含 CA 证书的 `BunFile` |
+| `max` | `10` | [连接池](#connection-pooling)中的最大连接数 |
+| `idleTimeout` | `0`（关闭） | Bun 关闭连接前允许它闲置的秒数 |
+| `maxLifetime` | `0`（关闭） | Bun 更换连接前允许连接存续的秒数 |
+| `connectionTimeout` | `30` | 等待建立新连接的秒数 |
+| `prepare` | `true` | PostgreSQL。使用具名[预处理语句](#prepared-statements) |
+| `bigint` | `false` | 将大整数作为 [`BigInt`](#bigint-instead-of-strings) 返回 |
+| `connection` | | PostgreSQL。启动参数，例如 `{ application_name: "api", search_path: "app" }` |
+| `channelBinding` | `disable` | PostgreSQL。[通道绑定](#channel-binding)，取值为 `"disable"`、`"prefer"` 或 `"require"` |
+| `allowPublicKeyRetrieval` | `false` | MySQL。无 TLS 连接的服务器 RSA 公钥检索选项。生产环境应使用经过证书验证的 TLS |
+| `foundRows` | `false` | MySQL。统计 `UPDATE` [匹配](#working-with-mysql-result-sets)的行数，包括值没有变化的行 |
+| `transform` | | [列名转换](#column-name-transforms)，例如 `SQL.camel` |
+| `onconnect`、`onclose` | | [连接回调](#connection-callbacks) |
+
+`sql.options` 保存解析后的设置，适合作为输出查看。其中的超时值以毫秒为单位，`sslMode` 是数字，因此 `new SQL(sql.options)` 产生的客户端会有不同的配置。`console.log(sql.options)` 会用 `[REDACTED]` 遮盖密码和 TLS 密钥。
+
+<a id="mysql-options" />
 
 ### MySQL 选项
 
@@ -632,47 +1016,46 @@ The `--sql-preconnect` flag establishes a PostgreSQL connection at startup using
 import { SQL } from "bun";
 
 const sql = new SQL({
-  // MySQL 必须指定
-  adapter: "mysql",
+  // Required for MySQL when using options object
+  adapter: "mysql", // or "mariadb"
 
-  // 连接配置
+  // Connection details
   hostname: "localhost",
   port: 3306,
   database: "myapp",
   username: "dbuser",
   password: "secretpass",
 
-  // Unix 套接字连接（替代 hostname/port）
-  // socket: "/var/run/mysqld/mysqld.sock",
+  // Unix socket connection (alternative to hostname/port)
+  // path: "/var/run/mysqld/mysqld.sock",
 
-  // 连接池设置
-  max: 20, // 最大连接数（默认10）
-  idleTimeout: 30, // 空闲连接 30 秒后关闭
-  maxLifetime: 0, // 连接最大存活时间（秒），0 表示无限
-  connectionTimeout: 30, // 建立连接超时（秒）
+  // Connection pool settings
+  max: 20, // Maximum connections in pool (default: 10)
+  idleTimeout: 30, // Close idle connections after 30s
+  maxLifetime: 0, // Connection lifetime in seconds (0 = forever)
+  connectionTimeout: 30, // Timeout when establishing new connections
 
-  // SSL/TLS 选项
-  ssl: "prefer", // 可设 "disable", "require", "verify-ca", "verify-full"
+  // SSL/TLS options
+  tls: "prefer", // or "disable", "require", "verify-ca", "verify-full"
   // tls: {
   //   rejectUnauthorized: true,
-  //   ca: "path/to/ca.pem",
-  //   key: "path/to/key.pem",
-  //   cert: "path/to/cert.pem",
+  //   ca: Bun.file("path/to/ca.pem"),
+  //   key: Bun.file("path/to/key.pem"),
+  //   cert: Bun.file("path/to/cert.pem"),
   // },
 
-  // 回调函数
-  onconnect: client => {
-    console.log("已连接到 MySQL");
+  // Callbacks
+  onconnect: () => {
+    console.log("Connected to MySQL");
   },
-  onclose: (client, err) => {
-    if (err) {
-      console.error("MySQL 连接错误:", err);
-    } else {
-      console.log("MySQL 连接关闭");
-    }
+  onclose: err => {
+    // err.code is for example ERR_MYSQL_CONNECTION_CLOSED or ERR_MYSQL_IDLE_TIMEOUT
+    console.log("MySQL connection closed:", err);
   },
 });
 ```
+
+<a id="postgresql-options" />
 
 ### PostgreSQL 选项
 
@@ -680,44 +1063,50 @@ const sql = new SQL({
 import { SQL } from "bun";
 
 const sql = new SQL({
-  // 连接配置（适配器自动默认为 PostgreSQL）
+  // Connection details (adapter is auto-detected as PostgreSQL)
   url: "postgres://user:pass@localhost:5432/dbname",
 
-  // 可替代配置
+  // Alternative connection parameters. They take priority over the URL
   hostname: "localhost",
   port: 5432,
   database: "myapp",
   username: "dbuser",
   password: "secretpass",
 
-  // 连接池设置
-  max: 20, // 最大连接数
-  idleTimeout: 30, // 空闲连接 30 秒关闭
-  maxLifetime: 0, // 连接最大存活时间，0 表示无限
-  connectionTimeout: 30, // 建立连接超时
+  // Unix socket connection (alternative to hostname/port)
+  // path: "/var/run/postgresql",
 
-  // SSL/TLS 选项
+  // Connection pool settings
+  max: 20, // Maximum connections in pool
+  idleTimeout: 30, // Close idle connections after 30s
+  maxLifetime: 0, // Connection lifetime in seconds (0 = forever)
+  connectionTimeout: 30, // Timeout when establishing new connections
+
+  // SSL/TLS options
   tls: true,
   // tls: {
   //   rejectUnauthorized: true,
   //   requestCert: true,
-  //   ca: "path/to/ca.pem",
-  //   key: "path/to/key.pem",
-  //   cert: "path/to/cert.pem",
+  //   ca: Bun.file("path/to/ca.pem"),
+  //   key: Bun.file("path/to/key.pem"),
+  //   cert: Bun.file("path/to/cert.pem"),
   //   checkServerIdentity(hostname, cert) {
-  //     ...
+  //     // return an Error to refuse the certificate
   //   },
   // },
 
-  // 回调函数
-  onconnect: client => {
-    console.log("已连接到 PostgreSQL");
+  // Callbacks
+  onconnect: () => {
+    console.log("Connected to PostgreSQL");
   },
-  onclose: client => {
-    console.log("PostgreSQL 连接关闭");
+  onclose: err => {
+    // err.code is for example ERR_POSTGRES_CONNECTION_CLOSED or ERR_POSTGRES_IDLE_TIMEOUT
+    console.log("PostgreSQL connection closed:", err);
   },
 });
 ```
+
+<a id="sqlite-options" />
 
 ### SQLite 选项
 
@@ -725,25 +1114,24 @@ const sql = new SQL({
 import { SQL } from "bun";
 
 const sql = new SQL({
-  // 必须指定适配器
-  adapter: "sqlite",
-  filename: "./data/app.db", // 或 ":memory:" 表示内存数据库
+  adapter: "sqlite", // Optional when `filename` is set
+  filename: "./data/app.db", // or ":memory:" for in-memory database
 
-  // SQLite 文件访问模式
-  readonly: false, // 只读打开
-  create: true, // 不存在则创建
-  readwrite: true, // 支持读写
+  // SQLite-specific access modes
+  readonly: false, // Open in read-only mode
+  create: true, // Create database if it doesn't exist
+  readwrite: true, // Allow read and write operations
 
-  // SQLite 数据处理设置
-  strict: true, // 开启严格模式提升类型安全
-  safeIntegers: false, // 超出 JS 数字范围的整数使用 BigInt
+  // SQLite data handling
+  strict: true, // Throw when a named parameter is missing
+  safeIntegers: false, // true returns every integer as a BigInt (`bigint: true` does the same)
 
-  // 回调函数
-  onconnect: client => {
-    console.log("SQLite 数据库已打开");
+  // Callbacks
+  onconnect: err => {
+    if (err) console.error("Failed to open the SQLite database:", err);
   },
-  onclose: client => {
-    console.log("SQLite 数据库已关闭");
+  onclose: () => {
+    console.log("SQLite database closed");
   },
 });
 ```
@@ -757,7 +1145,20 @@ const sql = new SQL({
 
 </Accordion>
 
+<a id="connection-callbacks" />
+
+### 连接回调
+
+`onconnect(err)` 和 `onclose(err)` 各接收一个参数，且都不接收连接本身。
+
+- 每建立一个连接，`onconnect` 会以 `null` 为参数运行一次。只有 SQLite 在无法打开文件时会向这个回调传递错误。
+- 每关闭一个连接，`onclose` 会运行一次，且总是收到一个 `Error`。调用 `sql.close()` 后，错误码为 `ERR_POSTGRES_CONNECTION_CLOSED` 或 `ERR_MYSQL_CONNECTION_CLOSED`。
+- 在 PostgreSQL 和 MySQL 上，Bun 会将连接尝试失败报告给 `onconnect`，成功建立连接时调用 `onclose`。
+- `sql.listen()` 建立的连接也会触发这些回调。
+
 ---
+
+<a id="dynamic-passwords" />
 
 ## 动态密码
 
@@ -776,7 +1177,11 @@ const sql = new SQL(url, {
 
 ---
 
+<a id="sqlite-specific-features" />
+
 ## SQLite 特有功能
+
+<a id="query-execution" />
 
 ### 查询执行
 
@@ -791,6 +1196,8 @@ const users = await sqlite`SELECT * FROM users`;
 // 参数传递方式一致
 const user = await sqlite`SELECT * FROM users WHERE id = ${userId}`;
 ```
+
+<a id="sqlite-pragmas" />
 
 ### SQLite PRAGMA 语句
 
@@ -808,6 +1215,8 @@ await sqlite`PRAGMA journal_mode = WAL`;
 // 校验数据库完整性
 const integrity = await sqlite`PRAGMA integrity_check`;
 ```
+
+<a id="data-type-differences" />
 
 ### 数据类型差异
 
@@ -833,11 +1242,15 @@ await sqlite`INSERT INTO flexible VALUES (${1}, ${"text"}, ${123.45}, ${Buffer.f
 
 ---
 
+<a id="transactions" />
+
 ## 事务
 
-用 `sql.begin` 启动事务，支持 PostgreSQL 和 SQLite。PostgreSQL 会从连接池中保留连接，SQLite 则在单一连接上开始事务。
+使用 `sql.begin` 开始新事务。所有适配器都支持此方法。在 PostgreSQL 和 MySQL 上，它会从连接池预留一个专用连接。SQLite 则在唯一的连接上开始事务。
 
-Bun sends the `BEGIN` command automatically, including any optional configurations you specify. If an error occurs during the transaction, Bun issues a `ROLLBACK`.
+Bun 自动发送 `BEGIN` 命令（MySQL 使用 `START TRANSACTION`），并附带你指定的可选配置。事务执行期间若有错误，Bun 会发出 `ROLLBACK`，随后 `sql.begin` 会以该错误拒绝。
+
+<a id="basic-transactions" />
 
 ### 基本事务
 
@@ -863,6 +1276,31 @@ await sql.begin(async tx => {
 });
 ```
 
+适配器有两处行为差异：
+
+- **MySQL**：DDL（`CREATE`、`ALTER`、`DROP`）会提交当前事务，因此 `sql.begin` 无法回滚到执行 DDL 之前。PostgreSQL 和 SQLite 支持回滚 DDL。
+- **SQLite**：第二次调用 `sql.begin` 会等第一个事务结束。普通的 `sql` 查询会立即在同一个连接上执行，因此属于尚未结束的事务。
+
+<a id="after-the-transaction-ends" />
+
+### 事务结束后
+
+`tx` 客户端隶属于其事务。Bun 发出 `COMMIT` 或 `ROLLBACK` 后，在 `tx` 上发起的查询会立即拒绝，无需发送到数据库。错误码为 `ERR_POSTGRES_INVALID_TRANSACTION_STATE`，或带有 `MYSQL` 或 `SQLITE` 前缀的对应错误码。
+
+查询采用惰性执行。即使在回调内创建查询，若事务结束后才等待该查询，同样会拒绝。在回调内等待每个查询，或者以数组返回查询。数据库确认 `COMMIT` 后，`sql.begin` 才会兑现。如果连接在收到 `COMMIT` 的响应之前断开，`sql.begin` 会拒绝。重试前请先核实该事务是否已提交。
+
+```ts
+let late;
+await sql.begin(async tx => {
+  late = tx`INSERT INTO users (name) VALUES (${"Bob"})`; // created, not started
+});
+await late; // rejects, and inserts nothing
+```
+
+`tx.close()` 会回滚事务。随后 `sql.begin` 会以 `ERR_POSTGRES_CONNECTION_CLOSED` 拒绝，或返回带有 `MYSQL` 或 `SQLITE` 前缀的对应错误码。
+
+<a id="savepoints" />
+
 ### 保存点（Savepoints）
 
 保存点会在事务中创建中间检查点，因此可以回滚其中一部分，而不会中止整个事务。
@@ -871,18 +1309,30 @@ await sql.begin(async tx => {
 await sql.begin(async tx => {
   await tx`INSERT INTO users (name) VALUES (${"Alice"})`;
 
-  await tx.savepoint(async sp => {
-    // 此处段落可独立回滚
-    await sp`UPDATE users SET status = 'active'`;
-    if (someCondition) {
-      throw new Error("Rollback to savepoint");
-    }
-  });
+  try {
+    await tx.savepoint(async sp => {
+      // This part can be rolled back separately
+      await sp`UPDATE users SET status = 'active'`;
+      if (someCondition) {
+        throw new Error("Rollback to savepoint");
+      }
+    });
+  } catch (err) {
+    // The savepoint rolled back, and the transaction continues
+  }
 
-  // 保存点回滚后继续事务
   await tx`INSERT INTO audit_log (action) VALUES ('user_created')`;
 });
 ```
+
+回调抛出异常时，Bun 会回滚到保存点，然后 `tx.savepoint` 会以该错误拒绝。捕获错误即可继续事务。错误若传播到 `sql.begin` 的回调之外，整个事务都会回滚。
+
+- 回调会收到自己的客户端 `sp`。它随保存点结束，类似 `tx` 随事务结束。
+- 调用 `sp.savepoint()` 可在保存点中嵌套保存点。
+- `tx.savepoint("audit", fn)` 会在 Bun 生成的名称中附上标签，例如 `SAVEPOINT s0_audit`。
+- 在 `for` 循环中按顺序执行同一事务的保存点。通过 `Promise.all` 并发执行时，保存点覆盖连接在其生效期间执行的所有语句，一个保存点失败也会回滚与它并行执行的保存点所处理的行。
+
+<a id="distributed-transactions" />
 
 ### 分布式事务
 
@@ -891,6 +1341,8 @@ Two-Phase Commit (2PC) is a distributed transaction protocol. In phase 1, the co
 在 PostgreSQL 和 MySQL 中，分布式事务会在其原始会话结束后继续存在，因此具有相应权限的用户或协调者可以在之后提交或回滚这些事务。PostgreSQL 将其实现为预备事务；MySQL 使用 XA 事务。
 
 分布式事务期间未捕获的异常会回滚所有更改。否则，你可以在之后提交或回滚该事务。
+
+在 MariaDB 上，预备事务在其连接打开期间始终绑定到该连接。可通过 `max: 1` 或预留连接在同一连接上提交或回滚，也可以等该连接关闭后再操作。
 
 ```ts
 // 开始分布式事务
@@ -906,9 +1358,39 @@ await sql.rollbackDistributed("tx1");
 
 ---
 
+<a id="authentication" />
+
 ## 认证
 
-Bun supports SCRAM-SHA-256 (SASL), MD5, and Clear Text authentication. We recommend SASL for better security. See [Postgres SASL Authentication](https://www.postgresql.org/docs/current/sasl-authentication.html).
+Bun 支持 SCRAM-SHA-256、SCRAM-SHA-256-PLUS（SASL）、MD5 和明文认证。为提高安全性，建议使用 SASL。请参阅 [PostgreSQL SASL 认证](https://www.postgresql.org/docs/current/sasl-authentication.html)。
+
+非 ASCII 密码可以使用任意 Unicode 规范形式输入。Bun 会先按输入的原样登录。若服务器拒绝，这次会以 `psql` 所用的 SASLprep 形式再试一次。因此，输错非 ASCII 密码可能记为两次登录失败。
+
+<a id="channel-binding" />
+
+### 通道绑定
+
+使用 TLS 时，PostgreSQL 可将 SCRAM 登录绑定到服务器证书（SCRAM-SHA-256-PLUS）。这可以防止在客户端和服务器之间终止 TLS 的第三方转发登录。可通过 `channelBinding` 控制此行为：
+
+| `channelBinding` | 说明 |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `prefer` | 连接使用 TLS 且服务器支持通道绑定时，将登录绑定到证书。 |
+| `require` | 仅允许绑定到证书的登录。没有 TLS，或服务器要求 MD5、明文或无需密码时，Bun 会在发送任何基于密码的数据前以 `ERR_POSTGRES_CHANNEL_BINDING_REQUIRED` 终止连接。 |
+| `disable` | 默认值。登录不使用通道绑定。 |
+
+```ts
+const sql = new SQL("postgres://user:password@db.example.com/mydb?sslmode=verify-full", {
+  channelBinding: "require",
+});
+```
+
+也可以在 URL 中使用 `?channel_binding=`，或设置 `PGCHANNELBINDING`。通道绑定仍需配合证书验证，建议保留 `verify-full`。
+
+如果代理在中间终止 TLS，基于通道绑定的登录会失败。设置 `"prefer"` 和 `sslmode=prefer` 时，如果连接降级到明文但服务器提供 SCRAM-SHA-256-PLUS，连接将以 `ERR_POSTGRES_CHANNEL_BINDING_FAILED` 失败。这说明服务器使用了 TLS，但中间环节移除了 TLS。
+
+只有 PostgreSQL 支持通道绑定。对于 MySQL、MariaDB 和 SQLite，`"require"` 会在创建客户端时抛出错误，其他值不会生效。
+
+<a id="ssl-modes-overview" />
 
 ### SSL 模式概述
 
@@ -924,12 +1406,18 @@ const sql = new SQL({
 ```
 
 | SSL 模式      | 说明                                                                                                                   |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| ------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `disable`     | 不使用 SSL/TLS。如果服务器要求 SSL，连接将失败。如果未指定模式，这是默认模式。                                        |
-| `prefer`      | 首先尝试使用 SSL；如果 SSL 连接失败，则回退到非 SSL 连接。                                                            |
+| `prefer` | 优先尝试 SSL。服务器不支持时回退到非 SSL。`allow` 与此模式等效。 |
 | `require`     | 要求使用 SSL，但不验证证书。如果无法建立 SSL 连接，则失败。                                                          |
 | `verify-ca`   | 验证服务器证书是否由受信任的 CA 签名。如果验证失败，则失败。                                                         |
 | `verify-full` | 最安全的模式。验证证书及主机名是否匹配。可防止不受信任的证书和中间人攻击。                                           |
+
+- 请保持证书验证开启。`NODE_TLS_REJECT_UNAUTHORIZED=0` 也会影响 `verify-ca` 和 `verify-full` 两种模式的证书验证。`tls: { rejectUnauthorized: true }` 可显式要求执行验证，不受该环境变量影响。
+- 如果 `tls` 对象指定了 `ca`、`caFile`、`checkServerIdentity` 或 `rejectUnauthorized: true`，Bun 会将 `disable`、`prefer` 和 `require` 升级为 `verify-full`。
+- 与 libpq 一样，Bun 通过 PostgreSQL Unix 套接字连接时会忽略 SSL 模式。
+
+<a id="using-with-connection-strings" />
 
 ### 连接字符串中设置
 
@@ -943,7 +1431,47 @@ const sql = new SQL("postgres://user:password@localhost/mydb?sslmode=prefer");
 const sql = new SQL("postgres://user:password@localhost/mydb?sslmode=verify-full");
 ```
 
+<a id="custom-ca-certificates" />
+
+### 自定义 CA 证书
+
+若用于验证服务器的 CA 不在默认信任库中，例如 Amazon RDS 或 Google Cloud SQL 的 CA 包，请通过 `tls.ca` 提供 CA 证书，或将 `BunFile` 直接赋给 `tls`。两种方式都会验证证书链和主机名（`verify-full`）。
+
+```ts
+const sql = new SQL("postgres://user:password@db.example.com/mydb", {
+  tls: { ca: Bun.file("./rds-ca-bundle.pem") },
+});
+
+// Shorthand for the same configuration
+const sql = new SQL("postgres://user:password@db.example.com/mydb", {
+  tls: Bun.file("./rds-ca-bundle.pem"),
+});
+```
+
+### 检查服务器身份
+
+与 `node:tls` 一样，`tls.checkServerIdentity(hostname, cert)` 可以自定义证书与主机名是否匹配的检查。此功能适用于 PostgreSQL、MySQL 和 MariaDB。接受证书时返回 `undefined`。返回或抛出 `Error` 会使连接以该错误失败。
+
+```ts
+const sql = new SQL("postgres://user:password@db.example.com/mydb", {
+  tls: {
+    ca: Bun.file("./ca.pem"),
+    // Only accept one certificate
+    checkServerIdentity: (hostname, cert) =>
+      cert.fingerprint256 === process.env.DB_CERT_FINGERPRINT ? undefined : new Error("certificate pin mismatch"),
+  },
+});
+```
+
+- 对每个连接，Bun 会在证书链通过验证之后、发送用户名或密码之前，调用一次此函数。
+- `hostname` 取自 `tls.serverName`，未设置时则是 Bun 连接的主机。`cert` 是采用 `node:tls` 格式的服务器证书。
+- 该函数必须同步执行。如果返回 Promise，连接会以 `ERR_INVALID_RETURN_VALUE` 失败。
+- 要保留默认的主机名检查，可在函数内调用 `node:tls` 中的 `checkServerIdentity(hostname, cert)`。
+- 设置 `rejectUnauthorized: false` 时，Bun 不会执行此回调。
+
 ---
+
+<a id="connection-pooling" />
 
 ## 连接池
 
@@ -961,44 +1489,103 @@ const sql = new SQL({
 Bun doesn't open a connection until you run a query.
 
 ```ts
-const sql = Bun.SQL(); // 未连接
+const sql = new SQL(); // no connection yet
 
-await sql`...`; // 连接池启动，最多创建 max 连接，复用空闲连接
-await sql`...`; // 复用已有连接
+await sql`...`; // pool is started until max is reached (if possible), first available connection is used
+await sql`...`; // previous connection is reused
 
-// 并行使用多个连接
+// two connections are used now at the same time
 await Promise.all([
   sql`INSERT INTO users ${sql({ name: "Alice" })}`,
   sql`UPDATE users SET name = ${user.name} WHERE id = ${user.id}`,
 ]);
-
-await sql.close(); // 等待所有查询完成并关闭连接池
-await sql.close({ timeout: 5 }); // 最多等待 5 秒关闭
-await sql.close({ timeout: 0 }); // 立即关闭所有连接
 ```
 
+- 没有可用连接时，Bun 会启动连接池。这发生在首次查询时，以及所有连接都已关闭后，例如触发 `idleTimeout` 时。Bun 会建立连接，直到池中连接数达到 `max`。查询共享这些已打开的连接。
+- `sql.begin` 和 `sql.reserve` 需要独占连接，因此会等待空闲连接。
+- Bun 按照等待顺序为调用方分配连接。
+- 连接池损失部分连接后，若有查询必须等待，Bun 会建立新连接。
+- 如果 Bun 无法建立新连接，调用方会等待现有连接。连接池中已无连接时，才会以连接错误拒绝。
+- 只要已有连接还可接收查询，Bun 每次最多为等待中的查询再建立一个连接。连接失败后，Bun 会等几十毫秒再重试，并在每次重试时将等待时间加倍，最长 1 秒。如果调用方发现所有打开的连接都已被预留，Bun 会立即重试。
+- 若连接归还到池时仍处于事务中，Bun 会关闭连接，让服务器回滚事务。手动执行 `BEGIN` 后释放预留连接，或类似 `SELECT 1; BEGIN` 的查询留下未结束或失败的事务时，会出现这种情况。Bun 先前已排在该查询之后发送的其他调用方查询也会随它回滚。
+- `max: 1` 允许手动执行 `BEGIN`，因此查询可能使其事务保持打开。
+
+<a id="hot-reloading" />
+
+### 热重载
+
+使用 `bun --hot` 时，具有相同连接设置的 `new SQL()` 会接管上次加载时已打开的连接。重载无需新建连接，数据库看到的是相同的会话。
+
+- 新客户端每接管一个连接，`onconnect` 就会再次运行。
+- `SET` 和临时表等会话状态会保留在连接上。
+- 更改设置后，旧连接会再保留一次重载。当某次加载执行首次查询时，Bun 会关闭此前加载所创建的、在上次加载期间未执行过查询的客户端连接。空闲连接会立即关闭，繁忙连接会在工作结束后关闭。
+- 保存在 `globalThis` 上且仍在使用的客户端会保留连接。
+- 每次加载都会创建文件定义的 `password` 或 `transform.column.from` 函数的新实例。Bun 会将其视为设置变化并再次建立连接，所以数据库最多可看到两倍于 `max` 的会话。`SQL.camel` 等预设在每次加载时保持一致。
+
+先前加载建立的 [`sql.listen()`](#listen--notify-postgresql) 订阅会保持有效，因此每次加载在模块级注册的回调都会执行。请将订阅保存在 `globalThis` 上，并在重新订阅前移除它：
+
+```ts
+declare global {
+  var subscription: Bun.SQL.ListenSubscription | undefined;
+}
+
+await globalThis.subscription?.unlisten();
+globalThis.subscription = await sql.listen("orders", handleOrder);
+```
+
+<a id="timeouts" />
+
+### 超时
+
+| 选项 | 用途 |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| `idleTimeout` | 关闭空闲时间达到指定秒数的连接 |
+| `maxLifetime` | 在连接建立后经过指定秒数时更换它 |
+| `connectionTimeout` | 连接尝试耗时超过指定秒数时判定失败。运行中的查询可继续执行 |
+
+`idleTimeout` 和 `maxLifetime` 会等待当前工作结束。运行中的查询、`begin()` 事务和预留的连接都会保留各自的连接。连接超过 `maxLifetime` 后会完成现有工作，拒绝接收新查询，然后关闭。
+
+Bun 为 PostgreSQL 和 MySQL 连接启用 TCP 保活（60 秒），这样服务器在未关闭连接的情况下消失时，查询会失败并返回。
+
+<a id="closing-the-pool" />
+
+### 关闭连接池
+
+```ts
+await sql.close(); // waits for the running queries, then closes every connection
+await sql.close({ timeout: 5 }); // waits at most 5 seconds
+await sql.close({ timeout: 0 }); // closes every connection immediately
+```
+
+- `close()` 会等待调用前已启动的查询。超时结束时，仍在运行的查询将以 `ERR_POSTGRES_CONNECTION_CLOSED` 或 `ERR_MYSQL_CONNECTION_CLOSED` 拒绝。
+- `close()` 之后，新查询、`sql.begin` 和 `sql.reserve` 都以同一错误码拒绝。
+- 可以重复调用 `close()`。连接池关闭时，所有调用都会兑现，以最短的超时时长为准。调用 `close({ timeout: 0 })` 跟在 `close()` 之后时，会立即关闭连接池。
+- `await query` 在微任务中启动查询。同一事件循环轮次中后续的 `close()` 会先执行，查询随即拒绝。
+
 ---
+
+<a id="reserved-connections" />
 
 ## 保留连接
 
 `sql.reserve()` 从连接池中获取一个连接，并返回一个封装该连接的客户端，以便你可以在隔离的连接上运行查询。
 
 ```ts
-// 保留独占连接
+// Get exclusive connection from pool
 const reserved = await sql.reserve();
 
 try {
   await reserved`INSERT INTO users (name) VALUES (${"Alice"})`;
 } finally {
-  // 必须释放连接回池
-  reserved.release();
+  // Important: Release connection back to pool
+  await reserved.release();
 }
 
-// 或使用 Symbol.dispose 自动释放
+// Or using Symbol.dispose
 {
   using reserved = await sql.reserve();
   await reserved`SELECT 1`;
-} // 自动释放
+} // Automatically released
 ```
 
 When every connection is busy, `reserve()` waits until one frees up. Pass an `AbortSignal` to stop waiting: the promise rejects with `signal.reason` and no connection is taken from the pool. Aborting after the promise resolved has no effect, so a connection you received must still be released.
@@ -1008,7 +1595,29 @@ When every connection is busy, `reserve()` waits until one frees up. Pass an `Ab
 using reserved = await sql.reserve({ signal: AbortSignal.timeout(5000) });
 ```
 
+<a id="after-release" />
+
+### 调用 `release()` 后
+
+`release()` 会立即关闭 `reserved` 客户端。该客户端上尚未开始的查询将以 `ERR_POSTGRES_CONNECTION_CLOSED` 或 `ERR_MYSQL_CONNECTION_CLOSED` 拒绝，因为连接可能已分配给其他调用方。
+
+查询采用惰性执行，因此请在释放连接前等待每个查询：
+
+```ts
+async function countUsers() {
+  using reserved = await sql.reserve();
+  return await reserved`SELECT count(*) FROM users`; // without `await`, the query starts after the release and rejects
+}
+```
+
+- 通过 `reserved.begin()` 开始的事务在结束前会保留连接，即使期间调用了 `release()`。再次调用 `reserved.begin()` 会等待第一个事务结束。
+- `reserved.close()` 会直接关闭连接。
+- 如果释放连接时仍有事务打开，例如手动执行 `BEGIN` 之后，Bun 也会关闭连接。下一个调用方会获得新连接。
+- SQLite 只有一个连接，因此 `sql.reserve()` 会拒绝。
+
 ---
+
+<a id="listen--notify-postgresql" />
 
 ## LISTEN / NOTIFY（PostgreSQL）
 
@@ -1035,6 +1644,8 @@ await subscription.unlisten();
 } // 在此处取消监听
 ```
 
+<a id="how-it-works" />
+
 ### 工作原理
 
 - All subscriptions on a client share one dedicated connection. The first `listen()` opens it, and removing the last subscription closes it. As a result, a client that never listens never pays for the connection, and unlistening everything lets the process exit without `sql.close()`.
@@ -1047,6 +1658,7 @@ await sql.listen("orders", handleOrder, async () => {
 });
 ```
 
+- 只用于监听的连接会被视为空闲，因此服务器设置了 `idle_session_timeout` 时，每次达到上限都会关闭此连接。要让该连接保持打开，请使用 `connection: { idle_session_timeout: 0 }` 创建客户端。
 - Every `listen()` call is its own subscription. Several on one channel share a single server-side `LISTEN`. Each callback receives every notification, and each handle's `unlisten()` removes only what its own call registered. A callback (either argument) that throws is reported as an uncaught exception and stays subscribed.
 - Bun quotes channel names as identifiers for you. Like any PostgreSQL identifier, they are limited to 63 bytes, and Bun rejects longer names rather than silently truncating them. PostgreSQL limits payloads to 8000 bytes by default.
 
@@ -1067,9 +1679,62 @@ await sql.begin(async tx => {
 
 ---
 
+<a id="copy-postgresql" />
+
+## COPY（PostgreSQL）
+
+`COPY` 用于批量传输行。`query.writable()` 返回为 `COPY ... FROM STDIN` 提供数据的 `WritableStream`，`query.readable()` 则返回包含 `COPY ... TO STDOUT` 输出的 `ReadableStream`。
+
+```ts
+// Load a CSV file into a table
+await Bun.file("users.csv")
+  .stream()
+  .pipeTo(sql`COPY users (id, name) FROM STDIN (FORMAT csv)`.writable());
+
+// Write a table to a CSV file
+await Bun.write("users.csv", new Response(sql`COPY users TO STDOUT (FORMAT csv, HEADER)`.readable()));
+
+// Stream a query as an HTTP response
+Bun.serve({
+  fetch: () => new Response(sql`COPY (SELECT * FROM users) TO STDOUT (FORMAT csv)`.readable()),
+});
+```
+
+若要自行写入数据行，请使用 writer。查询仍然是 Promise，并会以行数兑现：
+
+```ts
+const query = sql`COPY users FROM STDIN`;
+const writer = query.writable().getWriter();
+await writer.write("1\tAlice\n");
+await writer.write("2\tBob\n");
+await writer.close(); // resolves when the server has stored the rows
+
+const { count } = await query; // 2
+```
+
+- 流以语句指定的格式传输字节，即 `text`、`csv` 或 `binary`。Bun 不会编码或解析数据行，数据块可能在一行的中间结束。
+- `close()` 和 `pipeTo()` 在失败时会返回服务器错误，例如数据无效时 `errno` 为 `"22P02"`。`abort()` 不会存储数据。两种情况之后连接都可继续使用。
+- 两种流都会施加背压，使内存用量不受表大小影响。
+- `COPY` 不接收 `${value}` 参数。`sql("name")` 标识符可以使用。
+- 请在查询开始前调用 `writable()` 或 `readable()`。调用任一方法都会启动查询。
+- 在 `COPY` 结束前，连接无法执行其他语句。请务必关闭或中止 `WritableStream`。
+- 如果事务、保存点或预留结束时，流仍处于打开状态，Bun 会中止它。`COPY` 写入的数据均不会存储，`sql.begin` 会回滚并以 `COPY` 的错误拒绝。应等到 `writer.close()` 或 `pipeTo()` 执行完成，或者将流读到末尾，再从回调返回或调用 `release()`。
+- `query.cancel()`、`reader.cancel()` 和退出 `for await` 循环都会结束 `COPY`。
+- 若要使用 Node.js 流，请用 `Readable.fromWeb()` 和 `Writable.fromWeb()` 包装它们。
+
+---
+
+<a id="prepared-statements" />
+
 ## 预处理语句
 
-By default, Bun's SQL client creates named prepared statements for queries it can infer are static, which is faster. To disable named prepared statements, set `prepare: false` in the connection options:
+默认情况下，Bun 的 SQL 客户端为能判断为静态的查询创建具名预处理语句，以提高速度。
+
+每个连接都会缓存最近使用的语句。PostgreSQL 缓存 1,024 条，MySQL 和 MariaDB 缓存 256 条，后两者的所有连接共享服务器的 `max_prepared_stmt_count` 上限。再次预处理语句时，Bun 会在服务器上关闭最久未使用的语句。
+
+在 PostgreSQL 上，预处理语句可能失效。`ALTER TABLE` 会改变它的结果类型（`cached plan must not change result type`），`DEALLOCATE ALL` 或 `DISCARD ALL` 则会删除它。Bun 会重新预处理语句并再次运行查询。如果事务已经因错误中止，或 Bun 已通过该连接发送后续查询，就无法重试。此时查询会以服务器错误拒绝，下一次运行时会重新预处理语句。
+
+要在 PostgreSQL 上停用具名预处理语句，请在连接选项中设置 `prepare: false`。MySQL 和 MariaDB 没有此模式，`mysql` 适配器会抛出错误，`mariadb` 适配器会忽略该选项。
 
 ```ts
 const sql = new SQL({
@@ -1086,11 +1751,11 @@ const sql = new SQL({
 - The server parses and plans each query from scratch
 - Queries are not [pipelined](https://www.postgresql.org/docs/current/protocol-flow.html#PROTOCOL-FLOW-PIPELINING)
 - Only one command per query is supported (unless you use `sql``.simple()`)
+- 参数是数组、`Int32Array` 或自身具有 `toString()` 的对象时，查询需要额外一次往返。Bun 会先向服务器获取参数类型，确保发送的值与使用预处理语句时相同
+- `Date` 不能用于 `time`、`timetz`、`json` 或 `jsonb` 参数，因为 Bun 不查询类型就会将它作为 ISO 8601 文本发送
+- `json` 或 `jsonb` 参数的字符串会原样发送，因此必须已经是 JSON 文本。无论是否使用预处理语句，[`sql.json(value)`](#sql-json) 存储的值都相同
 
-- 使用 PGBouncer 事务模式（1.21.0 以后的版本如果配置正确已支持命名语句）
-- 调试查询执行计划
-- 动态 SQL 需频繁重新规划查询
-- 不支持多条语句（除非用 `.simple()`）
+You might want to use `prepare: false` when:
 
 - Using PGBouncer in transaction mode (though since PGBouncer 1.21.0, protocol-level named prepared statements are supported when configured properly)
 - Debugging query execution plans
@@ -1100,117 +1765,189 @@ const sql = new SQL({
 
 ---
 
+<a id="error-handling" />
+
 ## 错误处理
 
 客户端为不同的失败场景提供了类型化错误。错误具有数据库特定性，并继承自基础错误类：
 
+<a id="error-classes" />
+
 ### 错误类示例
 
 ```ts
-import { SQL } from "bun";
+import { sql, SQL } from "bun";
 
 try {
   await sql`SELECT * FROM users`;
 } catch (error) {
   if (error instanceof SQL.PostgresError) {
-    // PostgreSQL 专用错误
-    console.log(error.code); // PostgreSQL 错误码
-    console.log(error.detail); // 详细错误信息
-    console.log(error.hint); // 提示
+    // PostgreSQL-specific error
+    console.log(error.code); // Bun's error code, such as "ERR_POSTGRES_SERVER_ERROR"
+    console.log(error.errno); // SQLSTATE from the server, such as "23505"
+    console.log(error.detail); // Detailed error message
+    console.log(error.hint); // Helpful hint from PostgreSQL
+  } else if (error instanceof SQL.MySQLError) {
+    // MySQL-specific error
+    console.log(error.code); // Bun's error code, such as "ERR_MYSQL_SERVER_ERROR"
+    console.log(error.errno); // MySQL error number, such as 1062
+    console.log(error.sqlState); // SQLSTATE from the server, such as "23000"
   } else if (error instanceof SQL.SQLiteError) {
-    // SQLite 专用错误
-    console.log(error.code); // SQLite 错误码（如 "SQLITE_CONSTRAINT"）
-    console.log(error.errno); // SQLite 错误号
-    console.log(error.byteOffset); // SQL 语句中的字节偏移（若有）
+    // SQLite-specific error
+    console.log(error.code); // SQLite error code (e.g., "SQLITE_CONSTRAINT_UNIQUE")
+    console.log(error.errno); // SQLite error number
+    console.log(error.byteOffset); // UTF-8 byte offset in the query text (-1 if unknown)
   } else if (error instanceof SQL.SQLError) {
-    // 通用 SQL 错误（基类）
+    // Generic SQL error (base class)
     console.log(error.message);
   }
 }
 ```
 
-<Accordion title="PostgreSQL 特定错误码">
+PostgreSQL 或 MySQL 服务器报告的错误具有 `code` 字段，其值为 `ERR_*_SERVER_ERROR`，语法错误则为 `ERR_*_SYNTAX_ERROR`。服务器原始错误码保存在 `errno` 中。
+
+部分错误不会使用 `SQLError` 类型。证书验证失败时会返回普通 `Error`，并带有 `DEPTH_ZERO_SELF_SIGNED_CERT` 等错误码。参数无效会返回 `TypeError`，辅助方法或片段使用不当会返回 `SyntaxError`。
+
+<a id="postgresql-connection-errors" />
 
 ### PostgreSQL 连接错误
 
 | 连接错误                             | 说明                                                                                                                                                                                                                                                                            |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ERR_POSTGRES_CONNECTION_CLOSED`      | 已建立的连接被终止                                                                                                                                                                                                                                                                |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ERR_POSTGRES_CONNECTION_CLOSED` | 已建立的连接被终止，或客户端、预留连接或连接池已关闭 |
 | `ERR_POSTGRES_CONNECTION_FAILED`      | 连接已被接受，但在握手完成前就被关闭（例如服务器仍在启动中）。在查询等待期间会持续重试并进行退避，直到 `connectionTimeout`。注意：服务器在启动期间发送的错误（如 `57P03`）会表现为 `ERR_POSTGRES_SERVER_ERROR` |
 | `ERR_POSTGRES_CONNECTION_REFUSED`     | 由于地址上没有服务在监听，连接被拒绝。会立即失败且不会重试                                                                                                                                                                                                                         |
 | `ERR_POSTGRES_CONNECTION_TIMEOUT`     | 在超时时间内未能建立连接                                                                                                                                                                                                                                                          |
-| `ERR_POSTGRES_IDLE_TIMEOUT`            | 因空闲而关闭连接                                                                                                                                                                                                                                                                    |
-| `ERR_POSTGRES_LIFETIME_TIMEOUT`       | 连接超过最大存活时间                                                                                                                                                                                                                                                               |
-| `ERR_POSTGRES_TLS_NOT_AVAILABLE`      | SSL/TLS 连接不可用                                                                                                                                                                                                                                                                |
+| `ERR_POSTGRES_IDLE_TIMEOUT` | 连接因空闲超时关闭。报告给 `onclose` |
+| `ERR_POSTGRES_LIFETIME_TIMEOUT` | 连接超过最长存续时间。报告给 `onclose` |
+| `ERR_POSTGRES_TLS_NOT_AVAILABLE` | SSL 模式要求 TLS，但服务器不支持 |
 | `ERR_POSTGRES_TLS_UPGRADE_FAILED`     | 将连接升级为 SSL/TLS 失败                                                                                                                                                                                                                                                          |
 
-### 认证错误
+<a id="postgresql-authentication-errors" />
+
+### PostgreSQL 认证错误
 
 | 错误码                                   | 说明                             |
-| ---------------------------------------- | -------------------------------- |
-| `ERR_POSTGRES_AUTHENTICATION_FAILED_PBKDF2`  | 密码认证失败                   |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ERR_POSTGRES_AUTHENTICATION_FAILED_PBKDF2` | Bun 无法从密码派生 SCRAM 密钥 |
 | `ERR_POSTGRES_UNKNOWN_AUTHENTICATION_METHOD` | 服务器请求未知认证方法         |
-| `ERR_POSTGRES_UNSUPPORTED_AUTHENTICATION_METHOD` | 服务器请求不支持的认证方式   |
+| `ERR_POSTGRES_UNSUPPORTED_AUTHENTICATION_METHOD` | 服务器要求使用不受支持的认证方式，例如 GSSAPI |
 | `ERR_POSTGRES_INVALID_SERVER_KEY`             | 认证时服务器密钥无效           |
 | `ERR_POSTGRES_INVALID_SERVER_SIGNATURE`       | 服务器签名无效                |
+| `ERR_POSTGRES_SASL_ITERATION_COUNT_OUT_OF_RANGE` | 服务器要求的 SCRAM 迭代次数超出 4,096 至 10,000,000 的范围 |
 | `ERR_POSTGRES_SASL_SIGNATURE_INVALID_BASE64`  | SASL 签名 Base64 编码错误     |
 | `ERR_POSTGRES_SASL_SIGNATURE_MISMATCH`        | SASL 签名验证失败             |
+| `ERR_POSTGRES_SASL_NO_KNOWN_MECHANISM` | 服务器提供的 SASL 机制均不受 Bun 支持 |
+| `ERR_POSTGRES_CHANNEL_BINDING_REQUIRED` | 已设置 `channelBinding: "require"`，但无法将登录绑定到 TLS 连接 |
+| `ERR_POSTGRES_CHANNEL_BINDING_FAILED` | 服务器在无 TLS 时提供 SCRAM-SHA-256-PLUS，或 Bun 无法对服务器证书（Ed25519）计算所需的哈希。遇到此错误请检查 TLS 和证书配置，并避免降级为 `channelBinding: "disable"` |
 
-### 查询错误
+密码错误时，服务器返回错误 `ERR_POSTGRES_SERVER_ERROR`，其中 `errno` 为 `"28P01"`。
+
+<a id="postgresql-query-errors" />
+
+### PostgreSQL 查询错误
 
 | 错误码                            | 说明                              |
-| --------------------------------- | --------------------------------- |
-| `ERR_POSTGRES_SYNTAX_ERROR`       | SQL 语法错误（继承自 SyntaxError） |
-| `ERR_POSTGRES_SERVER_ERROR`      | PostgreSQL 服务器中的一般错误      |
-| `ERR_POSTGRES_INVALID_QUERY_BINDING` | 参数绑定错误                   |
-| `ERR_POSTGRES_QUERY_CANCELLED`    | 查询被取消                      |
-| `ERR_POSTGRES_NOT_TAGGED_CALL`    | 查询未使用标签调用               |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ERR_POSTGRES_SYNTAX_ERROR` | 无效的 SQL 语法 |
+| `ERR_POSTGRES_SERVER_ERROR` | PostgreSQL 服务器返回的任何其他错误。`errno` 包含 SQLSTATE |
+| `ERR_POSTGRES_QUERY_CANCELLED` | 调用 [`query.cancel()`](#execute-and-cancelling-queries) 后 Bun 结束了查询。如果错误带有 `hint`，服务器已收到查询，并且可能仍在运行它 |
+| `ERR_POSTGRES_NOT_TAGGED_CALL` | 查询未通过标签函数调用，例如 `await sql("users")` |
+| `ERR_POSTGRES_TOO_MANY_PARAMETERS` | 查询含有超过 65,535 个参数。请减少单次插入的行数 |
+| `ERR_POSTGRES_COPY_NOT_SUPPORTED` | 等待 [`COPY`](#copy-postgresql) 时未调用 `writable()` 或 `readable()`，或尝试对非流式 `COPY` 语句打开流。连接仍可使用 |
 
-### 数据类型错误
+<a id="postgresql-data-type-errors" />
+
+### PostgreSQL 数据类型错误
 
 | 错误码                                      | 说明                          |
-| ------------------------------------------- | ----------------------------- |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `ERR_POSTGRES_INVALID_BINARY_DATA`          | 二进制数据格式无效             |
 | `ERR_POSTGRES_INVALID_BYTE_SEQUENCE`        | 字节序列无效                  |
-| `ERR_POSTGRES_INVALID_BYTE_SEQUENCE_FOR_ENCODING` | 编码错误                    |
 | `ERR_POSTGRES_INVALID_CHARACTER`            | 无效字符                      |
-| `ERR_POSTGRES_OVERFLOW`                      | 数值溢出                      |
 | `ERR_POSTGRES_UNSUPPORTED_BYTEA_FORMAT`     | 不支持的二进制格式            |
 | `ERR_POSTGRES_UNSUPPORTED_INTEGER_SIZE`     | 整数大小不支持                |
-| `ERR_POSTGRES_MULTIDIMENSIONAL_ARRAY_NOT_SUPPORTED_YET` | 暂不支持多维数组           |
-| `ERR_POSTGRES_NULLS_IN_ARRAY_NOT_SUPPORTED_YET` | 暂不支持数组中包含 NULL          |
+| `ERR_POSTGRES_UNSUPPORTED_ARRAY_FORMAT` | 数组文本格式错误 |
+| `ERR_POSTGRES_UNKNOWN_FORMAT_CODE` | 某列以二进制传输，但 Bun 没有对应类型的解码器，例如使用二进制游标时 |
 
 The client raises these errors while it decodes a result, after the server ran the query. Only that query rejects. The connection stays open, and the other queries on it continue. An `INSERT`, `UPDATE` or `DELETE ... RETURNING` can already be stored at that point, so do not retry a write blindly. To read the value, cast the column to `text` or use `.raw()`.
 
-### Protocol Errors
+<a id="postgresql-protocol-errors" />
+
+### PostgreSQL 协议错误
 
 | 错误码                           | 说明             |
-| -------------------------------- | ---------------- |
+| --------------------------------------- | ------------------------ |
 | `ERR_POSTGRES_EXPECTED_REQUEST`  | 期望客户端请求   |
-| `ERR_POSTGRES_EXPECTED_STATEMENT` | 期望预处理语句  |
 | `ERR_POSTGRES_INVALID_BACKEND_KEY_DATA` | 后端密钥数据无效 |
 | `ERR_POSTGRES_INVALID_MESSAGE`   | 协议消息无效     |
 | `ERR_POSTGRES_INVALID_MESSAGE_LENGTH` | 消息长度无效   |
 | `ERR_POSTGRES_UNEXPECTED_MESSAGE` | 意外消息类型    |
 
-### 事务错误
+<a id="postgresql-transaction-errors" />
+
+### PostgreSQL 事务错误
 
 | 错误码                           | 说明                           |
-| -------------------------------- | ------------------------------ |
-| `ERR_POSTGRES_UNSAFE_TRANSACTION` | 发现不安全的事务操作           |
-| `ERR_POSTGRES_INVALID_TRANSACTION_STATE` | 事务状态非法                |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `ERR_POSTGRES_UNSAFE_TRANSACTION` | 在有多个连接的池上执行了 `BEGIN`。请使用 `sql.begin`、`sql.reserve` 或 `max: 1` |
+| `ERR_POSTGRES_INVALID_TRANSACTION_STATE` | 在事务或保存点结束后执行了查询，或在事务中调用了 `begin()` |
+| `ERR_POSTGRES_COMMIT_ROLLED_BACK` | 由于事务已中止，`COMMIT` 的响应为 `ROLLBACK`，没有任何内容被提交 |
 
-</Accordion>
+<a id="mysql-errors" />
+
+### MySQL 错误
+
+MySQL 和 MariaDB 错误使用 `SQL.MySQLError` 类型。
+
+| 服务器和查询错误 | 说明 |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `ERR_MYSQL_SERVER_ERROR` | 来自服务器的错误。`errno` 包含 MySQL 错误编号，`sqlState` 包含 SQLSTATE |
+| `ERR_MYSQL_SYNTAX_ERROR` | 无效的 SQL 语法（`errno` 为 1064） |
+| `ERR_MYSQL_WRONG_NUMBER_OF_PARAMETERS_PROVIDED` | 参数数量与占位符数量不匹配 |
+| `ERR_MYSQL_QUERY_CANCELLED` | 对 Bun 尚未发送的查询调用了 [`query.cancel()`](#execute-and-cancelling-queries) |
+| `ERR_MYSQL_NOT_TAGGED_CALL` | 查询未通过标签函数调用 |
+| `ERR_MYSQL_UNSAFE_TRANSACTION` | 在有多个连接的池上执行了 `BEGIN` 或 `START TRANSACTION` |
+| `ERR_MYSQL_INVALID_TRANSACTION_STATE` | 在事务或保存点结束后执行了查询，或在其中调用了 `begin()` |
+
+| 连接错误                             | 说明                                                                                                                                                                                                                                                                            |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `ERR_MYSQL_CONNECTION_CLOSED` | 已建立的连接被终止，或客户端、预留连接或连接池已关闭 |
+| `ERR_MYSQL_CONNECTION_FAILED` | 连接被接受，但在握手完成前关闭。重试至 `connectionTimeout` 超时 |
+| `ERR_MYSQL_CONNECTION_REFUSED` | 该地址无人监听。立即失败且不重试 |
+| `ERR_MYSQL_CONNECTION_TIMEOUT` | 未能在超时期限内建立连接 |
+| `ERR_MYSQL_IDLE_TIMEOUT` | 连接因空闲超时关闭。报告给 `onclose` |
+| `ERR_MYSQL_LIFETIME_TIMEOUT` | 连接超过最长存续时间。报告给 `onclose` |
+
+| 错误码                                   | 说明                             |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `ERR_MYSQL_AUTHENTICATION_FAILED` | 握手失败，例如 SSL 模式要求 TLS 但服务器不提供 |
+| `ERR_MYSQL_PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` | 服务器要求使用 RSA 加密后的密码。建议启用 TLS 并验证证书。`allowPublicKeyRetrieval: true` 是未使用 TLS 时的公钥检索选项 |
+| `ERR_MYSQL_UNSUPPORTED_AUTH_PLUGIN` | 账号使用了 Bun 不支持的插件。错误消息会列出插件名称 |
+| `ERR_MYSQL_UNSUPPORTED_PROTOCOL_VERSION` | 服务器使用的协议版本不是 10 |
+| `ERR_MYSQL_MISSING_AUTH_DATA` | 服务器未发送认证数据 |
+| `ERR_MYSQL_INVALID_AUTH_SWITCH_REQUEST` | 切换认证插件的请求无效 |
+| `ERR_MYSQL_INVALID_PUBLIC_KEY` | 服务器发送的 RSA 公钥无效 |
+| `ERR_MYSQL_FAILED_TO_ENCRYPT_PASSWORD` | Bun 无法使用服务器的密钥加密密码 |
+
+密码错误时，服务器返回错误 `ERR_MYSQL_SERVER_ERROR`，其中 `errno` 为 `1045`。
+
+其余是协议错误，通常表示 Bun 无法解码服务器的数据包。这些错误包括 `ERR_MYSQL_MALFORMED_PACKET`、`ERR_MYSQL_UNEXPECTED_PACKET`、`ERR_MYSQL_OVERFLOW`、`ERR_MYSQL_UNSUPPORTED_COLUMN_TYPE`、`ERR_MYSQL_UNKNOWN_ERROR` 和其他 `ERR_MYSQL_INVALID_*` 错误码。
+
+<a id="sqlite-specific-errors" />
 
 ### SQLite 特有错误
 
-SQLite 错误包含 SQLite 的标准错误码和错误号：
-
-<Accordion title="常见 SQLite 错误码">
+SQLite 错误携带 SQLite 的[扩展结果码](https://www.sqlite.org/rescode.html#extrc)和编号。违反约束时会报告具体的约束错误，例如 `SQLITE_CONSTRAINT_UNIQUE` 和 `2067`。若要匹配 `SQLITE_CONSTRAINT` 和 `19` 代表的整个错误类别，可使用 `error.code.startsWith("SQLITE_CONSTRAINT")` 或 `(error.errno & 0xff) === 19`。
 
 | 错误码              | errno | 说明                         |
-| ------------------- | ----- | ---------------------------- |
-| `SQLITE_CONSTRAINT` | 19    | 约束冲突（唯一、检查、非空等） |
+| ------------------------------ | ----- | ---------------------------------------------------- |
+| `SQLITE_CONSTRAINT_PRIMARYKEY` | 1555 | 主键重复 |
+| `SQLITE_CONSTRAINT_UNIQUE` | 2067 | 违反 UNIQUE 约束 |
+| `SQLITE_CONSTRAINT_NOTNULL` | 1299 | 违反 NOT NULL 约束 |
+| `SQLITE_CONSTRAINT_CHECK` | 275 | 违反 CHECK 约束 |
+| `SQLITE_CONSTRAINT_FOREIGNKEY` | 787 | 违反 FOREIGN KEY 约束 |
+| `SQLITE_ERROR` | 1 | SQL 错误，例如语法错误或表不存在 |
 | `SQLITE_BUSY`       | 5     | 数据库正被锁定               |
 | `SQLITE_LOCKED`     | 6     | 表被锁                     |
 | `SQLITE_READONLY`   | 8     | 试图写入只读数据库           |
@@ -1225,27 +1962,32 @@ SQLite 错误包含 SQLite 的标准错误码和错误号：
 | `SQLITE_MISUSE`     | 21    | 错误使用 SQLite 库          |
 | `SQLITE_AUTH`       | 23    | 访问权限被拒绝                |
 
+Bun 自己抛出的错误的 `errno` 为 `0`，包括 `ERR_SQLITE_CONNECTION_CLOSED`、`ERR_SQLITE_INVALID_TRANSACTION_STATE`、`ERR_SQLITE_QUERY_CANCELLED` 和 `ERR_SQLITE_NOT_TAGGED_CALL`。
+
 错误处理示例：
 
 ```ts
+import { SQL } from "bun";
+
 const sqlite = new SQL("sqlite://app.db");
 
 try {
   await sqlite`INSERT INTO users (id, name) VALUES (1, 'Alice')`;
-  await sqlite`INSERT INTO users (id, name) VALUES (1, 'Bob')`; // 主键重复
+  await sqlite`INSERT INTO users (id, name) VALUES (1, 'Bob')`; // Duplicate ID
 } catch (error) {
   if (error instanceof SQL.SQLiteError) {
-    if (error.code === "SQLITE_CONSTRAINT") {
-      console.log("约束冲突:", error.message);
-      // 处理唯一约束冲突
+    if (error.code === "SQLITE_CONSTRAINT_PRIMARYKEY") {
+      console.log("Duplicate id:", error.message); // "UNIQUE constraint failed: users.id"
+    } else if (error.code.startsWith("SQLITE_CONSTRAINT")) {
+      console.log("Constraint violation:", error.message);
     }
   }
 }
 ```
 
-</Accordion>
-
 ---
+
+<a id="numbers-and-bigint" />
 
 ## 数字与 BigInt
 
@@ -1260,13 +2002,19 @@ console.log(typeof x, x); // "字符串" "9223372036854777"
 console.log(typeof y, y); // "数字" 12345
 ```
 
+`number` 参数通过 `Number.isSafeInteger()` 检查时会作为整数处理（PostgreSQL 为 `int4` 或 `int8`，MySQL 为 `INT` 或 `BIGINT`）。其他数字都是双精度浮点数。由参数派生的结果会继承参数的类型。例如在 PostgreSQL 上，`` sql`SELECT ${2 ** 40} AS x` `` 中的 `x` 列是 `int8`，返回值是字符串。
+
 ---
+
+<a id="bigint-instead-of-strings" />
 
 ## 使用 BigInt 代替字符串
 
 要将大数作为 `BigInt` 而不是字符串获取，请在创建 SQL 客户端时将 `bigint` 选项设置为 `true`：
 
 ```ts
+import { SQL } from "bun";
+
 const sql = new SQL({
   bigint: true,
 });
@@ -1276,45 +2024,57 @@ const [{ x }] = await sql`SELECT 9223372036854777 as x`;
 console.log(typeof x, x); // "bigint" 9223372036854777n
 ```
 
+`bigint: true` 的效果取决于适配器：
+
+| 适配器 | 未设置 `bigint` | 设置 `bigint: true` |
+| --------------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| PostgreSQL | `int8` 是字符串 | 所有 `int8` 都是 `BigInt`，例如 `5n` |
+| MySQL / MariaDB | 超出 32 位范围的 `BIGINT` 是字符串 | 超出 32 位范围的 `BIGINT` 是 `BigInt`。范围内的值仍是数字 |
+| SQLite | 整数是数字，大于 2<sup>53</sup> 时会损失精度 | 每个整数都是 `BigInt`，与设置 `safeIntegers: true` 相同 |
+
 ---
+
+<a id="dates-and-time-zones" />
+
+## 日期和时区
+
+PostgreSQL 的 `timestamp` 以及 MySQL 的 `DATETIME` 和 `TIMESTAMP` 在传输时没有时区偏移量。无论主机采用哪个时区，Bun 都按 **UTC** 读取这些值，并将 `date` 或 `DATE` 读取为 UTC 的午夜时间。Bun 按 UTC 钟表时间保存 `Date` 参数，因此会读回同一时刻。
+
+```ts
+// created_at timestamp = 2024-01-15 12:00:00
+const [row] = await sql`SELECT created_at FROM events`;
+row.created_at.toISOString(); // "2024-01-15T12:00:00.000Z" on every host
+```
+
+`pg`、`postgres.js`、`mysql2` 和 `mariadb` 会按**本地时间**读取 `timestamp` 或 `DATETIME`。如果在使用非 UTC 时区的主机上从其中一个驱动迁移，同一个存储值会代表不同的时刻。`timestamptz` 携带时区偏移量，在各个驱动中的语义一致。
+
+---
+
+<a id="roadmap" />
 
 ## 路线图
 
 我们尚未完成的事项：
 
-- Column name transforms (for example, `snake_case` to `camelCase`). This is mostly blocked on a unicode-aware implementation of changing the case in C++ using WebKit's `WTF::String`.
 - Column type transforms
 
+---
+
+<a id="database-specific-features" />
+
 ## 数据库特有功能
+
+<a id="authentication-methods" />
 
 #### 认证方式
 
 MySQL 支持多种认证插件，自动协商：
 
-MySQL supports multiple authentication plugins, which the client negotiates automatically:
+- **`mysql_native_password`** - Traditional MySQL authentication, widely compatible
+- **`caching_sha2_password`** - Default in MySQL 8.0+, more secure with RSA key exchange
+- **`sha256_password`** - SHA-256 based authentication
 
-客户端自动处理服务器请求切换认证插件，包括非 SSL 下的密码安全交换。
-
-The client automatically handles authentication plugin switching when the server requests it.
-
-MySQL 对所有参数化查询使用服务端预处理语句：
-
-```ts
-// 自动创建服务端预处理语句
-const user = await mysql`SELECT * FROM users WHERE id = ${userId}`;
-
-// 预处理语句缓存并重复使用
-for (const id of userIds) {
-  await mysql`SELECT * FROM users WHERE id = ${id}`; // 重用同一预处理语句
-}
-
-// 查询流水线 - 并行发送多个语句
-const [users, orders, products] = await Promise.all([
-  mysql`SELECT * FROM users WHERE active = ${true}`,
-  mysql`SELECT * FROM orders WHERE status = ${"pending"}`,
-  mysql`SELECT * FROM products WHERE in_stock = ${true}`,
-]);
-```
+服务器要求切换认证插件时，客户端自动处理。对于两个 SHA-256 插件，建议使用 TLS 并验证证书。`allowPublicKeyRetrieval: true` 是无 TLS 时的公钥检索选项。`caching_sha2_password` 也支持通过 Unix 套接字连接。
 
 #### 多结果集
 
@@ -1330,9 +2090,29 @@ const multiResults = await mysql`
 `.simple();
 ```
 
+同一连接上的查询会在各自的语句预处理完成后发出，无需等待前面的响应。某个语句首次在连接上使用时，后续查询会等到它预处理完成。错误只会使发生错误的查询失败。
+
+#### Multiple Result Sets
+
+MySQL can return multiple result sets from multi-statement queries:
+
+```ts
+import { SQL } from "bun";
+
+const mysql = new SQL("mysql://user:pass@localhost/mydb");
+
+// Multi-statement queries with simple() method
+const multiResults = await mysql`
+  SELECT * FROM users WHERE id = 1;
+  SELECT * FROM orders WHERE user_id = 1;
+`.simple();
+```
+
 #### 字符集与排序规则
 
 `Bun.SQL` 对 MySQL 连接使用 `utf8mb4` 字符集，涵盖包括表情符号在内的所有 Unicode 字符。
+
+<a id="connection-attributes" />
 
 #### 连接属性
 
@@ -1345,19 +2125,21 @@ Bun 会向 MySQL 发送客户端信息以便进行监控：
 // 可以在 MySQL performance_schema.session_connect_attrs 中查看
 ```
 
+<a id="type-handling" />
+
 #### 类型处理
 
 Bun converts MySQL types to JavaScript types:
 
 | MySQL 类型                              | JavaScript 类型          | 说明                                                                                             |
 | --------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------ |
-| INT, TINYINT, MEDIUMINT                 | number                   | 在安全整数范围内                                                                                 |
+| INT、TINYINT、SMALLINT、MEDIUMINT | number | 在安全整数范围内 |
 | BIGINT                                  | string, number or BigInt | 如果值适合 i32/u32，则为 number，否则根据 `bigint` 选项为 string 或 BigInt                     |
 | DECIMAL, NUMERIC                        | string                   | 用于保留精度                                                                                     |
 | FLOAT, DOUBLE                           | number                   |                                                                                                  |
 | DATE                                    | Date                     | JavaScript Date object                                                                           |
 | DATETIME, TIMESTAMP                     | Date                     | Decoded as UTC (see note below); `0000-00-00` becomes an Invalid Date                            |
-| TIME                                    | string                   | Formatted as `HH:MM:SS` (`HHH:MM:SS` above 99 hours); prepared queries drop fractional seconds   |
+| TIME | string | 格式为 `HH:MM:SS`（超过 99 小时时为 `HHH:MM:SS`），并保留列的小数位数 |
 | YEAR                                    | number                   |                                                                                                  |
 | CHAR, VARCHAR, VARSTRING, STRING        | string                   |                                                                                                  |
 | TINY TEXT, MEDIUM TEXT, TEXT, LONG TEXT | string                   |                                                                                                  |
@@ -1366,71 +2148,135 @@ Bun converts MySQL types to JavaScript types:
 | BIT(1)                                  | boolean                  | BIT(1) in MySQL                                                                                  |
 | GEOMETRY                                | Buffer                   | Binary character set; the bytes are a 4-byte SRID followed by WKB                                |
 
-`DATETIME` and `TIMESTAMP` values have no timezone on the wire, so Bun reads them back as **UTC**. The `Date` you get has the same UTC wall-clock that was stored, regardless of the machine's timezone. Reading as UTC matches how Bun writes values (a bound `Date` stores its UTC components). The same applies to PostgreSQL's `timestamp` (without time zone); `timestamptz` carries an explicit offset and is unaffected.
+`DATETIME` 和 `TIMESTAMP` 在传输时没有时区，Bun 会按 **UTC** 读取。请参阅[日期和时区](#dates-and-time-zones)。
 
 Bun also sets `time_zone = '+00:00'` on every MySQL connection it opens. The server converts `TIMESTAMP` columns through the session time zone, so this keeps the stored instant equal to the `Date` you bound, and it makes server-side time functions such as `NOW()` and `CURRENT_TIMESTAMP` evaluate in UTC. There is no option to pick a different session time zone yet: a manual `SET time_zone = ...` reaches only the one pooled connection that runs it ([#40254](https://github.com/oven-sh/bun/issues/40254) tracks a per-connection option).
+
+<a id="differences-from-postgresql" />
 
 #### 与 PostgreSQL 的差异
 
 API 是统一的，但行为有所不同：
 
-1. **参数占位符**：MySQL 内部使用 `?`，Bun 自动转换 `$1`、`$2` 风格占位符
-2. **RETURNING 语法**：MySQL 不支持 RETURNING，使用 `result.lastInsertRowid` 或单独 SELECT
-3. **数组类型**：MySQL 无原生数组类型，区别于 PostgreSQL
+1. **参数占位符**：标签模板会为你生成占位符。传给 `sql.unsafe` 或 `sql.file` 的字符串必须使用 `?`，MySQL 会拒绝 `$1`
+2. **RETURNING 子句**：在 MySQL 中，请使用 `result.lastInsertRowid` 或单独的 SELECT。MariaDB 支持 `INSERT ... RETURNING`
+3. **数组类型**：对于 JavaScript 数组，Bun 会将其作为 JSON 发送给 MySQL
+4. **事务中的 DDL**：`CREATE`、`ALTER` 和 `DROP` 会提交当前打开的事务（参阅[事务](#transactions)）
+5. **启动参数**：`connection` 选项仅适用于 PostgreSQL
+
+<a id="mysql-specific-features" />
 
 ### MySQL 特有功能
 
 我们尚未实现对 `LOAD DATA INFILE` 的支持。
 
+<a id="postgresql-specific-features" />
+
 ### PostgreSQL 特有功能
 
-尚未实现：
+#### 类型处理
 
-- `COPY` 支持
+Bun 会将 PostgreSQL 类型转换成 JavaScript 类型：
 
-未实现的一些较少用特性：
+| PostgreSQL 类型 | JavaScript 类型 | 说明 |
+| ------------------------------------------------------------------ | ---------------- | ---------------------------------------------------------------------------------------- |
+| `smallint`, `integer`, `oid`                                       | number           |                                                                                          |
+| `bigint` | string 或 BigInt | 取决于 `bigint` 选项 |
+| `double precision`                                                 | number           |                                                                                          |
+| `real` | number | 参阅[类型化数组和 `real`](#typed-arrays-and-real) |
+| `numeric`、`money` | string | 保留精度 |
+| `boolean`                                                          | boolean          |                                                                                          |
+| `text`, `varchar`, `char`                                          | string           |                                                                                          |
+| `date`、`timestamp`、`timestamptz` | Date | 参阅[日期和时区](#dates-and-time-zones) |
+| `time`、`timetz`、`interval` | string | 采用 PostgreSQL 输出的格式 |
+| `json`、`jsonb` | object/array | 自动解析 |
+| `bytea`                                                            | Buffer           |                                                                                          |
+| `uuid`、`inet`、范围类型、几何类型和其他所有类型 | string | 采用 PostgreSQL 输出的格式 |
+| `integer[]`、`real[]` | 类型化数组 | 或普通 `Array`。参阅[类型化数组和 `real`](#typed-arrays-and-real) |
+| 其他内置类型的数组，例如 `text[]`、`bigint[]` | Array | 普通 `Array`。按维度嵌套，`null` 对应 `NULL`，元素类型见本表 |
+
+<a id="typed-arrays-and-real" />
+
+##### 类型化数组和 `real`
+
+Bun 读取 `real`、`integer[]` 和 `real[]` 的方式取决于 PostgreSQL 发送结果的格式：
+
+| PostgreSQL 类型 | 二进制格式 | 文本格式 |
+| --------------- | ------------------------------------------------ | ----------------------------------------- |
+| `real` | 精确的 32 位浮点数，例如 `0.10000000149011612` | PostgreSQL 输出的数值，例如 `0.1` |
+| `integer[]`     | `Int32Array`                                     | `Array`                                   |
+| `real[]`        | `Float32Array`                                   | `Array`                                   |
+
+无参数查询首次运行时，使用 `.simple()`、使用不传值的 `sql.unsafe()`，或设置 `prepare: false` 时，结果以文本形式传输。其他结果均以二进制传输。
+
+无论采用哪种格式，含有 `NULL` 或有多个维度的数组都会成为普通 `Array`，因为类型化数组无法表示这两种情况。所以同一列有时会返回类型化数组，有时会返回普通 `Array`。这种数组的 `real` 元素遵循上表。
+
+为兼容两种格式，可用 `Array.from(row.ids)` 将两种数组转成普通 `Array`，也可用 `Math.fround(row.price)` 获得两种格式对应的 32 位值。比较时也应使用该值。`WHERE price = ${Math.fround(0.1)}` 可匹配值为 `0.1` 的 `real` 列，`WHERE price = ${0.1}` 则无法匹配。
+
+<a id="not-implemented-yet" />
+
+#### 尚未实现
+
+一些不太常见的功能尚未实现，例如：
 
 - GSSAPI 认证
-- `SCRAM-SHA-256-PLUS` 支持
+- 流式复制
 - Point 和 PostGIS 类型
-- 多维整数数组（仅支持部分类型）
 
 ---
 
 ## 常见模式与最佳实践
 
+<a id="working-with-mysql-result-sets" />
+
 ### 处理 MySQL 结果集
 
 ```ts
-// 获取插入 ID
+// Getting insert ID after INSERT
 const result = await mysql`INSERT INTO users (name) VALUES (${"Alice"})`;
-console.log(result.lastInsertRowid); // MySQL 的 LAST_INSERT_ID()
+console.log(result.lastInsertRowid); // MySQL's LAST_INSERT_ID()
 
-// 受影响的行数
+// Handling affected rows
 const updated = await mysql`UPDATE users SET active = ${false} WHERE age < ${18}`;
-console.log(updated.affectedRows); // 更新行数
+console.log(updated.affectedRows); // Number of rows updated
+console.log(updated.count); // The same number
 
-// 使用 MySQL 专用函数
-const now = await mysql`SELECT NOW() as current_time`;
-const uuid = await mysql`SELECT UUID() as id`;
+// Using MySQL-specific functions
+const now = await mysql`SELECT NOW() AS now`;
+const uuid = await mysql`SELECT UUID() AS id`;
 ```
+
+- `affectedRows` 统计值发生变化的行数。`UPDATE` 将某行设置为原有值时不会计入。要像 `mysql2`、`mariadb` 连接器、PostgreSQL 和 SQLite 那样返回 `WHERE` 子句匹配的行数，请传入 `foundRows: true`，或在 URL 中加上 `?foundRows=true`。
+- `lastInsertRowid` 的值不超过 `Number.MAX_SAFE_INTEGER` 时为 `number`。更大的键是字符串，设置 `bigint: true` 时则为 `BigInt`。
+- `command` 为 `null`，因为 MySQL 协议不报告它。
+
+<a id="mysql-error-handling" />
 
 ### MySQL 错误处理
 
 ```ts
+import { SQL } from "bun";
+
+const mysql = new SQL("mysql://user:pass@localhost/mydb");
+
 try {
   await mysql`INSERT INTO users (email) VALUES (${"duplicate@email.com"})`;
 } catch (error) {
-  if (error.code === "ER_DUP_ENTRY") {
-    console.log("检测到重复条目");
-  } else if (error.code === "ER_ACCESS_DENIED_ERROR") {
-    console.log("访问被拒绝");
-  } else if (error.code === "ER_BAD_DB_ERROR") {
-    console.log("数据库不存在");
+  if (error instanceof SQL.MySQLError) {
+    if (error.errno === 1062) {
+      console.log("Duplicate entry detected"); // ER_DUP_ENTRY
+    } else if (error.errno === 1045) {
+      console.log("Access denied"); // ER_ACCESS_DENIED_ERROR
+    } else if (error.errno === 1049) {
+      console.log("Database does not exist"); // ER_BAD_DB_ERROR
+    }
   }
-  // MySQL 错误码与 mysql/mysql2 包兼容
 }
 ```
+
+`error.code` 是 Bun 自己的错误码，三种情况都是 `ERR_MYSQL_SERVER_ERROR`。`mysql2` 将 `ER_DUP_ENTRY` 等名称放入 `code`，从该库迁移时可比较 `errno`。
+
+<a id="performance-tips-for-mysql" />
 
 ### MySQL 性能优化建议
 
@@ -1439,6 +2285,10 @@ try {
 3. **批量操作用事务包裹**：关联查询放在同个事务里
 4. **合理建立索引**：MySQL 查询性能依赖索引策略
 5. **使用 `utf8mb4` 字符集**：默认启用，支持完整 Unicode 字符。
+
+---
+
+<a id="frequently-asked-questions" />
 
 ## 常见问题
 
@@ -1449,36 +2299,40 @@ try {
 	<Accordion title="How do I know which database adapter is being used?">
 		Bun detects the adapter automatically from the connection string:
 
-    	- 以 `mysql://` 或 `mysql2://` 开头为 MySQL
-    	- 匹配 SQLite 格式（`:memory:`、`sqlite://`、`file://`）为 SQLite
-    	- 其他默认使用 PostgreSQL
+        - 以 `mysql://` 或 `mysql2://` 开头的 URL 使用 MySQL，以 `mariadb://` 开头的 URL 使用 MariaDB
+        - 匹配 SQLite 格式（`:memory:`、`sqlite://`、`file://`）为 SQLite
+        - `postgres://`、`postgresql://` 和没有协议的字符串使用 PostgreSQL
+
+        `sql.options.adapter` 保存最终采用的适配器。
     </Accordion>
     <Accordion title="支持 MySQL 存储过程吗？">
-    	支持，包括 OUT 参数和多个结果集：
+        支持，包括 OUT 参数和多个结果集：
 
-    	```ts
-    	// 调用存储过程
-    	const results = await mysql`CALL GetUserStats(${userId}, @total_orders)`;
+        ```ts
+        // 调用存储过程
+        const results = await mysql`CALL GetUserStats(${userId}, @total_orders)`;
 
-    	// 获取 OUT 参数
-    	const outParam = await mysql`SELECT @total_orders as total`;
-    	```
+        // 获取 OUT 参数
+        const outParam = await mysql`SELECT @total_orders as total`;
+        ```
     </Accordion>
     <Accordion title="可以使用 MySQL 特有语法吗？">
-    	当然，可以使用所有 MySQL 专属语法：
+        当然，可以使用所有 MySQL 专属语法：
 
-    	```ts
-    	// MySQL 特殊语法示例
-    	await mysql`SET @user_id = ${userId}`;
-    	await mysql`SHOW TABLES`;
-    	await mysql`DESCRIBE users`;
-    	await mysql`EXPLAIN SELECT * FROM users WHERE id = ${id}`;
-    	```
+        ```ts
+        // MySQL 特殊语法示例
+        await mysql`SET @user_id = ${userId}`;
+        await mysql`SHOW TABLES`;
+        await mysql`DESCRIBE users`;
+        await mysql`EXPLAIN SELECT * FROM users WHERE id = ${id}`;
+        ```
     </Accordion>
 
 </AccordionGroup>
 
 ---
+
+<a id="why-not-just-use-an-existing-library" />
 
 ## 为什么不直接用已有库？
 
@@ -1488,6 +2342,8 @@ try {
 
 1. 我们认为，对于开发者来说，将数据库驱动内置到 Bun 中会更加简单。你花在挑选库上的时间，本可以用来构建应用。
 2. 我们利用了一些 JavaScriptCore 引擎内部机制来更快地创建对象，而这些机制很难在库中实现。
+
+<a id="credits" />
 
 ## 鸣谢
 

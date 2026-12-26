@@ -5,6 +5,8 @@ description: "显示来自 npm 注册表的包元数据"
 
 `bun info` 显示来自 npm 注册表的包元数据。
 
+<a id="usage" />
+
 ## 用法
 
 ```bash terminal icon="terminal"
@@ -13,6 +15,8 @@ bun info react
 
 `bun info react` 会输出该软件包的最新版本、描述、主页、依赖项及其他元数据。
 
+<a id="viewing-specific-versions" />
+
 ## 查看特定版本
 
 要查看特定版本的信息：
@@ -20,6 +24,15 @@ bun info react
 ```bash terminal icon="terminal"
 bun info react@18.0.0
 ```
+
+版本范围或发行标签会选中与 `bun add` 安装时相同的版本。不存在的发行标签会导致报错：
+
+```bash terminal icon="terminal"
+bun info react@^18 version
+bun info react@canary version
+```
+
+<a id="viewing-specific-properties" />
 
 ## 查看特定属性
 
@@ -31,13 +44,38 @@ bun info react dependencies
 bun info react repository.url
 ```
 
+属性路径与 `npm view` 和 [`bun pm pkg`](/pm/cli/pm#pkg) 使用相同语法。用点号或 `[index]` 进入对象或数组。方括号内的名称按字面值读取，因此可以包含点号。数组后的属性名用于读取每个元素的该属性：
+
+```bash terminal icon="terminal"
+bun info react maintainers[0].name     # first maintainer's name
+bun info react maintainers.name        # every maintainer's name
+bun info react dist-tags.latest
+bun info react "time[18.0.0]"          # publish time of 18.0.0
+bun info react "exports[.].default"
+```
+
+提供多个属性时，每项会打印一行 `name = value`。不存在的属性会跳过，如果所有属性都不存在，命令就会失败。
+
+```bash terminal icon="terminal"
+bun info react name version license
+```
+
+首先在所选版本中查找属性，再在该软件包的注册表文档中查找，例如 `dist-tags`、`time` 和 `readme`。
+
+<a id="json-output" />
+
 ## JSON 输出
 
 若要获得 JSON 格式的输出，使用 `--json` 参数：
 
 ```bash terminal icon="terminal"
 bun info react --json
+bun info react version dist.tarball --json   # {"version": "...", "dist.tarball": "..."}
 ```
+
+`bun info` 不需要 `package.json`。不提供软件包名称时，它会显示当前目录的 `package.json` 中的软件包。
+
+<a id="alias" />
 
 ## 别名
 
@@ -46,6 +84,8 @@ bun info react --json
 ```bash terminal icon="terminal"
 bun pm view react  # 等同于: bun info react
 ```
+
+<a id="examples" />
 
 ## 示例
 

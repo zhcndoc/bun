@@ -71,6 +71,14 @@ bun run <文件或脚本>
   使用更少内存，但更频繁地进行垃圾回收
 </ParamField>
 
+<ParamField path="--aot" type="boolean">
+  像 <code>bun compile</code> 一样检查程序，然后在内置对象只读的模式下运行它。实验性功能
+</ParamField>
+
+<ParamField path="--aot-allow-code-from-disk" type="boolean">
+  使用 <code>--aot</code> 时，像 <code>bun compile --aot-allow-code-from-disk</code> 一样检查程序
+</ParamField>
+
 <ParamField path="--expose-gc" type="boolean">
   在全局对象上暴露 <code>gc()</code>。对 <code>Bun.gc()</code> 无影响
 </ParamField>
@@ -109,6 +117,14 @@ bun run <文件或脚本>
 </ParamField>
 
 ### 开发工作流
+
+<ParamField path="--check" type="boolean">
+  运行前先做类型检查。发现类型错误时会停止运行。请参阅 <a href="/runtime/check">bun check</a>
+</ParamField>
+
+<ParamField path="--runExternalCode" type="boolean">
+  使用 <code>--check</code> 时，在 <code>node_modules</code> 中运行 tsconfig.json 的 <code>contentMappers</code> 列出的程序。请参阅<a href="/runtime/check#vue-svelte-astro-and-other-file-types">内容映射器</a>
+</ParamField>
 
 <ParamField path="--watch" type="boolean">
   文件变更时自动重启进程

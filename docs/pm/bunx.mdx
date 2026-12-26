@@ -43,7 +43,13 @@ console.log("Hello world!");
 bunx my-cli
 ```
 
-与 `npx` 一样，`bunx` 会先检查是否已在本地安装该包，然后再回退到从 `npm` 自动安装。`bunx` 会将已安装的包存储在 Bun 的[全局缓存](/pm/global-cache)中，以供日后使用。
+与 `npx` 类似，`bunx` 会先检查本地安装的软件包，再尝试从 `npm` 自动安装。指定版本（`bunx my-cli@2`）时不会使用本地软件包。`bunx` 会将已安装的软件包存放在 Bun 的[全局缓存](/pm/global-cache)中，便于之后使用。
+
+在 macOS 和 Linux 上，如果项目中已有该软件包，但可执行文件缺失或没有执行权限，`bunx my-cli` 会报错退出，并在错误消息中指出该文件。它不会再下载一份。
+
+`bunx my-cli` 每天向注册表查询一次软件包及其依赖的新版本。如果注册表无法访问，或返回 5xx、429 或 408 状态码，它会给出警告并运行已有版本。`bunx my-cli@latest` 每次运行都会查询。
+
+<a id="arguments-and-flags" />
 
 ## 参数和标志
 
@@ -54,6 +60,8 @@ bunx my-cli --foo bar
 ```
 
 ---
+
+<a id="shebangs" />
 
 ## Shebang 行
 
@@ -70,6 +78,8 @@ bunx --bun my-cli # 正确
 bunx my-cli --bun # 错误
 ```
 
+<a id="package-flag" />
+
 ## 软件包标志
 
 **`--package <pkg>` 或 `-p <pkg>`** - 从指定的软件包运行二进制文件。当二进制文件名与软件包名称不同时非常有用：
@@ -77,6 +87,12 @@ bunx my-cli --bun # 错误
 ```bash terminal icon="terminal"
 bunx -p renovate renovate-config-validator
 bunx --package @angular/cli ng
+```
+
+与 `npx` 类似，命令可以是任意程序。它会优先在自己的 `PATH` 中查找该软件包的可执行文件：
+
+```bash terminal icon="terminal"
+bunx -p typescript sh -c "tsc --version"
 ```
 
 要强制脚本始终使用 Bun 运行，请为其指定一个 `bun` shebang。

@@ -5,6 +5,8 @@ description: "Bun 如何解析模块以及处理 JavaScript 和 TypeScript 中�
 
 JavaScript 生态系统正经历一场从 CommonJS 模块转向原生 ES 模块（ESM）的长期变革。不同的运行时和构建工具历来对导入说明符如何映射到磁盘上的文件意见不一。Bun 致力于提供一致且可预测、无需配置的模块解析系统。
 
+<a id="syntax" />
+
 ## 语法
 
 考虑以下文件。
@@ -96,6 +98,8 @@ exports.hello = hello;
 
 ---
 
+<a id="module-systems" />
+
 ## 模块系统
 
 Bun 原生支持 CommonJS 和 ES 模块。对于新项目，推荐使用 ES 模块格式，但 CommonJS 模块在 Node.js 生态系统中仍被广泛使用。
@@ -103,9 +107,11 @@ Bun 原生支持 CommonJS 和 ES 模块。对于新项目，推荐使用 ES 模�
 在 Bun 的 JavaScript 运行时中，ES 模块和 CommonJS 模块都可以使用 `require`。如果目标模块是 ES 模块，`require` 会返回模块命名空间对象（等价于 `import * as`）。如果目标模块是 CommonJS 模块，`require` 会返回 `module.exports` 对象（与 Node.js 中相同）。
 
 | 模块类型    | `require()`      | `import * as`                                                        |
-| ----------- | ---------------- | ------------------------------------------------------------------- |
+| ----------- | ---------------- | ----------------------------------------------------------------------- |
 | ES 模块     | 模块命名空间对象 | 模块命名空间对象                                                    |
 | CommonJS    | module.exports   | `default` 是 `module.exports`，`module.exports` 的键作为命名导出 |
+
+<a id="using-require" />
 
 ### 使用 `require()`
 
@@ -138,6 +144,8 @@ CommonJS 与 ES 模块之间最大的区别在于，CommonJS 模块是同步的�
 
 </Accordion>
 
+<a id="using-import" />
+
 ### 使用 `import`
 
 你可以 `import` 任何文件或包，甚至是 `.cjs` 文件。
@@ -147,6 +155,8 @@ import { foo } from "./foo"; // 扩展名可选
 import bar from "./bar.ts";
 import { stuff } from "./my-commonjs.cjs";
 ```
+
+<a id="using-import-and-require-together" />
 
 ### 同时使用 `import` 和 `require()`
 
@@ -159,6 +169,8 @@ import Stuff from "./my-commonjs.cjs";
 const myStuff = require("./my-commonjs.cjs");
 ```
 
+<a id="top-level-await" />
+
 ### 顶层 await
 
 唯一的例外是顶层 await。你不能 `require()` 使用了顶层 await 的文件，因为 `require()` 是同步函数。
@@ -166,6 +178,8 @@ const myStuff = require("./my-commonjs.cjs");
 幸运的是，很少有库使用顶层 await，因此这通常不是问题。但如果你在应用程序代码中使用顶层 await，请确保该文件不会在应用程序的其他位置被 `require()`。请改用 `import` 或[动态 `import()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/import)。
 
 ---
+
+<a id="importing-packages" />
 
 ## 导入包
 
@@ -184,10 +198,11 @@ import { stuff } from "foo";
   "name": "foo",
   "exports": {
     "bun": "./index.js",
-    "node-addons": "./index.js", // 除非传入了 --no-addons
+    "node-addons": "./index.js", // unless --no-addons was passed
+    "module-sync": "./index.mjs", // an ES module without top-level await
     "node": "./index.js",
-    "require": "./index.js", // 如果导入方使用 require()
-    "import": "./index.mjs", // 如果导入方使用 import
+    "require": "./index.js", // if the importer uses require()
+    "import": "./index.mjs", // if the importer uses import
     "default": "./index.js"
   }
 }
@@ -266,6 +281,8 @@ NODE_PATH=./packages:./lib bun run src/index.js  # Unix/macOS
 NODE_PATH="./packages;./lib" bun run src/index.js  # Windows
 ```
 
+<a id="custom-conditions" />
+
 ### 自定义条件
 
 `--conditions` 标志指定从 `package.json` 的 `"exports"` 解析包时要使用的条件。
@@ -290,6 +307,8 @@ await Bun.build({
 });
 ```
 
+<a id="built-in-replacements-for-npm-packages" />
+
 ### npm 包的内置替代项
 
 Bun 内置了少数几个 npm 包的实现。当你导入以下说明符之一时，Bun 会加载内置模块。即使该包已安装在 `node_modules` 中，Bun 也会这样处理。
@@ -305,13 +324,15 @@ Bun 内置了少数几个 npm 包的实现。当你导入以下说明符之一�
 | `abort-controller`、`abort-controller/polyfill`                                       | 全局的 `AbortController` 和 `AbortSignal`。                                                                                     |
 | `next/dist/compiled/undici`、`next/dist/compiled/node-fetch`、`next/dist/compiled/ws` | 与 `undici`、`node-fetch` 和 `ws` 相同的内置模块。                                                                              |
 
-内置模块并未实现其替代包的所有 API。例如，内置的 `undici` 导出了 `Agent`、`Pool`、`Client`、`ProxyAgent` 和 `MockAgent`，以确保导入成功。这些类不会管理连接，而且 `fetch` 会忽略 `dispatcher` 选项。`stream()`、`pipeline()`、`connect()` 和 `upgrade()` 会抛出错误。如果你的代码需要的 API 缺失，请[提交问题](https://bun.com/issues)。
+内置模块不一定实现所替代软件包的每个 API。例如内置 `undici` 导出 `Agent`、`Pool`、`Client`、`ProxyAgent` 和 `MockAgent`，使这些名称可以正常导入。对应类不管理连接，`fetch` 也会忽略 `dispatcher` 选项。`EnvHttpProxyAgent` 的 `compose()` 方法会返回代理对象，不会应用拦截器。其他类没有 `compose()` 方法。`interceptors.decompress()` 返回一个拦截器，如果调度器应用它，就会抛出异常。`stream()`、`pipeline()`、`connect()` 和 `upgrade()` 都会抛出异常。如果代码需要缺少的 API，请[创建 issue](https://bun.com/issues)。
 
 Bun 会匹配整个说明符。其他任何子路径（例如 `undici/package.json`）都会解析为已安装的包。对于被替代的说明符，`require.resolve()` 和 `import.meta.resolve()` 会返回内置模块的名称，而不是文件路径。例如，`"undici"` 和 `"next/dist/compiled/undici"` 都会解析为 `"undici"`。
 
 当目标为 `bun` 时，[`bun build`](/bundler) 会应用相同的替代项，并在打包结果中保留导入。使用 `--target=node` 或 `--target=browser` 时，`bun build` 会打包 `node_modules` 中的副本。
 
 ---
+
+<a id="path-re-mapping" />
 
 ## 路径重映射
 
@@ -321,12 +342,14 @@ Bun 支持通过 `tsconfig.json` 中 TypeScript 的 [`compilerOptions.paths`](ht
 {
   "compilerOptions": {
     "paths": {
-      "config": ["./config.ts"],     // 映射标识符到文件
-      "components/*": ["components/*"] // 通配符匹配
+      "config": ["./config.ts"], // map specifier to file
+      "components/*": ["./components/*"] // wildcard matching
     }
   }
 }
 ```
+
+没有自己 `tsconfig.json` 的依赖项也会使用你的 `paths` 解析导入。在这种情况下，已安装的软件包优先于仅由 `baseUrl` 或 `"*"` 模式匹配到的项目文件。
 
 Bun 还支持 `package.json` 中 [Node.js 风格的子路径导入](https://nodejs.org/api/packages.html#subpath-imports)，其中映射路径必须以 `#` 开头。TypeScript 和编辑器也能解析这些路径，你可以同时使用这两种机制。
 
@@ -359,6 +382,79 @@ Bun 的打包器工作方式有所不同：它会将 CommonJS 模块包装在一
 
 ---
 
+<a id="import-suffixes" />
+
+## 导入后缀
+
+与 [Vite](https://vite.dev/guide/assets#explicit-url-imports) 类似，导入路径末尾的查询字符串会改变导入取得的内容。
+
+| 后缀 | 默认导出 |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| `?raw` | 文件的文本 |
+| `?url` | 文件的绝对路径 |
+| `?worker` | 将文件作为 `Worker` 启动的函数 |
+| `?sharedworker` | 行为相同，但使用 Bun 未提供的全局变量 `SharedWorker` |
+| `?worker&url` | 文件的绝对路径 |
+| `?inline` 用于 `.css` 文件 | 文件的文本 |
+| `?inline` 用于资源 | 文件的 `data:` URL（图像、字体、音频、视频、`.wasm`、`.txt` 等） |
+| `?init` 用于 `.wasm` 文件 | 接收导入对象并返回 `WebAssembly.Instance` 的异步函数 |
+
+```ts
+import shader from "./shader.glsl?raw";
+import path from "./resize.ts?url";
+import logo from "./logo.png?inline"; // "data:image/png;base64,..."
+import ResizeWorker from "./resize.ts?worker";
+
+const worker = new ResizeWorker({ name: "resize" });
+```
+
+这些后缀在 `bun run` 和 `bun test` 中生效，`bun build` 会对它们报错。对于其他 `?query` 或 `#hash`，打包时忽略后缀查找文件，但每个后缀都会打包一份独立的模块。开发服务器按文件维护唯一模块，因此遇到 `#hash` 会报错。
+
+---
+
+<a id="import-phases" />
+
+## 导入阶段
+
+`import source` 会提供 `.wasm` 文件编译得到的 [`WebAssembly.Module`](https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/Module)。Bun 会编译文件，但不会实例化，也不会加载该模块自身导入的内容。
+
+```ts
+import source addModule from "./add.wasm";
+
+const { exports } = new WebAssembly.Instance(addModule);
+const add = exports.add as (a: number, b: number) => number;
+add(1, 2); // 3
+
+// The dynamic form gives the same object
+const again = await import.source("./add.wasm");
+again === addModule; // true
+```
+
+`bun check` 会对两种形式执行类型检查。`tsc` 6.0 无法解析这两种语法。
+
+对同一个文件使用普通的 `import path from "./add.wasm"`，仍会得到文件路径。
+
+只有 WebAssembly 模块有可导入的模块源。对其他模块使用 `import source` 会抛出带 `ERR_SOURCE_PHASE_NOT_DEFINED` 代码的 `SyntaxError`，且不会运行模块。在 TypeScript 文件中，Bun 像处理其他未使用的导入一样移除未使用绑定的 `import source`，此时不会出错。
+
+`import defer * as ns from "./heavy.ts"` 和 `await import.defer("./heavy.ts")` 会加载目标模块及其导入的所有模块。首次读取目标模块的某个导出时，Bun 才会运行其中的 ES 模块。内置模块、带顶层 `await` 的模块，以及使用 `require`、`module` 或 `exports` 的 CommonJS 模块会在导入加载期间运行。这些模块发生的错误会使命令在导入时失败，而不是在首次读取时失败。
+
+`bun build` 会将 `import source` 或 `import.source()` 的 `.wasm` 文件复制到产物目录中，`bun build --compile` 会将其嵌入可执行文件。输出格式必须是 `esm`。
+
+- 使用 `--target bun` 或 `--target node` 时，导入会保留在产物中，并指向复制的文件。
+- 使用 `--target browser` 时，打包产物会获取并编译复制出来的文件，所以浏览器无需支持该语法。`import source` 会变成顶层 `await`，因此不能用 `require()` 加载包含它的文件。如果存在导入循环，请将它放在文件内其他导入之前。
+
+`bun build` 会原样保留[外部](/bundler#external)导入，而使用 [`copy` 加载器](/bundler/loaders#copy)的文件会导入其副本。如果说明符在构建时不是字符串，调用也会保留。`esm` 格式的 `--target browser` 产物是例外，此时这类 `import.source()` 调用及对 URL 的源导入会在运行时获取并编译文件。
+
+`bun build` 不会打包 `import.defer()` 导入的内容。如果说明符为字符串，该导入必须为外部导入或使用 `copy` 加载器，而且输出格式必须为 `esm`。
+
+`bun build` 会打包 `import defer * as ns` 导入的模块，方式与普通导入相同。该模块会在产物加载时运行。如果导入不在 `node_modules` 中，`bun build` 会为此行为发出警告。
+
+[`--aot`](/compiler/compatibility#webassembly) 支持 `import source`、`import.source()` 和 `import.defer()`。可执行文件包含它们导入的内容。
+
+开发服务器支持对 `.wasm` 文件使用 `import source` 和 `import.source()`，并在文件变化时重新加载其导入方。模块会等待它用 `import source` 导入的文件，所以与顶层 `await` 一样，它可能在 `DOMContentLoaded` 之后运行。开发服务器不支持 `import.defer()`。
+
+---
+
 ## `import.meta`
 
 `import.meta` 对象公开当前模块的信息。它是 JavaScript 语言的一部分，但其内容并未标准化：每个“宿主”（浏览器或运行时）都会在 `import.meta` 对象上实现自己的属性。
@@ -371,20 +467,84 @@ import.meta.file; // => "file.ts"
 import.meta.path; // => "/path/to/project/file.ts"
 import.meta.url; // => "file:///path/to/project/file.ts"
 
-import.meta.main; // 如果此文件是由 `bun run` 直接执行，返回 `true`
- // 否则返回 `false`
+import.meta.main; // `true` if this file is directly executed by `bun run`
+// `false` otherwise
 
 import.meta.resolve("zod"); // => "file:///path/to/project/node_modules/zod/index.js"
+
+import.meta.glob("./pages/*.tsx"); // => { "./pages/home.tsx": () => import("./pages/home.tsx"), ... }
 ```
 
 | 属性                   | 描述                                                                                                                                                                                                                                                                                                                   |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `import.meta.dir`      | 包含当前文件的目录的绝对路径，例如 `/path/to/project`。等同于 CommonJS 模块（以及 Node.js）中的 `__dirname`                                                                                                                                                                              |
 | `import.meta.dirname`  | `import.meta.dir` 的别名，用于兼容 Node.js                                                                                                                                                                                                                                                                      |
-| `import.meta.env`      | `process.env` 的别名。                                                                                                                                                                                                                                                                                                    |
+| `import.meta.env` | `process.env` 的别名。在 `bun test` 中还具有 [Vite 的变量](/test/runtime-behavior#import-meta-env) |
 | `import.meta.file`     | 当前文件的名称，例如 `index.tsx`                                                                                                                                                                                                                                                                                |
 | `import.meta.path`     | 当前文件的绝对路径，例如 `/path/to/project/index.ts`。等同于 CommonJS 模块（以及 Node.js）中的 `__filename`                                                                                                                                                                                             |
 | `import.meta.filename` | `import.meta.path` 的别名，用于兼容 Node.js                                                                                                                                                                                                                                                                     |
+| `import.meta.glob` | 导入匹配通配模式的所有模块。参阅 [`import.meta.glob`](#import-meta-glob) |
 | `import.meta.main`     | 表示当前文件是否为当前 `bun` 进程的入口点：如果由 `bun run` 直接执行，则为 `true`；如果是导入的，则为 `false`                                                                                                                                                                         |
 | `import.meta.resolve`  | 将模块说明符（例如 `"zod"` 或 `"./file.tsx"`）解析为 URL。等同于[浏览器中的 `import.meta.resolve`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/import.meta#resolve)。例如，`import.meta.resolve("zod")` 会返回 `"file:///path/to/project/node_modules/zod/index.js"` |
 | `import.meta.url`      | 当前文件的 `string` URL，例如 `file:///path/to/project/index.ts`。等同于[浏览器中的 `import.meta.url`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/import.meta#url)                                                                                                       |
+
+### `import.meta.glob`
+
+`import.meta.glob()` 导入匹配通配模式的所有模块。它与 [Vite 的 `import.meta.glob`](https://vite.dev/guide/features#glob-import) 兼容，可在 `bun run`、`bun test` 和 `bun build` 中使用。
+
+```ts
+const pages = import.meta.glob("./pages/*.tsx");
+```
+
+Bun 在转译文件时替换该调用，因此实参必须是字面量。上面的调用会变为：
+
+```ts
+const pages = {
+  "./pages/about.tsx": () => import("./pages/about.tsx"),
+  "./pages/home.tsx": () => import("./pages/home.tsx"),
+};
+```
+
+若要使用多个模式，可传入数组。以 `!` 开头的模式用于排除匹配的文件。
+
+```ts
+const modules = import.meta.glob(["./pages/**/*.tsx", "!**/*.test.tsx"]);
+```
+
+模式从以下任意一种形式开始：
+
+- `./` 或 `../`，相对于当前文件
+- `/` 或 `**`，相对于 Bun 运行的目录
+- `tsconfig.json` 中 `paths` 的别名，或 `package.json` 中 `imports` 的别名
+
+默认不会匹配点文件、`node_modules` 或文件本身。圆括号按字面字符处理，备选项应采用 `{a,b}`，无需写成 `(a|b)` 或 `@(a|b)`。
+
+| 选项        | 描述                                                                                                                                                                                                                     |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `eager` | `true` 会通过 `import` 语句导入模块，所以返回的值是模块本身，而不是加载模块的函数 |
+| `import` | 要导入的指定导出，代替整个模块，例如 `"default"` |
+| `query` | 附加到各导入路径后的查询字符串或对象。`"?raw"` 会以文本形式导入文件，`"?url"` 则导入文件路径 |
+| `base` | 相对模式与键的参考目录 |
+| `exhaustive` | `true` 也会匹配点文件及 `node_modules` 中的文件 |
+
+```ts
+const names = import.meta.glob("./plugins/*.ts", { eager: true, import: "name" });
+```
+
+这等同于：
+
+```ts
+import { name as a } from "./plugins/a.ts";
+import { name as b } from "./plugins/b.ts";
+
+const names = {
+  "./plugins/a.ts": a,
+  "./plugins/b.ts": b,
+};
+```
+
+- 如果 Bun 无法替换调用，例如模式是变量，则该调用在运行时会抛出 `TypeError`。
+- `eager` 需要 `import` 语句，因此在 CommonJS 模块中会抛出异常。
+- `Object.keys(import.meta.glob(...))` 只需要路径，因此即使使用 `eager` 也不会导入模块。Vite 的行为相同。
+- 如果文件给 `import.meta.glob` 赋值以使用自己的函数，Bun 就不会替换该文件中的调用。
+- 使用 `--watch`、`--hot` 或[开发服务器](/bundler/fullstack)时，新增的匹配文件只有在调用 `import.meta.glob()` 的文件发生变化之后才会被找到。

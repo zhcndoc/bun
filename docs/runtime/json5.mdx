@@ -11,11 +11,15 @@ description: 通过运行时 API 和打包工具集成，使用 Bun 内置对 JS
 
 ---
 
+<a id="conformance" />
+
 ## 兼容性
 
 Bun 的 JSON5 解析器使用 Rust 编写，并通过了 [官方 JSON5 测试套件](https://github.com/json5/json5-tests)中的 100% 测试。[翻译后的测试套件](https://github.com/oven-sh/bun/blob/main/test/js/bun/json5/json5-test-suite.test.ts)列出了每个测试用例。
 
 ---
+
+<a id="runtime-api" />
 
 ## 运行时 API
 
@@ -44,6 +48,8 @@ console.log(data);
 //   tags: ["web", "api"]
 // }
 ```
+
+<a id="supported-json5-features" />
 
 #### 支持的 JSON5 特性
 
@@ -83,15 +89,17 @@ line 2',
 }`);
 ```
 
+<a id="error-handling" />
+
 #### 错误处理
 
 如果输入不是有效的 JSON5，`Bun.JSON5.parse()` 会抛出 `SyntaxError`：
 
 ```ts
 try {
-  JSON5.parse("{invalid}");
-} catch (error) {
-  console.error("解析 JSON5 失败:", error.message);
+  Bun.JSON5.parse("{invalid}");
+} catch (error: any) {
+  console.error("Failed to parse JSON5:", error.message);
 }
 ```
 
@@ -106,6 +114,8 @@ const str = JSON5.stringify({ name: "my-app", version: "1.0.0" });
 console.log(str);
 // {name:'my-app',version:'1.0.0'}
 ```
+
+<a id="pretty-printing" />
 
 #### 美化输出
 
@@ -140,6 +150,8 @@ console.log(pretty);
 JSON5.stringify(data, null, "\t");
 ```
 
+<a id="special-values" />
+
 #### 特殊值
 
 与 `JSON.stringify` 不同，`JSON5.stringify` 会保留特殊数值：
@@ -151,7 +163,11 @@ JSON5.stringify({ inf: Infinity, ninf: -Infinity, nan: NaN });
 
 ---
 
+<a id="module-import" />
+
 ## 模块导入
+
+<a id="es-modules" />
 
 ### ES 模块
 
@@ -174,6 +190,8 @@ JSON5.stringify({ inf: Infinity, ninf: -Infinity, nan: NaN });
 }
 ```
 
+<a id="default-import" />
+
 #### 默认导入
 
 ```ts app.ts icon="/icons/typescript.svg"
@@ -182,6 +200,8 @@ import config from "./config.json5";
 console.log(config.database.host); // "localhost"
 console.log(config.features.auth); // true
 ```
+
+<a id="named-imports" />
 
 #### 命名导入
 
@@ -207,6 +227,8 @@ const { database, features } = require("./config.json5");
 ```
 
 ---
+
+<a id="hot-reloading-with-json5" />
 
 ## JSON5 热重载
 
@@ -248,6 +270,8 @@ bun --hot server.ts
 
 ---
 
+<a id="bundler-integration" />
+
 ## 打包工具集成
 
 使用 Bun 打包时，打包工具会在构建时解析导入的 JSON5 文件，并将它们作为 JavaScript 模块包含在内：
@@ -261,6 +285,8 @@ bun build app.ts --outdir=dist
 - 生产环境中无需承担运行时 JSON5 解析开销
 - 更小的打包体积
 - 对未使用的属性进行摇树优化（命名导入）
+
+<a id="dynamic-imports" />
 
 ### 动态导入
 

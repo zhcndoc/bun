@@ -9,15 +9,21 @@ Bun 每天都在向实现 100% 的 Node.js API 兼容性迈进。Next.js、Expre
 
 我们会定期更新此页面。它反映了 Bun 与 _Node.js v26_ 兼容性的最新状态。
 
+<a id="built-in-node-js-modules" />
+
 ## 内置 Node.js 模块
 
 ### [`node:assert`](https://nodejs.org/api/assert.html)
 
 🟢 完全实现。旧版模式的 `deepEqual` 使用 `Bun.deepEquals` 语义，而不是 Node 的宽松 `==` 比较，并且函数值或 `printf` 风格的 `message` 参数不会进行格式化。
 
+<a id="node-buffer" />
+
 ### [`node:buffer`](https://nodejs.org/api/buffer.html)
 
 🟢 完全实现。单个 `Buffer` 的上限为 4 GiB（`buffer.constants.MAX_LENGTH` 为 `2**32`）。
+
+<a id="node-console" />
 
 ### [`node:console`](https://nodejs.org/api/console.html)
 
@@ -29,27 +35,41 @@ Bun 每天都在向实现 100% 的 Node.js API 兼容性迈进。Next.js、Expre
 
 ### [`node:diagnostics_channel`](https://nodejs.org/api/diagnostics_channel.html)
 
-🟡 已实现 `channel()`、`subscribe()`、`tracingChannel()` 以及 `http` 客户端、`http2` 和 `dgram` 内置通道。缺少 `boundedChannel()` 以及 `http.server.*`、`net`、`module`、`console`、`child_process` 和 `worker_threads` 内置通道。订阅者不会使 `Channel` 保持存活，因此请保留对它的引用。
+🟢 完整实现。Bun 发布内置通道，但 `locks.*`、`node:permission-model:*`、`crypto.fips.indicator` 和 `quic.session.application` 除外。`tracePromise()` 返回被跟踪函数的 Promise，而 Node.js 返回与它链接的 Promise。在 `import` 加载的文件中，`module.require` 发布 `require("fs")`，中间使用的 `id` 是 `"node:fs"`。
+
+`fetch()` 和 `WebSocket` 发布 `undici:*` 通道，但 `undici:proxy:connected` 除外。消息与 Node.js 在以下方面有所不同：
+
+- `socket` 是一个包含连接地址的对象，类型不是 `net.Socket`。`connector` 为 `undefined`。
+- `undici:request:create` 的订阅者可以更改 `request`、`request.host` 和 `request.reset` 的标头。其他属性上的改动不起作用。
+- `trailers` 始终为空。Bun 不发布信息性响应（1xx）。
+- Bun 不发布所跟随的重定向的内容分块，也不发布通过 `sendfile` 发送的 `Bun.file()` 的分块。
+- 请求开始时，如果没有任何 `undici:client:*` 或 `undici:request:*` 通道存在订阅者，Bun 就不会发布内容。
+- Bun 会在调用 `fetch()` 时检查一次 `undici:request:bodyChunkSent` 和 `undici:request:bodyChunkReceived`。如果某个通道当时没有订阅者，它就收不到该请求及其重定向的分块。
+- 只有通往服务器的连接（有代理时指与代理的连接）使用 TLS 时，`undici:websocket:socket_error` 才会报告写入失败。
 
 ### [`node:dns`](https://nodejs.org/api/dns.html)
 
-🟢 完全实现。缺少 `resolveTlsa`。Bun 会忽略 `Resolver` 的 `maxTimeout` 选项。
+🟢 已完整实现。与 Node.js 24 一样，`lookup()` 仍接受空主机名。`resolve*()` 会按响应的 TTL 缓存，最长一小时。在主线程中，`setDefaultResultOrder()` 也设置 `fetch()` 和 `Bun.connect()` 首先尝试连接的地址族。由于整个进程共享 DNS 缓存，这部分设置也适用于 Worker 线程。如果在 Worker 线程中调用，只会改动该线程的 `dns.lookup()` 默认值。
 
 ### [`node:events`](https://nodejs.org/api/events.html)
 
 🟢 完全实现。Node.js 测试套件通过率为 95%。`EventEmitterAsyncResource` 底层使用 `AsyncResource`，因此其 `asyncId` 始终为 `0`。
 
+<a id="node-fs" />
+
 ### [`node:fs`](https://nodejs.org/api/fs.html)
 
 🟢 完全实现。Node.js 测试套件通过率为 98%。`Stats` 对象缺少 `Temporal.Instant` getter（`atimeInstant` 等）。
 
+<a id="node-http" />
+
 ### [`node:http`](https://nodejs.org/api/http.html)
 
-🟢 完全实现。`http.Server` 不会继承 `net.Server`。Bun 会忽略 `listen(handle)` 以及 `listen()` 的 `fd`、`ipv6Only` 和 `signal` 选项。服务器上的 `keepAlive`／`keepAliveInitialDelay` 不执行任何操作。
+🟢 已完整实现。`http.Server` 不继承 `net.Server`。Windows 不支持 `listen({ fd })`。Bun 会忽略 `listen(handle)` 与 `listen()` 的 `ipv6Only` 选项。
 
 ### [`node:https`](https://nodejs.org/api/https.html)
 
-🟡 已实现 `request`、`get`、`Agent` 和 `globalAgent`，包括连接池。客户端套接字是 `tls.TLSSocket`。`https.Server` 是带有 TLS 选项的 `http.Server`，而不是 `tls.Server`。其请求套接字（`req.socket`）不是 `tls.TLSSocket`：`encrypted`、`authorized` 和 `servername` 可用，但缺少 `getPeerCertificate()` 和 `getCipher()`。不支持 `setSecureContext()`、`addContext()`、`SNICallback` 和 `handshakeTimeout`。
+🟡 已实现 `request`、`get`、`Agent` 和 `globalAgent`，包括连接池。`https.Server` 扩展 `tls.Server`，在 Bun 自己的 HTTP 服务器上运行，不使用 `net.Server` 句柄，并提供 `setSecureContext()`、`addContext()`、`getTicketKeys()`、`setTicketKeys()` 和 `SNICallback`。客户端及请求套接字（`req.socket`）都是 `tls.TLSSocket`。服务器能够协商 ALPN（`ALPNProtocols`、`ALPNCallback`），并像 `tls.Server` 一样发出 `'secureConnection'`、`'tlsClientError'` 和 `'keylog'` 事件。`node:tls` 当前缺少的功能也不适用于这个服务器。
 
 ### [`node:os`](https://nodejs.org/api/os.html)
 
@@ -91,9 +111,11 @@ Bun 每天都在向实现 100% 的 Node.js API 兼容性迈进。Next.js、Expre
 
 🟢 完全实现。
 
+<a id="node-zlib" />
+
 ### [`node:zlib`](https://nodejs.org/api/zlib.html)
 
-🟢 完全实现。Node.js 测试套件通过率为 98%。
+🟢 已完整实现，可通过 Node.js 测试套件的 98%。实验性 ZIP API（`ZipFile`、`ZipBuffer`、`ZipEntry`、`createZipArchive()` 和 `zipFiles()`）可以读取 Deflate64，并支持 [`Bun.Archive` 能读取](/runtime/archive#zip-archives)的略有格式偏差的归档，条目比其标头能表达的长度更长时除外。如果条目的两个标头名称不同且看起来不是同一名称的两种编码、额外字段中还有第二个 ASCII 名称，或归档存在多个中央目录且最后一个并非追加到归档末尾，就会抛出 `ERR_ZIP_INVALID_ARCHIVE`。只为大型条目及归档写入 Zip64 字段，按 `Bun.Archive` 的方式结束归档。归档注释看起来像归档结尾时会报错。不会读取 `baseOffset` 之前的内容。`ZipEntry.createStream()` 每次压缩 1 MiB。如果距离上次输出至少一秒且有 64 KiB 在等待，便先压缩这些数据，因此归档的字节内容取决于数据源速度。与 Node.js 一样，`ZipFile` 已删除或替换的条目会留在文件中，直至 `compact()` 写出新文件。7-Zip 等从文件开头读取 ZIP 的工具仍能找到它，而 LibreOffice 无法打开这类文档。
 
 ### [`node:async_hooks`](https://nodejs.org/api/async_hooks.html)
 
@@ -105,11 +127,11 @@ Bun 每天都在向实现 100% 的 Node.js API 兼容性迈进。Next.js、Expre
 
 ### [`node:cluster`](https://nodejs.org/api/cluster.html)
 
-🟡 worker 中的 `net` 和 `dgram` 服务器会像 Node.js 中一样通过 primary 共享（`SCHED_RR` 和 `SCHED_NONE`），并且可以通过 `worker.send()` 传递句柄。worker 中的 `node:http`／`node:https` 服务器会分别绑定自己的套接字，因此只有在 Linux 上（通过 `SO_REUSEPORT`）才支持跨进程对 HTTP 请求进行负载均衡。除此之外已实现，但尚未经过充分测试。
+🟡 与 Node.js 一样（`SCHED_RR` 和 `SCHED_NONE`），Worker 中的 `net` 和 `dgram` 服务器通过主进程共享，句柄可通过 `worker.send()` 传递。Worker 中监听固定端口的 `node:http` / `node:https` 服务器会自行绑定套接字，跨进程平衡 HTTP 请求因此仅在 Linux 受支持（通过 `SO_REUSEPORT`）。Unix 套接字路径、端口 `0` 和 `listen({ fd })` 通过主进程共享（Windows 不支持），所有 Worker 都在同一个套接字上接受连接，与 `SCHED_NONE` 一样。其余功能已实现，仍缺少大规模使用验证。
 
 ### [`node:crypto`](https://nodejs.org/api/crypto.html)
 
-🟡 缺少 `encapsulate`／`decapsulate`（可以通过 `crypto.subtle` 使用 ML-KEM 密钥）。已实现 `argon2()` 和 `argon2Sync()`。自定义引擎（`setEngine()`）会抛出异常，`setFips()` 不执行任何操作，而 `secureHeapUsed()` 返回 `undefined`。Bun 的加密功能基于 BoringSSL，后者不支持 `ed448`、`x448`、`rsa-pss`、`dsa`、`dh` 和 `ml-kem-512` 密钥类型；除 P-224／256／384／521 之外的 EC 曲线（不支持 `secp256k1`）；以及 CCM、OCB、XTS 和 `chacha20-poly1305` 密码算法。`DiffieHellman` 类（`createDiffieHellman()`、`getDiffieHellman()`）可用。
+🟡 缺少 `encapsulate`/`decapsulate`（可通过 `crypto.subtle` 使用 ML-KEM 密钥）。已实现 `argon2()` 和 `argon2Sync()`。自定义引擎（`setEngine()`）会抛出异常，`setFips()` 不执行任何操作，`secureHeapUsed()` 返回 `undefined`。Bun 的加密实现基于 BoringSSL，不支持 `ed448`、`x448`、`rsa-pss`、`dsa` 和 `ml-kem-512` 密钥类型，除 P-224/256/384/521 以外的椭圆曲线（例如 `secp256k1`），以及 CCM、OCB、XTS 和 `chacha20-poly1305` 密码。`dh` 密钥可以用指定的 `group` 或 `prime` 生成并传给 `diffieHellman()`，但不能导入、导出或克隆。`DiffieHellman` 类（`createDiffieHellman()`、`getDiffieHellman()`）可用。
 
 ### [`node:domain`](https://nodejs.org/api/domain.html)
 
@@ -119,9 +141,11 @@ Bun 每天都在向实现 100% 的 Node.js API 兼容性迈进。Next.js、Expre
 
 🟢 客户端和服务器均已实现。Node.js 测试套件通过率为 94%。`maxDeflateDynamicTableSize`、`peerMaxConcurrentStreams` 和 `streamResetBurst`／`streamResetRate` 选项会被接受但忽略。
 
+<a id="node-module" />
+
 ### [`node:module`](https://nodejs.org/api/module.html)
 
-🟡 缺少 `Module#load()`、`registerHooks`、`findPackageJSON`、`stripTypeScriptTypes`、`getSourceMapsSupport`／`setSourceMapsSupport`。支持覆盖 `require.cache`、`require.extensions` 和 `module._resolveFilename`。`syncBuiltinESMExports`、`module._load`、`module._pathCache` 和 `module.register` 不执行任何操作（我们建议改用 [`Bun.plugin`](/runtime/plugins)）。`findSourceMap` 始终返回 `undefined`。
+🟡 缺少 `Module#load()`、`registerHooks`、`findPackageJSON`、`stripTypeScriptTypes`、`getSourceMapsSupport`/`setSourceMapsSupport`。支持覆盖 `require.cache`、`require.extensions` 和 `module._resolveFilename`。`module._load`、`module._pathCache` 和 `module.register` 不执行实际操作（建议使用 [`Bun.plugin`](/runtime/plugins)）。`findSourceMap` 始终返回 `undefined`。
 
 ### [`node:net`](https://nodejs.org/api/net.html)
 
@@ -130,6 +154,8 @@ Bun 每天都在向实现 100% 的 Node.js API 兼容性迈进。Next.js、Expre
 ### [`node:perf_hooks`](https://nodejs.org/api/perf_hooks.html)
 
 🟡 已实现 `monitorEventLoopDelay()`、`createHistogram()`、`timerify()` 和 `PerformanceObserver`（`mark`、`measure`、`function`、`net`、`http` 和 `http2` 条目）。Bun 永远不会发出 `gc`、`dns` 或 `resource` 条目。`eventLoopUtilization()` 始终返回零，而 `performance.nodeTiming` 包含占位值。只有导入 `node:perf_hooks` 后，全局 `performance` 对象才会出现 Node 专属的扩展。
+
+<a id="node-process" />
 
 ### [`node:process`](https://nodejs.org/api/process.html)
 
@@ -141,7 +167,9 @@ Bun 每天都在向实现 100% 的 Node.js API 兼容性迈进。Next.js、Expre
 
 ### [`node:tls`](https://nodejs.org/api/tls.html)
 
-🟡 缺少 `pskCallback`、OCSP 装订（`requestOCSP`）、服务器的 `'newSession'`／`'resumeSession'` 事件以及会话票据密钥（`ticketKeys` 会被忽略）。因此，跨进程的会话恢复无法使用。Bun 使用 BoringSSL，因此 `tlsSocket.renegotiate()` 始终会失败，而 `getEphemeralKeyInfo()`／`getSharedSigalgs()` 不会返回任何信息。
+🟡 缺少 OCSP 装订（`requestOCSP`）以及服务器的 `'newSession'`/`'resumeSession'` 事件。Bun 使用 BoringSSL，因此 `tlsSocket.renegotiate()` 始终失败，`getSharedSigalgs()` 不返回信息。`pskCallback` 适用于 TLS 1.2 及以下版本。配置时，将 `maxVersion: "TLSv1.2"` 和 `ciphers` 一起设置，选择 PSK 密码套件，例如 `ciphers: "PSK"`。TLS 1.3 不请求预共享密钥。如果没有设置 `maxVersion`，同时服务器配置了证书（包括通过 SNI 选择的证书），它可能接受没有预共享密钥的客户端。PSK 握手不携带证书，因此客户端可传入 `checkServerIdentity: (host, cert) => (cert.raw ? tls.checkServerIdentity(host, cert) : undefined)`，在带证书的握手中仍检查主机名。PSK 不能满足 `requestCert`。恢复会话时不会调用 `pskCallback`，所以设置该回调的服务器只有在上下文中指定 `sessionIdContext` 才会恢复会话，且只恢复用相同 `sessionIdContext` 为同一服务名称签发的会话。密钥最长 512 字节。身份标识或 `pskIdentityHint` 最长 256 字节。
+
+<a id="node-util" />
 
 ### [`node:util`](https://nodejs.org/api/util.html)
 
@@ -189,7 +217,9 @@ Bun 每天都在向实现 100% 的 Node.js API 兼容性迈进。Next.js、Expre
 
 ### [`node:sea`](https://nodejs.org/api/single-executable-applications.html)
 
-🔴 未实现。请改用 [`bun build --compile`](/bundler/executables) 构建单文件可执行程序。
+🔴 尚未实现。可以使用 [`bun build --compile`](/compiler/executables) 构建单文件可执行程序。
+
+<a id="node-js-globals" />
 
 ## Node.js 全局变量
 

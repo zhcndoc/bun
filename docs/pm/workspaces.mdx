@@ -14,18 +14,18 @@ Bun 支持在 `package.json` 中配置 [`workspaces`](https://docs.npmjs.com/cli
 ├── package.json
 ├── tsconfig.json
 └── packages
-    ├── pkg-a
-    │   ├── index.ts
-    │   ├── package.json
-    │   └── tsconfig.json
-    ├── pkg-b
-    │   ├── index.ts
-    │   ├── package.json
-    │   └── tsconfig.json
-    └── pkg-c
-        ├── index.ts
-        ├── package.json
-        └── tsconfig.json
+    ├── pkg-a
+    │   ├── index.ts
+    │   ├── package.json
+    │   └── tsconfig.json
+    ├── pkg-b
+    │   ├── index.ts
+    │   ├── package.json
+    │   └── tsconfig.json
+    └── pkg-c
+        ├── index.ts
+        ├── package.json
+        └── tsconfig.json
 ```
 
 根目录 `package.json` 中的 `"workspaces"` 键列出了要作为工作区处理的子目录。按照惯例，这些目录位于名为 `packages` 的目录中。
@@ -54,6 +54,10 @@ Bun 支持在 `package.json` 中配置 [`workspaces`](https://docs.npmjs.com/cli
 }
 ```
 
+排除模式会从结果中移除匹配的路径，无论该模式在列表中的位置。`!dir/**` 会移除 `dir` 及其所有内容。排除模式不会移除通过路径明确列出的目录。`bun run --filter` 和 `--workspaces` 也会跳过已排除的软件包。
+
+不含 `/` 的条目可以用反斜杠分隔目录，因此 `"packages\\*"` 与 `"packages/*"` 相同。在 macOS 和 Linux 上，方括号前的反斜杠，或包含 `/` 的通配模式中的反斜杠，会转义下一个字符，例如 `"apps/\\[id\\]/*"`。
+
 每个工作区都有自己的 `package.json`。要引用多包仓库中的另一个包，请在 `package.json` 中将 semver 范围或工作区协议（例如 `workspace:*`）用作版本。
 
 ```json packages/pkg-a/package.json icon="file-json"
@@ -65,6 +69,12 @@ Bun 支持在 `package.json` 中配置 [`workspaces`](https://docs.npmjs.com/cli
   }
 }
 ```
+
+为根软件包名称指定 `workspace:*` 会链接根软件包。
+
+工作区需要 `"name"`。Bun 会跳过匹配路径中缺少 `"name"` 的 `package.json`，例如只含 `{ "type": "module" }` 的测试夹具。Bun 不会将跳过的目录链接到 `node_modules`，也不会安装它的依赖。如果跳过的 `package.json` 声明了依赖，`bun install` 会打印警告并指出目录。
+
+工作区可以位于根 `package.json` 所在目录之外，例如 `"../shared"` 或指向该位置的符号链接。它与其他工作区的工作方式相同：其他包能依赖它，`bun.lock` 会列出它，`bun install` 会安装它的依赖并运行脚本。由于目录可能归另一个项目所有，[`bun prune`](/pm/cli/prune) 不会清理其 `node_modules`，切换链接器时也不会将它移走。
 
 `bun install` 会为多包仓库中的所有工作区安装依赖，并在可能的情况下对包进行去重。若只想为特定工作区安装依赖，请使用 `--filter` 标志。
 
@@ -90,11 +100,28 @@ bun install --filter "./packages/pkg-*" --filter "!pkg-c" # 或 --filter "!./pac
 "workspace:1.0.2" -> "1.0.2" // 即使当前版本是 1.0.1
 ```
 
+也可以按工作区软件包的目录路径引用它。路径相对于声明依赖的 `package.json`。Bun 会发布该目录内的软件包版本。当依赖名称与软件包名称不同时，Bun 会发布 `npm:` 别名：
+
+```
+"pkg-b": "workspace:../pkg-b" -> "pkg-b": "1.0.1"
+"b": "workspace:../pkg-b"     -> "b": "npm:pkg-b@1.0.1"
+```
+
+如果要用另一个名称安装某个工作区软件包，请在版本前写软件包名称：`workspace:<name>@<version>`。Bun 也会将这类写法发布为 `npm:` 别名：
+
+```
+"b": "workspace:pkg-b@*"     -> "b": "npm:pkg-b@1.0.1"
+"b": "workspace:pkg-b@^"     -> "b": "npm:pkg-b@^1.0.1"
+"b": "workspace:pkg-b@1.0.1" -> "b": "npm:pkg-b@1.0.1"
+```
+
 工作区有几个主要优点。
 
 - **将代码拆分为逻辑部分。** 如果一个包依赖于另一个包，请在 `package.json` 中将其添加为依赖项。如果包 `b` 依赖于 `a`，`bun install` 会将本地 `packages/a` 目录安装到 `node_modules`，而不是从 npm 注册表下载它。
 - **Bun 可以对依赖进行去重。** 如果 `a` 和 `b` 共享一个依赖，Bun 会将它_提升_到根目录的 `node_modules` 目录。这可以节省磁盘空间，并尽可能避免同时安装同一个包的多个版本所导致的“依赖地狱”。
 - **在多个包中运行脚本。** 使用 [`--filter` 标志](/pm/filter) 一次在多个包中运行 `package.json` 脚本，或使用 `--workspaces` 在所有工作区中运行脚本。
+
+<a id="self-contained-workspaces" />
 
 ## 自包含工作区
 
@@ -120,7 +147,11 @@ bun install --filter "./packages/pkg-*" --filter "!pkg-c" # 或 --filter "!./pac
 
 （条目可以是工作区路径或包名称）
 
-对于该工作区，`bun install` 会将其视为提升屏障——它直接或间接依赖的所有内容（包括通过它所依赖的其他工作区引入的内容）都不会被放置在 `apps/desktop/node_modules` 之上，因此该目录包含完整的依赖树；这些包会以实际副本的形式安装，而不是从缓存创建硬链接／克隆，因此重写这些包的工具不会影响缓存或其他项目。其他所有工作区仍会像往常一样将依赖提升到根目录。锁文件不会记录此设置。Bun 每次安装时都会从 `package.json` 中读取该设置，包括使用 `--frozen-lockfile` 时，因此无论是否启用此设置，锁文件都相同。此设置对隔离式链接器无效，因为在该模式下，每个包本来就只会解析自身的依赖。
+Bun 会把该工作区直接、间接或通过其他工作区所需的软件包都安装到它的 `node_modules` 中，使该文件夹拥有完整的依赖树。软件包是独立的副本，不会硬链接到缓存，因此工具改写本地副本时，不会影响缓存或其他项目。其他工作区仍会提升到根目录。
+
+锁文件不记录该设置。Bun 每次安装都会从 `package.json` 读取，包括使用 `--frozen-lockfile` 的安装。该设置对隔离式链接器无效，因为每个软件包本来就有保存自身依赖的文件夹。
+
+<a id="share-versions-with-catalogs" />
 
 ## 使用 Catalogs 共享版本
 

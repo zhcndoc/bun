@@ -1,3 +1,5 @@
+<a id="cli-usage" />
+
 ## CLI 用法
 
 ```bash
@@ -10,6 +12,14 @@ bun build <入口点>
   设置 <code>NODE_ENV=production</code> 并启用压缩
 </ParamField>
 
+<ParamField path="--development" type="boolean">
+  设置 <code>NODE_ENV=development</code>。默认为 <code>production</code>
+</ParamField>
+
+<ParamField path="--tsconfig-raw" type="string">
+  使用此 JSON 代替所有 <code>tsconfig.json</code>。其中的路径相对于工作目录。{" "} <code>--check</code> 和 <code>--dts</code> 不读取此值，<code>--aot</code> 不支持此值
+</ParamField>
+
 <ParamField path="--bytecode" type="boolean">
   编译时使用字节码缓存
 </ParamField>
@@ -20,6 +30,10 @@ bun build <入口点>
 
 <ParamField path="--no-optimize-bytecode" type="boolean">
   使用 <code>--bytecode</code> 时：跳过构建时的字节码优化过程
+</ParamField>
+
+<ParamField path="--bytecode-order" type="string">
+  同时使用 <code>--compile --bytecode</code> 时，按运行可执行文件时由 <code>BUN_BYTECODE_ORDER_OUT</code> 写出的顺序文件排布字节码。可用逗号分隔或重复指定，最重要的文件排在前面
 </ParamField>
 
 <ParamField path="--target" type="string" default="browser">
@@ -54,7 +68,11 @@ bun build <入口点>
 </ParamField>
 
 <ParamField path="--sourcemap" type="string" default="none">
-  生成源码映射。可选 <code>linked</code>、<code>inline</code>、<code>external</code> 或 <code>none</code>
+  生成源码映射。可选 <code>linked</code>、<code>inline</code>、<code>external</code> 或 <code>none</code>。使用 <code>--aot</code> 时，只有 <code>external</code> 生效。它的行为与 <code>--obfuscate</code> 类似，但函数和类保留自己的 <code>name</code>
+</ParamField>
+
+<ParamField path="--input-sourcemaps" type="boolean">
+  通过输入文件已有的源码映射追溯到原始源码
 </ParamField>
 
 <ParamField path="--banner" type="string">
@@ -63,6 +81,22 @@ bun build <入口点>
 
 <ParamField path="--footer" type="string">
   在输出文件尾部添加注释（例如 <code>// built with bun!</code>）
+</ParamField>
+
+<ParamField path="--allow-overwrite" type="boolean">
+  允许输出文件覆盖输入文件
+</ParamField>
+
+<ParamField path="--legal-comments" type="string">
+  指定许可证注释放置的位置。可选 <code>none</code>、<code>inline</code>、<code>eof</code>、<code>linked</code> 或 <code>external</code>。<code>--compile</code> 不支持最后两种
+</ParamField>
+
+<ParamField path="--line-limit" type="number">
+  在行达到指定字节数后尽早换行
+</ParamField>
+
+<ParamField path="--abs-paths" type="string">
+  使用绝对路径的位置。可用逗号分隔列出 <code>code</code>、<code>log</code> 和 <code>metafile</code>。{" "} <code>--aot</code> 不支持 <code>metafile</code>
 </ParamField>
 
 <ParamField path="--format" type="string" default="esm">
@@ -122,6 +156,10 @@ bun build <入口点>
   依赖处理方式：<code>external</code> 或 <code>bundle</code>
 </ParamField>
 
+<ParamField path="--preserve-symlinks" type="boolean">
+  从符号链接所在的位置解析链接文件的导入
+</ParamField>
+
 <ParamField path="--no-bundle" type="boolean">
   只进行转译，不打包
 </ParamField>
@@ -130,18 +168,30 @@ bun build <入口点>
   合并 CSS 文件以减少重复（仅当多个入口点引入 CSS 时生效）
 </ParamField>
 
+<ParamField path="--css-target" type="string">
+  指定 CSS 编译所需兼容的最旧浏览器，例如 <code>chrome120,safari17</code>。<code>esnext</code> 保留所有 CSS 语法
+</ParamField>
+
 ### 压缩与优化
+
+<ParamField path="--tree-shaking" type="string">
+  移除未使用的顶层代码，可设为 <code>true</code> 或 <code>false</code>。默认是 <code>true</code>，但使用{" "} <code>--no-bundle</code> 时除外
+</ParamField>
+
+<ParamField path="--drop-labels" type="string">
+  移除具有指定标签的语句，例如 <code>--drop-labels=DEV,TEST</code>
+</ParamField>
 
 <ParamField path="--emit-dce-annotations" type="boolean" default="true">
   重新输出死代码消除注释。在使用 <code>--minify-whitespace</code> 时禁用
 </ParamField>
 
-<ParamField path="--no-deprecated-namespace-object-setters" type="boolean">
-  输出仅包含 getter 的模块命名空间对象（赋值给属性会抛出错误，与真正的命名空间对象相同）。此选项将在未来版本中成为默认设置
+<ParamField path="--deprecated-namespace-object-setters" type="boolean">
+  为模块命名空间对象的每个导出添加 setter，以免属性赋值时抛出错误。这是 Bun 1.5 之前的默认行为，将在未来版本移除
 </ParamField>
 
 <ParamField path="--minify" type="boolean">
-  启用所有压缩选项
+  压缩语法、空白和标识符
 </ParamField>
 
 <ParamField path="--minify-syntax" type="boolean">
@@ -156,11 +206,51 @@ bun build <入口点>
   压缩变量和函数标识符
 </ParamField>
 
+<ParamField path="--minify-restructure" type="boolean">
+  同时改写分支、循环和调用。会改变 <code>fn.toString()</code> 的返回值。{" "} <code>--minify</code> 不包含此功能
+</ParamField>
+
 <ParamField path="--keep-names" type="boolean">
   压缩时保留原始的函数和类名称
 </ParamField>
 
+### 库
+
+```bash
+bun build --library [flags] [entry points]
+```
+
+构建[待发布的包](/compiler/libraries#publish-a-package-with-its-types)。未指定入口点时，构建 `package.json` 中 `"exports"` 指向的 TypeScript 文件。`dependencies` 保留为导入，`devDependencies` 会被打包。若要将标志传给 `"build"` 脚本，请使用 `bun run build --library`。
+
+<ParamField path="--library" type="boolean">
+  构建用于发布的包，包括 JavaScript、<code>.d.ts</code> 文件和 <code>package.json</code>。同时启用{" "} <code>--dts</code>。不能与 <code>--compile</code>、<code>--bytecode</code> 或 <code>--no-bundle</code> 一起使用
+</ParamField>
+
+<ParamField path="--outdir" type="string" default="dist">
+  使用 <code>--library</code> 时指定包的输出目录。不能使用项目自己的目录
+</ParamField>
+
+<ParamField path="--target" type="string" default="node">
+  使用 <code>--library</code> 时可指定 <code>node</code>、<code>browser</code> 或 <code>bun</code>
+</ParamField>
+
+<ParamField path="--format" type="string" default="esm">
+  使用 <code>--library</code> 时可指定 <code>esm</code> 或 <code>cjs</code>。<code>cjs</code> 包没有{" "} <code>.aot.ts</code> 文件
+</ParamField>
+
 ### 开发功能
+
+<ParamField path="--check" type="boolean">
+  对入口点及其导入的所有内容进行类型检查。如果有类型错误，则停止打包
+</ParamField>
+
+<ParamField path="--runExternalCode" type="boolean">
+  使用 <code>--check</code> 时，在 <code>node_modules</code> 中运行 tsconfig.json 的 <code>contentMappers</code> 列出的程序。请参阅<a href="/runtime/check#vue-svelte-astro-and-other-file-types">内容映射器</a>
+</ParamField>
+
+<ParamField path="--dts" type="boolean">
+  将声明文件（<code>.d.ts</code>）和保留各输出类型的文件（<code>.aot.ts</code>）写入{" "} <code>--outdir</code>。同时启用 <code>--check</code>
+</ParamField>
 
 <ParamField path="--watch" type="boolean">
   文件变化时自动重建
@@ -171,7 +261,7 @@ bun build <入口点>
 </ParamField>
 
 <ParamField path="--react-fast-refresh" type="boolean">
-  启用 React 快速刷新转换（用于开发测试）
+  启用 React Fast Refresh 转换。需要 <code>--development</code>
 </ParamField>
 
 <ParamField path="--react-compiler" type="boolean">
@@ -188,12 +278,72 @@ bun build <入口点>
   向独立可执行文件的 <code>execArgv</code> 前置参数
 </ParamField>
 
+<ParamField path="--disallow-code-generation-from-strings" type="string">
+  在独立的可执行文件中，<code>eval()</code> 和 <code>new Function()</code> 会抛出 <code>EvalError</code>，与 Node.js 的同名标志一样。<code>=strict</code> 会进一步限制从字符串执行代码。需要 <code>--compile</code>
+</ParamField>
+
+<ParamField path="--aot" type="boolean">
+  在构建时将 JavaScript 和 TypeScript 编译为机器码。需要 <code>--compile</code>。{" "} <code>--format</code> 对它无效，且不能与 <code>--bytecode</code> 一起使用。实验性功能
+</ParamField>
+
+<ParamField path="--explain" type="string">
+  使用 <code>--aot</code> 时列出编译成慢速路径的代码，按耗时最严重的优先排列，并给出各自的修复方法。{" "} <code>--explain=json</code> 每行输出一个对象。还支持 <code>guards</code>、<code>guards-json</code>、{" "} <code>trim</code> 报告
+</ParamField>
+
+<ParamField path="--aot-huge-heap" type="boolean">
+  使用 <code>--aot</code> 时取消每线程 32 GB 的堆限制。可执行文件会消耗更多内存且运行更慢
+</ParamField>
+
+<ParamField path="--no-compile-function-source" type="boolean">
+  使用 <code>--aot</code> 时省略函数源码。<code>fn.toString()</code> 返回{" "} <code>[native code]</code>
+</ParamField>
+
+<ParamField path="--no-compile-runtime" type="boolean">
+  使用 <code>--aot</code> 时生成不含 Bun 运行时的编译程序。可用同一个 <code>bun</code> 通过{" "} <code>--aot-program-file</code> 运行它
+</ParamField>
+
+<ParamField path="--compile-inspector" type="boolean">
+  使用 <code>--aot</code> 时允许调试器附加到可执行文件。它会增大文件体积并降低运行速度
+</ParamField>
+
+<ParamField path="--aot-allow-code-from-disk" type="boolean">
+  使用 <code>--aot</code> 时允许 <code>import()</code>、<code>require()</code> 和 <code>new Worker()</code> 在运行时从磁盘加载未包含在可执行文件中的代码。它会增大文件体积并降低运行速度
+</ParamField>
+
+<ParamField path="--aot-order" type="string">
+  使用 <code>--aot</code> 时，根据运行时记录的顺序文件（<code>--aot-record-order</code>）布局可执行文件，以加快冷盘启动。接收文件列表，最重要的排在前面
+</ParamField>
+
+<ParamField path="--aot-record-order" type="boolean">
+  使用 <code>--aot</code> 时，构建可在运行时根据{" "} <code>BUN_AOT_ORDER_OUT</code> 写出顺序文件的程序
+</ParamField>
+
+<ParamField path="--aot-harden" type="string">
+  使用 <code>--aot</code> 时降低编译器缺陷发展成内存错误的风险。可指定{" "} <code>proof-checks</code> 和 <code>bounds-checks</code>。可执行文件运行更慢
+</ParamField>
+
+<ParamField path="--compile-in-place" type="boolean">
+  使用 <code>--aot</code> 时保留模块的磁盘路径，并从该路径加载未编译的内容。可执行文件只在其构建机上运行，并读取 <code>.env</code> 和 <code>bunfig.toml</code>
+</ParamField>
+
+<ParamField path="--obfuscate" type="boolean">
+  使用 <code>--aot</code> 时从可执行文件提取函数名和源码位置，并写入{" "} <code>&lt;outfile&gt;.map</code>。所有函数和类的 <code>name</code> 为空，且{" "} <code>fn.toString()</code> 返回 <code>[native code]</code>
+</ParamField>
+
+<ParamField path="--trim" type="boolean">
+  从可执行文件移除代码从未调用的 Bun 和 Node.js API。需要 <code>--compile</code>。实验性功能
+</ParamField>
+
+<ParamField path="--trim-locales" type="string">
+  仅保留指定的区域设置，例如 <code>en,de-AT</code>。同时启用 <code>--trim</code>
+</ParamField>
+
 <ParamField path="--compile-jit-policy" type="number" default="1">
   可执行文件启动时使用的 JIT 层级提升阈值倍率；<code>1</code> 表示正常的 JIT 策略。请参阅 <code>Bun.unsafe.setJITPolicy</code>
 </ParamField>
 
 <ParamField path="--compile-autoload-dotenv" type="boolean" default="true">
-  在独立可执行文件中启用 <code>.env</code> 文件的自动加载
+  允许独立可执行文件自动加载 <code>.env</code>。使用 <code>--aot</code> 时默认关闭
 </ParamField>
 
 <ParamField path="--no-compile-autoload-dotenv" type="boolean">
@@ -201,7 +351,7 @@ bun build <入口点>
 </ParamField>
 
 <ParamField path="--compile-autoload-bunfig" type="boolean" default="true">
-  在独立可执行文件中启用 <code>bunfig.toml</code> 的自动加载
+  允许独立可执行文件自动加载 <code>bunfig.toml</code>。使用 <code>--aot</code> 或{" "} <code>--trim</code> 时默认关闭
 </ParamField>
 
 <ParamField path="--no-compile-autoload-bunfig" type="boolean">
@@ -267,16 +417,4 @@ bun build <入口点>
 
 <ParamField path="--app" type="boolean">
   <b>（实验性）</b> 使用 Bun Bake 构建生产环境的 Web 应用
-</ParamField>
-
-<ParamField path="--server-components" type="boolean">
-  <b>（实验性）</b> 启用 React 服务器组件
-</ParamField>
-
-<ParamField path="--debug-dump-server-files" type="boolean">
-  当设置了 <code>--app</code> 时，即使是静态构建也将所有服务器文件导出到磁盘
-</ParamField>
-
-<ParamField path="--debug-no-minify" type="boolean">
-  当设置了 <code>--app</code> 时，禁用所有压缩
 </ParamField>

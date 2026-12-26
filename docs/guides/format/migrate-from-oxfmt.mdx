@@ -1,0 +1,123 @@
+---
+title: 从 oxfmt 迁移到 bun fmt
+sidebarTitle: 从 oxfmt 迁移
+mode: center
+---
+
+`bun fmt` 读取你的 `.oxfmtrc.json`，输出与 oxfmt 0.72 一致。大多数项目只需更改命令。
+
+先运行 `--doctor`。它会显示 Bun 将如何处理现有配置，不会格式化或写入文件。
+
+```sh terminal icon="terminal"
+bun fmt --doctor
+```
+
+```txt
+Using .oxfmtrc.json (oxfmt config)
+
+    3 files are formatted natively
+
+Still needed:   oxfmt (the "format" script runs it)
+```
+
+---
+
+更改脚本。
+
+```json package.json icon="file-json"
+{
+  "scripts": {
+    "format": "oxfmt", // [!code --]
+    "format:check": "oxfmt --check", // [!code --]
+    "format": "bun fmt", // [!code ++]
+    "format:check": "bun fmt --check" // [!code ++]
+  }
+}
+```
+
+标志和参数保持一致。也请更新 CI 和 Git 钩子。
+
+如果脚本名为 `fmt`，也要更改脚本里的命令。若 `package.json` 中有 `fmt` 脚本，`bun fmt` 会运行它，仍会调用 oxfmt。
+
+---
+
+检查输出是否相同。Bun 使用 oxfmt 配置时，输出与 oxfmt 一致。
+
+```sh terminal icon="terminal"
+bun fmt --check
+```
+
+```txt
+$ bun fmt --check
+Checking formatting...
+
+All matched files use the correct format.
+Finished in 4ms on 3 files using 64 threads.
+```
+
+若原先使用的 oxfmt 早于 0.72，首次运行可能会改动少数文件，类似于升级 oxfmt。
+
+---
+
+再次运行 `--doctor`。确认脚本均已停止调用 oxfmt 后，可将其卸载。
+
+```txt
+You can remove: oxfmt
+Not checked:    other tools' configs, CI files, Git hooks
+```
+
+```sh terminal icon="terminal"
+bun remove oxfmt
+```
+
+如果没有 `.oxfmtrc.json`，先添加一个内容为 `{}` 的配置文件。没有配置文件时，Bun 会根据项目是否依赖 `oxfmt` 来判断使用 oxfmt 还是 Prettier 的格式。
+
+---
+
+Bun 支持读取 oxfmt 可读取的配置和选项。
+
+- `.oxfmtrc.json`、`.oxfmtrc.jsonc` 和 `oxfmt.config.ts`，包括 `overrides` 和 `ignorePatterns`
+- 使用 vite-plus 时，读取 `vite.config.ts` 的 `fmt` 键
+- 所有选项，包括 `sortImports`、`sortPackageJson`、`sortTailwindcss`、`jsdoc` 和 `svelte`
+- `// oxfmt-ignore` 和 `// prettier-ignore` 注释
+- oxfmt 0.72 的所有标志，`--lsp` 和 `--migrate` 除外
+
+也沿用 oxfmt 的默认值：第 100 列换行，仓库的所有 `.gitignore` 生效，格式化 TOML 文件，忽略 `.prettierrc`。
+
+---
+
+若 `.prettierrc` 与 `.oxfmtrc.json` 并存，Bun 会使用 `.oxfmtrc.json` 并提示。可删除不再使用的文件，也可用 `--config` 指定。
+
+```txt
+note: Using .oxfmtrc.json. .prettierrc is ignored. Use --config to pick it.
+```
+
+---
+
+若编辑器的 oxc 扩展依赖 `oxfmt`，请保留它。`bun fmt` 没有语言服务器。
+
+---
+
+<a id="differences-from-oxfmt" />
+
+## 与 oxfmt 的差异
+
+除下列有意保留的差异外，如果 `bun fmt` 与 oxfmt 0.72 的输出不同，请[提交问题](https://github.com/oven-sh/bun/issues)。
+
+- **输出与 oxfmt 0.72 一致**，此前安装的版本不影响它。
+- **不支持 `--lsp` 或 `--migrate`。**
+- **错误和警告的措辞不同。**
+- **`sortTailwindcss` 使用项目中的 `tailwindcss`。** 若未安装，Bun 保留类名的原顺序。oxfmt 用自带的 Tailwind CSS 排序。
+- **`stylesheet` 或 `config` 不存在会报错**，带类名的文件不会格式化。oxfmt 会保留类名顺序并以 `0` 退出。
+- **`sortPackageJson` 只调整键的顺序。** oxfmt 解析 `package.json` 并重新写入，因此会将 `1e3` 改为 `1000.0`、将 `"\u00e9"` 改为 `"é"`，对于重复键只保留最后一个，并移除 `keywords` 等列表中的非字符串值。Bun 保留你编写的各个值，也会对带末尾逗号的文件排序，而 oxfmt 保留原顺序。
+- **无效 TOML 文件保持原样并发出警告。** oxfmt 会重写它能读取的部分。
+- **含无效 UTF-8 的文件仍会格式化**，并保留无效字节。oxfmt 以 `2` 退出。
+- **函数的唯一参数不会在第二次运行时移动。** 当返回类型中的对象类型无法放在一行时，oxfmt 首次会将参数放在单独的一行，下次又把 `m(a: string): {` 合到一行。Bun 首次就使用合并后的形式。
+- **若 oxfmt 的输出改变文件含义，Bun 会处理得不同。** 这种情况很少见。在 TOML 中，oxfmt 会将带注释的行内表合并成一行，使表的后半部分成为注释。Bun 保留每行一项。在 Svelte 中，oxfmt 会丢弃 `{#if a /* b */}` 内的注释、`<hr />some <b>words</b>` 内的空格、空的 `{:catch}`，还会清空提到 `<style>` 的注释后面的 `<script>`。Bun 会保留它们。
+
+---
+
+另外参见
+
+- [`bun fmt`](/format)
+- [从 oxlint 迁移到 bun lint](/guides/lint/migrate-from-oxlint)

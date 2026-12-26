@@ -30,6 +30,10 @@ registry = "https://username:password@registry.npmjs.org"
 "@myorg3" = { token = "$npm_token", url = "https://registry.myorg.com/" }
 ```
 
+如果未设置环境变量，Bun 会给出警告并将字段视为空值。如果 `.npmrc` 为该注册表配置了凭据，则会使用这些凭据。
+
+与 URL 其余部分一样，写在 URL 中的凭据需要做百分号编码。例如密码 `p@ss` 应写为 `p%40ss`。Bun 会在发送前解码。`username`、`password` 和 `token` 字段均按原样发送。
+
 ### `.npmrc`
 
 Bun 也会读取 [`.npmrc`](/pm/npmrc) 文件。

@@ -10,6 +10,8 @@ Bun 的打包工具内置支持 CSS，具有以下功能：
 - CSS 模块
 - Tailwind（通过原生打包工具插件）
 
+<a id="transpiling" />
+
 ## 转译
 
 默认启用转译和厂商前缀处理，因此你可以使用现代及未来的 CSS 特性，而无需担心浏览器兼容性。
@@ -18,17 +20,37 @@ Bun 的 CSS 解析器和打包器直接移植自 LightningCSS，其打包方式�
 
 <Note>感谢 LightningCSS 和 esbuild 的作者所做的工作。</Note>
 
+<a id="browser-compatibility" />
+
 ## 浏览器兼容性
 
 默认情况下，Bun 的 CSS 打包目标浏览器包括：
 
-- Edge 80+
-- Firefox 78+
-- Chrome 80+
-- Safari 14+
-- Opera 67+
+- Chrome 111+
+- Edge 111+
+- Firefox 114+
+- Safari 16.4+
+- iOS Safari 16.4+
+
+要指定其他浏览器，请将 [`cssTarget`](/bundler#csstarget) 设为所支持的最低版本。
+
+```ts title="build.ts" icon="/icons/typescript.svg"
+await Bun.build({
+  entrypoints: ["./app.css"],
+  outdir: "./out",
+  cssTarget: ["chrome80", "firefox78", "safari14"],
+});
+```
+
+对于 `Bun.serve` 的 HTML 路由，可[在 `bunfig.toml` 中设置](/bundler/fullstack#css-targets)。
+
+<a id="syntax-lowering" />
 
 ## 语法降级
+
+只有目标浏览器中某个浏览器不支持一项特性时，Bun 才会改写该特性。默认目标已支持本节的大多数特性。
+
+<a id="nesting" />
 
 ### 嵌套
 
@@ -96,6 +118,8 @@ Bun 的 CSS 打包工具会自动将此嵌套语法转换成传统的扁平 CSS�
 }
 ```
 
+<a id="color-mix" />
+
 ### 颜色混合
 
 `color-mix()` 函数会在所选色彩空间中按给定比例混合两种颜色。使用它可以创建颜色变体，而无需自行计算结果值。
@@ -125,30 +149,34 @@ Bun 的 CSS 打包工具会在构建时评估这些颜色混合（当所有颜�
 }
 ```
 
+<a id="relative-colors" />
+
 ### 相对颜色
 
 相对颜色语法可以修改现有颜色的单个组成部分。无需重新计算整个颜色，即可调整亮度、饱和度或单独的颜色通道。
 
 ```css title="styles.css" icon="file-code"
 .theme-color {
-  /* 以基础色为起点，将亮度增加 15% */
-  --accent: lch(from purple calc(l + 15%) c h);
+  /* Start with a base color and increase lightness by 15 */
+  --accent: lch(from purple calc(l + 15) c h);
 
-  /* 以我们的品牌蓝色为基色，制作一个去饱和版本 */
+  /* Take our brand blue and make a desaturated version */
   --subtle-blue: oklch(from var(--brand-blue) l calc(c * 0.8) h);
 }
 ```
 
 Bun 的 CSS 打包工具会在构建时计算这些相对颜色修改（不使用 CSS 变量时），生成适用于浏览器的静态颜色值：
 
-```css title="styles.css" icon="file-code"
+```css
 .theme-color {
-  --accent: lch(69.32% 58.34 328.37);
+  --accent: lch(44.69% 66.83 327.11);
   --subtle-blue: oklch(60.92% 0.112 240.01);
 }
 ```
 
 可将其用于主题生成、无障碍颜色变体，或根据基础颜色生成颜色阶，而不是为每个值硬编码。
+
+<a id="lab-colors" />
 
 ### LAB 颜色
 
@@ -180,6 +208,8 @@ Bun 的 CSS 打包器会将这些颜色格式转换为向后兼容的替代方�
 }
 ```
 
+<a id="color-function" />
+
 ### 颜色函数
 
 `color()` 函数可以在传统 RGB 之外的预定义色彩空间中指定颜色，让你能够使用更宽的色域。
@@ -198,15 +228,17 @@ Bun 的 CSS 打包器会将这些颜色格式转换为向后兼容的替代方�
 
 ```css title="styles.css" icon="file-code"
 .vivid-element {
-  /* 优先使用 RGB 备选以获得最大兼容 */
-  color: #fa1a4c;
-  /* 保留原色以支持兼容浏览器 */
+  /* RGB fallback first for maximum compatibility */
+  color: #ff1f51;
+  /* Keep original for browsers that support it */
   color: color(display-p3 1 0.1 0.3);
 
-  background-color: #6a805d;
+  background-color: #6a815c;
   background-color: color(a98-rgb 0.44 0.5 0.37);
 }
 ```
+
+<a id="hwb-colors" />
 
 ### HWB 颜色
 
@@ -238,6 +270,8 @@ Bun 的 CSS 打包器会将 HWB 颜色转换为 RGB，以兼容所有浏览器�
   --primary-muted: #339999;
 }
 ```
+
+<a id="color-notation" />
 
 ### 颜色表示法
 
@@ -276,6 +310,8 @@ Bun 的 CSS 打包器会将这些格式转换为旧版浏览器支持的格式�
 }
 ```
 
+<a id="light-dark-color-function" />
+
 ### light-dark() 颜色函数
 
 `light-dark()` 函数接受两种颜色，并根据当前颜色方案应用其中一种，使样式无需使用媒体查询即可遵循用户的系统偏好。
@@ -303,40 +339,9 @@ Bun 的 CSS 打包器会将这些格式转换为旧版浏览器支持的格式�
 }
 ```
 
-对于不支持 `light-dark()` 的浏览器，Bun 的 CSS 打包器会将其转换为带有回退值的 CSS 变量：
+Bun 的 CSS 打包器原样保留 `light-dark()`，但会压缩它的两个颜色值，并像对其他颜色一样为它们添加回退值。
 
-```css title="styles.css" icon="file-code"
-:root {
-  --buncss-light: initial;
-  --buncss-dark: ;
-  color-scheme: light dark;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --buncss-light: ;
-    --buncss-dark: initial;
-  }
-}
-
-.light-theme {
-  --buncss-light: initial;
-  --buncss-dark: ;
-  color-scheme: light;
-}
-
-.dark-theme {
-  --buncss-light: ;
-  --buncss-dark: initial;
-  color-scheme: dark;
-}
-
-.themed-component {
-  background-color: var(--buncss-light, #ffffff) var(--buncss-dark, #121212);
-  color: var(--buncss-light, #333333) var(--buncss-dark, #eeeeee);
-  border-color: var(--buncss-light, #dddddd) var(--buncss-dark, #555555);
-}
-```
+<a id="logical-properties" />
 
 ### 逻辑属性
 
@@ -385,52 +390,17 @@ CSS 逻辑属性根据文档的书写模式和文本方向，而不是屏幕的�
 
 如果不支持 `:dir()` 选择器，Bun 会生成额外的回退方案。
 
+<Warning>
+  旧选择器无法根据文本方向匹配，因此回退规则依据语言推断方向。在所有浏览器中，这个回退都忽略 `dir` 属性、`direction` 属性和 `writing-mode`。生成规则的优先级也高于后续声明。默认目标无需此回退。
+</Warning>
+
+<a id="dir-selector" />
+
 ### :dir() 选择器
 
-`:dir()` 伪类根据元素的文本方向（RTL 或 LTR）设置样式，该方向由文档或显式的 direction 属性决定。使用它可以编写无需 JavaScript 的方向感知样式。
+Bun 原样保留 `:dir()`。唯一可替代的选择器是 `:lang()`，它忽略 `dir` 属性。要兼容不支持 `:dir()` 的浏览器（Chrome 120 之前或 Safari 16.4 之前），请使用 `[dir="rtl"] .nav-arrow` 等属性选择器。
 
-```css title="styles.css" icon="file-code"
-/* 根据文本方向应用不同样式 */
-.nav-arrow:dir(ltr) {
-  transform: rotate(0deg);
-}
-
-.nav-arrow:dir(rtl) {
-  transform: rotate(180deg);
-}
-
-/* 基于文本流的位置定位元素 */
-.sidebar:dir(ltr) {
-  border-right: 1px solid #ddd;
-}
-
-.sidebar:dir(rtl) {
-  border-left: 1px solid #ddd;
-}
-```
-
-对于不支持 `:dir()` 选择器的浏览器，Bun 的 CSS 打包器会将其转换为兼容性更广的 `:lang()` 选择器，并使用适当的语言映射：
-
-```css title="styles.css" icon="file-code"
-/* 作为回退转换为基于语言的选择器 */
-.nav-arrow:lang(en, fr, de, es, it, pt, nl) {
-  transform: rotate(0deg);
-}
-
-.nav-arrow:lang(ar, he, fa, ur) {
-  transform: rotate(180deg);
-}
-
-.sidebar:lang(en, fr, de, es, it, pt, nl) {
-  border-right: 1px solid #ddd;
-}
-
-.sidebar:lang(ar, he, fa, ur) {
-  border-left: 1px solid #ddd;
-}
-```
-
-如果不支持向 `:lang()` 传入多个参数，Bun 会生成进一步的回退方案。
+<a id="lang-selector" />
 
 ### `:lang()` 选择器
 
@@ -473,26 +443,28 @@ blockquote:is(:lang(de), :lang(nl), :lang(da), :lang(sv)) {
 
 如果需要，Bun 还可以为 `:is()` 生成额外的回退方案。
 
+<a id="is-selector" />
+
 ### :is() 选择器
 
 `:is()` 伪类函数（之前称为 `:matches()`）接收一个选择器列表，如果列表中的任意选择器匹配，则匹配成功。
 
 ```css title="styles.css" icon="file-code"
-/* 不用分别写这些 */
+/* Instead of writing these separately */
 /* 
 .article h1,
 .article h2,
-.article h3 {
+.article .title {
   margin-top: 1.5em;
 }
 */
 
-/* 可以写成 */
-.article :is(h1, h2, h3) {
+/* You can write this */
+.article :is(h1, h2, .title) {
   margin-top: 1.5em;
 }
 
-/* 复杂示例，多个组合 */
+/* Complex example with multiple groups */
 :is(header, main, footer) :is(h1, h2, .title) {
   font-family: "Heading Font", sans-serif;
 }
@@ -501,38 +473,27 @@ blockquote:is(:lang(de), :lang(nl), :lang(da), :lang(sv)) {
 对于不支持 `:is()` 的浏览器，Bun 的 CSS 打包工具提供使用厂商前缀的替代写法：
 
 ```css
-/* 使用 -webkit-any 回退 */
-.article :-webkit-any(h1, h2, h3) {
+/* Fallback using -webkit-any */
+.article :-webkit-any(h1, h2, .title) {
   margin-top: 1.5em;
 }
 
-/* 使用 -moz-any 回退 */
-.article :-moz-any(h1, h2, h3) {
+/* Original preserved for modern browsers */
+.article :is(h1, h2, .title) {
   margin-top: 1.5em;
 }
 
-/* 现代浏览器保留原写法 */
-.article :is(h1, h2, h3) {
-  margin-top: 1.5em;
-}
-
-/* 复杂示例的回退 */
-:-webkit-any(header, main, footer) :-webkit-any(h1, h2, .title) {
-  font-family: "Heading Font", sans-serif;
-}
-
-:-moz-any(header, main, footer) :-moz-any(h1, h2, .title) {
-  font-family: "Heading Font", sans-serif;
-}
-
+/* No fallback: the first list has only type selectors */
 :is(header, main, footer) :is(h1, h2, .title) {
   font-family: "Heading Font", sans-serif;
 }
 ```
 
 <Warning>
-  与标准化的 `:is()` 选择器相比，带厂商前缀的版本存在一些限制，尤其是在处理复杂选择器时。Bun 只会在带前缀的版本能够正常工作时使用它们。
+  相对标准的 `:is()`，厂商前缀版本在复杂选择器等场景下有所限制。Bun 只在前缀版本能正确工作时生成。若列表只有类型选择器，就不会生成回退，因为浏览器将 `:-webkit-any()` 的特异性按类计算，回退规则会盖过 `:is()` 规则。
 </Warning>
+
+<a id="not-selector" />
 
 ### :not() 选择器
 
@@ -568,13 +529,8 @@ h2:not(:is(.sidebar *, footer *)) {
 如果不支持 `:is()`，Bun 会生成进一步的回退：
 
 ```css title="styles.css" icon="file-code"
-/* 额外回退以确保最大兼容 */
+/* Even more fallbacks for maximum compatibility */
 button:not(:-webkit-any(.primary, .secondary)) {
-  background-color: #f5f5f5;
-  border: 1px solid #ddd;
-}
-
-button:not(:-moz-any(.primary, .secondary)) {
   background-color: #f5f5f5;
   border: 1px solid #ddd;
 }
@@ -586,6 +542,8 @@ button:not(:is(.primary, .secondary)) {
 ```
 
 转换后的选择器保留了原始选择器的优先级和行为。
+
+<a id="math-functions" />
 
 ### 数学函数
 
@@ -624,6 +582,8 @@ CSS 包含以下数学函数：
 }
 ```
 
+<a id="media-query-ranges" />
+
 ### 媒体查询范围
 
 媒体查询范围语法使用比较运算符（`<`、`>`、`<=`、`>=`）表示断点，而不是使用更冗长的 `min-` 和 `max-` 前缀。
@@ -651,7 +611,7 @@ CSS 包含以下数学函数：
 }
 ```
 
-Bun 的 CSS 打包器会将范围查询转换为传统的媒体查询语法，以兼容所有浏览器：
+对于不支持范围语法的浏览器，Bun 的 CSS 打包器会将范围查询转换为传统媒体查询：
 
 ```css title="styles.css" icon="file-code"
 /* 转换为传统 min/max 语法 */
@@ -673,6 +633,8 @@ Bun 的 CSS 打包器会将范围查询转换为传统的媒体查询语法，�
   }
 }
 ```
+
+<a id="shorthands" />
 
 ### 简写属性
 
@@ -749,6 +711,8 @@ CSS 引入了几种将多个长属性组合在一起的简写属性。
 }
 ```
 
+<a id="double-position-gradients" />
+
 ### 双位置渐变
 
 双位置渐变语法会在两个相邻位置指定相同的颜色，从而创建硬色标：产生锐利的过渡，而不是平滑的渐变。它适用于条纹、色带以及其他多色设计。
@@ -811,6 +775,8 @@ CSS 引入了几种将多个长属性组合在一起的简写属性。
 }
 ```
 
+<a id="system-ui-font" />
+
 ### system-ui 字体
 
 `system-ui` 通用字体系列使用设备的原生 UI 字体。
@@ -862,6 +828,8 @@ CSS 引入了几种将多个长属性组合在一起的简写属性。
 
 扩展后的字体堆栈包含适用于 macOS/iOS、Windows、Android 和 Linux 的系统字体，以及针对旧版浏览器的回退字体。
 
+<a id="css-modules" />
+
 ## CSS 模块
 
 Bun 的打包器还支持 CSS 模块，具有以下功能：
@@ -874,6 +842,8 @@ Bun 的打包器还支持 CSS 模块，具有以下功能：
 CSS 模块是一种 CSS 文件（扩展名为 `.module.css`），其中所有类名和动画都限定在该文件的作用域内。这有助于避免类名冲突，因为 CSS 声明默认是全局作用域的。
 
 Bun 的打包器会将局部作用域的类名转换为唯一标识符。
+
+<a id="getting-started" />
 
 ### 快速入门
 
@@ -931,6 +901,43 @@ console.log(otherStyles);
 
 每个文件中的类名都是唯一的，因此不会发生冲突。
 
+<a id="global-names" />
+
+### 全局名称
+
+使用 `:global` 原样保留名称，再用 `:local` 恢复局部作用域：
+
+```css title="styles.module.css" icon="file-code"
+/* Only `.active` is global */
+.button:global(.active) {
+  color: red;
+}
+
+/* The rest of the selector is global */
+.calendar :global .month .day {
+  color: red;
+}
+
+/* Every name in the block is global */
+.spinner {
+  :global {
+    animation: spin 1s infinite;
+  }
+}
+```
+
+视图过渡名称是例外。选择器中不带参数的 `:global` 除了保留 `root`，仍会对过渡名称应用作用域，使其和 `view-transition-name` 匹配。要原样使用某个名称，请使用 `:global(...)`：
+
+```css title="styles.module.css" icon="file-code"
+:global(::view-transition-old(hero)) {
+  opacity: 0;
+}
+```
+
+在运行时（`bun run`、`bun test`）导入 CSS 模块会得到相同的对象。只要工作目录相同，服务器渲染的标记和组件测试所用的类名就与打包器生成的一致。
+
+<a id="composition" />
+
 ### 组合
 
 CSS 模块可以将类选择器组合在一起，以便在多个类之间复用样式规则。
@@ -968,22 +975,23 @@ CSS 模块可以将类选择器组合在一起，以便在多个类之间复用�
 **组合规则：**
 
 - `composes` 属性必须位于任何常规 CSS 属性或声明之前
-- 只能在包含单个类名的简单选择器上使用 `composes`
+- 只能对单个类名选择器或此类选择器的列表使用 `composes`
 
 </Info>
 
 ```css title="styles.module.css" icon="file-code"
 #button {
-  /* 无效！`#button` 不是类选择器 */
+  /* Invalid! `#button` is not a class selector */
   composes: background;
 }
 
-.button,
-.button-secondary {
-  /* 无效！`.button, .button-secondary` 不是简单选择器 */
+.button .icon {
+  /* Invalid! `.button .icon` is not a single class name */
   composes: background;
 }
 ```
+
+<a id="composing-from-a-separate-css-module-file" />
 
 ### 从独立 CSS 模块文件组合
 

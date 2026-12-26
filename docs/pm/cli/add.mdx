@@ -19,7 +19,10 @@ bun add zod@^3.0.0
 bun add zod@latest
 ```
 
-除非传入 `--dev`、`--optional` 或 `--peer`，否则 Bun 会将包写入 `dependencies`。如果 `package.json` 已在其他分组中列出了该包，Bun 会在原位置更新该条目。
+除非传入 `--dev`、`--optional` 或 `--peer`，否则 Bun 会将软件包写入 `dependencies`。如果 `package.json` 已将其列在另一组中：
+
+- 未传入标志时，Bun 会就地更新对应条目。如果 `dependencies`、`devDependencies` 和 `optionalDependencies` 中有两组列出了它，Bun 就会同时更新两组，除非此次安装排除了其中一组，例如使用 `--omit=dev`。
+- 使用 `--dev`、`--optional`、`--peer` 或 `--save-prod` 时，Bun 会将条目移到指定的组。`peerDependencies` 中的条目会保留，`--peer` 也会保留 `devDependencies` 中的条目。
 
 ## `--dev`
 
@@ -49,6 +52,14 @@ bun add --peer @types/bun
 ```
 
 Bun 默认会安装对等依赖，因此不需要额外的 `devDependencies` 条目。
+
+## `--save-prod`
+
+要将软件包从 `devDependencies` 或 `optionalDependencies` 移回 `"dependencies"`：
+
+```bash terminal icon="terminal"
+bun add --save-prod zod
+```
 
 ## `--exact`
 
@@ -80,6 +91,8 @@ bun add react -E
 ```bash terminal icon="terminal"
 bun add --help
 ```
+
+<a id="--catalog" />
 
 ## `--catalog`
 
@@ -118,6 +131,8 @@ bun add vitest --catalog=testing
 
 即使没有该标志，如果默认目录中已经列出了 `react`，`bun add react`（不带版本）也会写入 `"catalog:"`。传入版本则会写入具体范围。
 
+<a id="--filter" />
+
 ## `--filter`
 
 <Note>**别名** — `-F`</Note>
@@ -141,7 +156,7 @@ bun remove zod --filter '*' --filter '!api'
 
 <Note>**别名** — `bun add --global`、`bun add -g`、`bun install --global` 和 `bun install -g`</Note>
 
-要全局安装软件包，请使用 `-g`/`--global` 标志。这不会修改当前项目的 `package.json`。使用它来安装命令行工具。
+若要全局安装软件包，请使用 `-g`/`--global` 标志。这不会修改当前项目或主目录中的 `package.json`。Bun 在全局目录中保留自己的文件。可用它安装命令行工具。
 
 ```bash terminal icon="terminal"
 bun add --global cowsay # 或 `bun add -g cowsay`
@@ -152,7 +167,7 @@ cowsay "Bun!"
  ______
 < Bun! >
  ------
-        \   ^__
+        \   ^__^
          \  (oo)\_______
             (__)\       )\/\
                 ||----w |
@@ -161,16 +176,20 @@ cowsay "Bun!"
 
 <Accordion title="配置全局安装行为">
 
-```toml bunfig.toml icon="settings"
+在全局 `.bunfig.toml`（`$HOME/.bunfig.toml` 或 `$XDG_CONFIG_HOME/.bunfig.toml`）中设置这些键。Bun 会忽略在项目 `bunfig.toml` 中配置的这些键。
+
+```toml ~/.bunfig.toml icon="settings"
 [install]
-# `bun add --global` 安装包的位置
+# where `bun add --global` installs packages
 globalDir = "~/.bun/install/global"
 
-# 全局安装的包二进制文件链接位置
+# where globally-installed package bins are linked
 globalBinDir = "~/.bun/bin"
 ```
 
 </Accordion>
+
+<a id="trusted-dependencies" />
 
 ## 受信任的依赖
 
@@ -187,6 +206,8 @@ globalBinDir = "~/.bun/bin"
 ```
 
 Bun 会读取此字段，并运行 `my-trusted-package` 的生命周期脚本。
+
+<a id="git-dependencies" />
 
 ## Git 依赖
 
@@ -213,9 +234,19 @@ Bun 支持多种协议，包括 [`github`](https://docs.npmjs.com/cli/v9/configu
 }
 ```
 
+Bun 会按启动 `bun` 时的环境运行 `git`（2.24 或更高版本）。项目 `.env` 文件中的变量（`PATH`、`GIT_SSH_COMMAND`、`GIT_DIR` 等）不会传给它。
+
+对于 SSH URL，Bun 会先尝试 HTTPS，再尝试 SSH。除非已经通过 Git 配置中的 `core.sshCommand`、`GIT_SSH` 或 `GIT_SSH_COMMAND` 指定了 SSH 命令，否则会将 `GIT_SSH_COMMAND` 设为 `ssh -oStrictHostKeyChecking=accept-new`。依赖于仓库的 `includeIf` 区段中的 `core.sshCommand` 不计入，请在这种情况下使用 `GIT_SSH_COMMAND`。
+
+Bun 会删除仓库中提交的 `node_modules` 目录，除非其 `package.json` 中配置了 `bundleDependencies`。指向仓库内文件的符号链接会以该文件的副本安装。不会安装其他符号链接。
+
+只有软件包列在 [`trustedDependencies`](/pm/lifecycle#trusteddependencies) 中时，才会运行它的 `prepare` 脚本，该脚本通常用于构建 `dist/`。Bun 不会先安装该软件包的 `devDependencies`，所以脚本如果依赖其中的构建工具，就会失败。
+
+<a id="tarball-dependencies" />
+
 ## Tarball 依赖
 
-包名可以对应一个公开托管的 `.tgz` 文件。Bun 会从该 tarball URL 下载并安装包，而不是从包注册表安装。
+软件包名称可以指向某个 URL 的 `.tgz` 文件。Bun 会从该压缩包地址下载并安装软件包，无需从软件包注册表获取。
 
 ```sh terminal icon="terminal"
 bun add zod@https://registry.npmjs.org/zod/-/zod-3.21.4.tgz
@@ -231,7 +262,20 @@ bun add zod@https://registry.npmjs.org/zod/-/zod-3.21.4.tgz
 }
 ```
 
-Tarball URL 可以包含凭据，例如 `https://user:password@example.com/zod-3.21.4.tgz`。Bun 会像 npm 一样，将这些凭据作为 `Authorization: Basic` 标头发送，并在请求 URL 时移除凭据。包含凭据的 URL 会写入 `package.json` 和锁文件。
+Bun 会向项目指定的压缩包 URL 发送已配置的凭据。有关适用的凭据，请参阅[`.npmrc`](/pm/npmrc)。只有其他软件包指定的压缩包 URL 不会收到配置中的凭据。
+
+压缩包 URL 也可以携带凭据，例如 `https://user:password@example.com/zod-3.21.4.tgz`。和 npm 一样，Bun 会将凭据装入 `Authorization: Basic` 请求标头，并请求去掉凭据的 URL。包括凭据在内的原始 URL 会写入 `package.json` 和锁文件。不能直接写在 URL 中的字符需要百分号编码，例如密码 `p@ss` 应写成 `p%40ss`。Bun 会在发送前解码凭据。如果同时存在适用的已配置凭据，Bun 与 npm 一样会优先发送该配置中的凭据。
+
+<a id="local-paths" />
+
+## 本地路径
+
+文件夹或本地 `.tgz` 文件会从当前目录解析，写入路径则相对于其加入的 `package.json`。使用 `--global` 时，Bun 会写入绝对路径。
+
+```sh terminal icon="terminal"
+bun add ../shared/logger
+bun add -g .
+```
 
 ---
 

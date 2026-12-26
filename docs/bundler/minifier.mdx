@@ -5,11 +5,15 @@ description: 使用 Bun 的 JavaScript 和 TypeScript 压缩器减少包大小
 
 Bun 内置了一个快速的 JavaScript 和 TypeScript 压缩器。根据代码库的不同，它可以将包体积减少 80% 或更多。它还可以让输出代码运行得更快。压缩器会执行数十种优化，包括常量折叠、死代码消除和语法转换。与其他压缩器不同，Bun 的压缩器能让 `bun build` 运行得更快，因为需要打印的代码更少。
 
+<a id="cli-usage" />
+
 ## CLI 用法
 
-### 启用所有压缩
+<a id="enable-minification" />
 
-使用 `--minify` 标志启用所有压缩模式：
+### 启用压缩
+
+使用 `--minify` 标志压缩输出：
 
 ```bash
 bun build ./index.ts --minify --outfile=out.js
@@ -21,6 +25,10 @@ bun build ./index.ts --minify --outfile=out.js
 - 语法压缩
 - 标识符压缩
 
+此项不启用[重构代码](#restructuring)。
+
+<a id="production-mode" />
+
 ### 生产模式
 
 `--production` 标志会自动启用压缩：
@@ -29,10 +37,9 @@ bun build ./index.ts --minify --outfile=out.js
 bun build ./index.ts --production --outfile=out.js
 ```
 
-`--production` 标志还会：
+省略时，`bun build` 仍会[执行生产构建](/bundler#development)，但不压缩。
 
-- 将 `process.env.NODE_ENV` 设置为 `production`
-- 启用生产模式下的 JSX 导入和转换
+<a id="granular-control" />
 
 ### 细粒度控制
 
@@ -60,7 +67,7 @@ bun build ./index.ts --minify-whitespace --minify-syntax --outfile=out.js
 await Bun.build({
   entrypoints: ["./index.ts"],
   outdir: "./out",
-  minify: true, // 启用所有压缩模式
+  minify: true, // Minify whitespace, syntax and identifiers
 });
 ```
 
@@ -78,23 +85,35 @@ await Bun.build({
 });
 ```
 
+<a id="minification-modes" />
+
 ## 压缩模式
 
 Bun 的压缩器有三种彼此独立的模式，你可以分别或同时启用。
+
+<a id="whitespace-minification-minify-whitespace" />
 
 ### 空白字符压缩（`--minify-whitespace`）
 
 移除输出中的所有多余空白字符、换行和格式。
 
+<a id="syntax-minification-minify-syntax" />
+
 ### 语法压缩（`--minify-syntax`）
 
 将 JavaScript 语法重写为更短的等效形式，并执行常量折叠、死代码消除及其他优化。
+
+<a id="identifier-minification-minify-identifiers" />
 
 ### 标识符压缩（`--minify-identifiers`）
 
 根据使用频率重命名局部变量和函数名为更短的标识符。
 
+<a id="all-transformations" />
+
 ## 所有转换。
+
+<a id="boolean-literal-shortening" />
 
 ### 布尔字面量缩短
 
@@ -111,6 +130,8 @@ false
 !0
 !1
 ```
+
+<a id="boolean-algebra-optimizations" />
 
 ### 布尔代数优化
 
@@ -134,6 +155,8 @@ if(x)y;
 !0
 ```
 
+<a id="undefined-shortening" />
+
 ### undefined 缩短
 
 **模式：** `--minify-syntax`
@@ -149,6 +172,8 @@ let x = undefined;
 void 0
 let x=void 0;
 ```
+
+<a id="undefined-equality-optimization" />
 
 ### undefined 相等性优化
 
@@ -166,21 +191,25 @@ x == null
 x != null
 ```
 
+<a id="infinity-shortening" />
+
 ### Infinity 缩短
 
 **模式：** `--minify-syntax`
 
 将 Infinity 转换为数学表达式。
 
-```ts 输入
+```ts Input
 Infinity
 -Infinity
 ```
 
-```js 输出
+```js Output
 1/0
 -1/0
 ```
+
+<a id="typeof-optimizations" />
 
 ### typeof 优化
 
@@ -210,9 +239,11 @@ typeof x<'u'
 "bigint"
 ```
 
+<a id="number-formatting" />
+
 ### 数字格式化
 
-**模式：** `--minify-syntax`
+**模式：** `--minify-whitespace`
 
 以最紧凑形式格式化数字。
 
@@ -222,6 +253,9 @@ typeof x<'u'
 1000000
 1.0
 -42.0
+0.5
+0.0001
+1000000000001
 ```
 
 ```js Output
@@ -230,7 +264,12 @@ typeof x<'u'
 1e6
 1
 -42
+.5
+1e-4
+0xe8d4a51001
 ```
+
+<a id="arithmetic-constant-folding" />
 
 ### 算术常量折叠
 
@@ -256,6 +295,8 @@ typeof x<'u'
 8
 ```
 
+<a id="bitwise-constant-folding" />
+
 ### 位运算常量折叠
 
 **模式：** `--minify-syntax`
@@ -280,6 +321,8 @@ typeof x<'u'
 -6
 ```
 
+<a id="string-concatenation" />
+
 ### 字符串拼接
 
 **模式：** `--minify-syntax`
@@ -298,6 +341,8 @@ typeof x<'u'
 "foobarbaz"
 ```
 
+<a id="string-indexing" />
+
 ### 字符串索引
 
 **模式：** `--minify-syntax`
@@ -313,6 +358,8 @@ typeof x<'u'
 "o"
 "h"
 ```
+
+<a id="template-literal-folding" />
 
 ### 模板字面量折叠
 
@@ -330,22 +377,26 @@ typeof x<'u'
 "result: 15"
 ```
 
+<a id="template-literal-to-string-conversion" />
+
 ### 模板字面量转字符串
 
 **模式：** `--minify-syntax`
 
 将不包含插值的模板字面量转换为普通字符串。
 
-```ts 输入
+```ts Input
 `Hello World`
 `Line 1
 Line 2`
 ```
 
-```js 输出
+```js Output
 "Hello World"
 "Line 1\nLine 2"
 ```
+
+<a id="string-quote-optimization" />
 
 ### 字符串引号优化
 
@@ -365,6 +416,8 @@ Line 2`
 "Simple string"
 ```
 
+<a id="array-spread-inlining" />
+
 ### 数组展开内联
 
 **模式：** `--minify-syntax`
@@ -380,6 +433,8 @@ Line 2`
 [1,2,3,4]
 [a,b]
 ```
+
+<a id="array-indexing" />
 
 ### 数组索引
 
@@ -398,6 +453,8 @@ x
 'b'
 void 0
 ```
+
+<a id="property-access-optimization" />
 
 ### 属性访问优化
 
@@ -418,6 +475,8 @@ obj.validName
 obj["123"]
 obj["invalid-name"]
 ```
+
+<a id="comparison-folding" />
 
 ### 比较折叠
 
@@ -441,6 +500,8 @@ obj["invalid-name"]
 !0
 ```
 
+<a id="logical-operation-folding" />
+
 ### 逻辑操作折叠
 
 **模式：** `--minify-syntax`
@@ -461,6 +522,8 @@ x
 x
 ```
 
+<a id="nullish-coalescing-folding" />
+
 ### 空值合并折叠
 
 **模式：** `--minify-syntax`
@@ -479,6 +542,8 @@ x
 42
 ```
 
+<a id="comma-expression-simplification" />
+
 ### 逗号表达式简化
 
 **模式：** `--minify-syntax`
@@ -495,25 +560,29 @@ x
 x
 ```
 
+<a id="ternary-conditional-folding" />
+
 ### 三元条件折叠
 
 **模式：** `--minify-syntax`
 
 编译时计算常量条件的三元表达式。
 
-```ts 输入
+```ts Input
 true ? a : b
 false ? a : b
 x ? true : false
 x ? false : true
 ```
 
-```js 输出
+```js Output
 a
 b
 x ? !0 : !1
 x ? !1 : !0
 ```
+
+<a id="unary-expression-folding" />
 
 ### 一元表达式折叠
 
@@ -537,6 +606,8 @@ x ? !1 : !0
 !!x
 ```
 
+<a id="double-negation-removal" />
+
 ### 双重否定移除
 
 **模式：** `--minify-syntax`
@@ -552,6 +623,8 @@ if (!!x) y;
 if(x)y;
 !x
 ```
+
+<a id="if-statement-optimization" />
 
 ### if 语句优化
 
@@ -573,6 +646,8 @@ if(x)a;
 if(!x)y;
 ```
 
+<a id="dead-code-elimination" />
+
 ### 死代码消除
 
 **模式：** `--minify-syntax`
@@ -593,6 +668,8 @@ function foo() {
 function foo(){return x}
 ```
 
+<a id="unreachable-branch-removal" />
+
 ### 不可达分支移除
 
 **模式：** `--minify-syntax`
@@ -608,6 +685,8 @@ while (false) {
 ```js Output
 // 完全移除
 ```
+
+<a id="empty-block-removal" />
 
 ### 空块移除
 
@@ -625,6 +704,8 @@ if (x) { }
 // 移除
 ```
 
+<a id="single-statement-block-unwrapping" />
+
 ### 单语句块展开
 
 **模式：** `--minify-syntax`
@@ -641,6 +722,8 @@ if (condition) {
 if(condition)doSomething();
 ```
 
+<a id="typescript-enum-inlining" />
+
 ### TypeScript 枚举内联
 
 **模式：** `--minify-syntax`
@@ -656,6 +739,8 @@ const x = Color.Red;
 const x=0;
 ```
 
+<a id="pure-annotation-support" />
+
 ### 纯净标注支持
 
 **模式：** 始终生效
@@ -670,6 +755,26 @@ const x = /*@__PURE__*/ expensive();
 ```js Output
 // 完全移除
 ```
+
+在函数声明或持有函数的 `const` 上加上 `/*@__NO_SIDE_EFFECTS__*/` 注解，可将同一文件中对它的调用标记为纯调用。未启用 `--minify-restructure` 时，只在打包时标记函数外的调用。使用 `--splitting` 时，函数外的调用不会标记。
+
+```ts Input
+/*@__NO_SIDE_EFFECTS__*/
+function define(options) {
+  return register(options);
+}
+const unused = define({});
+```
+
+```js Output
+// removed entirely
+```
+
+Bun 忽略许可注释中的该注解（`/*!`、`//!`、`@license`、`@preserve`）。
+
+如果文件中任意作用域对函数名称赋值，或调用 `eval`，Bun 会忽略此函数声明上的注解。
+
+<a id="identifier-renaming" />
 
 ### 标识符重命名
 
@@ -702,6 +807,8 @@ function n(t,u){const c=t+u;return c}
 - 命名导出（保持 API 稳定）
 - CommonJS 名称：`exports`、`module`。
 
+<a id="whitespace-removal" />
+
 ### 空白字符移除
 
 **模式：** `--minify-whitespace`
@@ -719,6 +826,8 @@ let x = 10;
 function add(a,b){return a+b}let x=10;
 ```
 
+<a id="semicolon-optimization" />
+
 ### 分号优化
 
 **模式：** `--minify-whitespace`
@@ -734,6 +843,8 @@ return a + b;
 ```js Output
 let a=1;let b=2;return a+b
 ```
+
+<a id="operator-spacing-removal" />
 
 ### 操作符空格移除
 
@@ -753,6 +864,8 @@ x=y*z
 foo&&bar||baz
 ```
 
+<a id="comment-removal" />
+
 ### 注释移除
 
 **模式：** `--minify-whitespace`
@@ -771,6 +884,8 @@ function test() { /* 内联注释 */ }
 function test(){}
 ```
 
+<a id="object-and-array-formatting" />
+
 ### 对象和数组格式化
 
 **模式：** `--minify-whitespace`
@@ -788,6 +903,8 @@ const arr = [1, 2, 3];
 ```js Output
 const obj={name:"John",age:30};const arr=[1,2,3];
 ```
+
+<a id="control-flow-formatting" />
 
 ### 控制流格式化
 
@@ -808,6 +925,8 @@ for (let i = 0; i < 10; i++) {
 if(condition)doSomething();for(let i=0;i<10;i++)console.log(i);
 ```
 
+<a id="function-formatting" />
+
 ### 函数格式化
 
 **模式：** `--minify-whitespace`
@@ -824,6 +943,8 @@ const arrow = (a, b) => a + b;
 ```js Output
 function myFunction(param1,param2){return param1+param2}const arrow=(a,b)=>a+b;
 ```
+
+<a id="parentheses-minimization" />
 
 ### 括号最小化
 
@@ -842,6 +963,8 @@ a + (b * c)
 a+b*c
 x
 ```
+
+<a id="template-literal-value-folding" />
 
 ### 模板字面量值折叠
 
@@ -865,6 +988,8 @@ x
 "big: 10"
 ```
 
+<a id="string-length-constant-folding" />
+
 ### 字符串长度常量折叠
 
 **模式：** `--minify-syntax`
@@ -880,6 +1005,8 @@ x
 11
 4
 ```
+
+<a id="constructor-call-simplification" />
 
 ### 构造函数调用简化
 
@@ -903,6 +1030,8 @@ new Array(x, y)
 [x,y]
 ```
 
+<a id="single-property-object-inlining" />
+
 ### 单属性对象内联
 
 **模式：** `--minify-syntax`
@@ -910,12 +1039,14 @@ new Array(x, y)
 内联只有单个属性的对象的属性访问。
 
 ```ts Input
-({fn: () => console.log('hi')}).fn
+({a: 1}).a
 ```
 
 ```js Output
-() => console.log('hi')
+1
 ```
+
+<a id="string-charcodeat-constant-folding" />
 
 ### 字符串 charCodeAt 常量折叠
 
@@ -923,15 +1054,17 @@ new Array(x, y)
 
 对 ASCII 字符串字面量计算 `charCodeAt()`。
 
-```ts 输入
+```ts Input
 "hello".charCodeAt(1)
 "A".charCodeAt(0)
 ```
 
-```js 输出
+```js Output
 101
 65
 ```
+
+<a id="void-0-equality-to-null-equality" />
 
 ### void 0 等价 null 相等转换
 
@@ -949,6 +1082,8 @@ x == null
 x != null
 ```
 
+<a id="negation-operator-optimization" />
+
 ### 取反操作符优化
 
 **模式：** `--minify-syntax`
@@ -964,6 +1099,8 @@ x != null
 a,-b
 x,y,-z
 ```
+
+<a id="import-meta-property-inlining" />
 
 ### Import.meta 属性内联
 
@@ -985,23 +1122,27 @@ import.meta.url
 "file:///full/path/to/file.js"
 ```
 
+<a id="variable-declaration-merging" />
+
 ### 变量声明合并
 
 **模式：** `--minify-syntax`
 
 合并相邻的相同类型变量声明。
 
-```ts 输入
+```ts Input
 let a = 1;
 let b = 2;
 const c = 3;
 const d = 4;
 ```
 
-```js 输出
+```js Output
 let a=1,b=2;
 const c=3,d=4;
 ```
+
+<a id="expression-statement-merging" />
 
 ### 表达式语句合并
 
@@ -1019,20 +1160,24 @@ console.log(3);
 console.log(1),console.log(2),console.log(3);
 ```
 
+<a id="return-statement-merging" />
+
 ### return 语句合并
 
 **模式：** `--minify-syntax`
 
 合并 return 前的表达式，使用逗号运算符。
 
-```ts 输入
+```ts Input
 console.log(x);
 return y;
 ```
 
-```js 输出
+```js Output
 return console.log(x),y;
 ```
+
+<a id="throw-statement-merging" />
 
 ### throw 语句合并
 
@@ -1046,8 +1191,10 @@ throw new Error();
 ```
 
 ```js Output
-throw(console.log(x),new Error());
+throw console.log(x),Error();
 ```
+
+<a id="typescript-enum-cross-module-inlining" />
 
 ### TypeScript 枚举跨模块内联
 
@@ -1055,18 +1202,20 @@ throw(console.log(x),new Error());
 
 跨模块边界内联枚举值。
 
-```ts 输入 
+```ts Input
 // lib.ts
 export enum Color { Red, Green, Blue }
 
-// 输入（main.ts）
+// Input (main.ts)
 import { Color } from './lib';
 const x = Color.Red;
 ```
 
-```js 输出
+```js Output
 const x=0;
 ```
+
+<a id="computed-property-enum-inlining" />
 
 ### 计算属性枚举内联
 
@@ -1083,21 +1232,25 @@ const obj = { [Keys.FOO]: value }
 const obj={foo:value}
 ```
 
+<a id="arrow-function-body-shortening" />
+
 ### 箭头函数主体简化
 
 **模式：** `--minify-syntax`
 
 当箭头函数仅返回值时，使用表达式主体语法。
 
-```ts 输入
+```ts Input
 () => { return x; }
 (a) => { return a + 1; }
 ```
 
-```js 输出
+```js Output
 () => x
-a => a + 1
+(a) => a + 1
 ```
+
+<a id="object-property-shorthand" />
 
 ### 对象属性简写
 
@@ -1115,6 +1268,8 @@ a => a + 1
 { name, age }
 ```
 
+<a id="drop-debugger-statements" />
+
 ### 移除 `debugger` 语句
 
 **模式：** `--drop=debugger`
@@ -1131,6 +1286,8 @@ function test() {
 ```js Output
 function test(){return x}
 ```
+
+<a id="drop-console-calls" />
 
 ### 移除 console 调用
 
@@ -1150,21 +1307,159 @@ void 0;
 x=void 0;
 ```
 
+<a id="drop-custom-function-calls" />
+
 ### 移除自定义函数调用
 
 **模式：** `--drop=<name>`
 
 移除对指定全局函数及其方法的调用。
 
-```ts 输入
+```ts Input
 assert(condition);
 assert.equal(a, b);
 ```
 
-```js 输出（使用 --drop=assert）
+```js Output with --drop=assert
 void 0;
 void 0;
 ```
+
+<a id="restructuring" />
+
+## 重构代码
+
+`--minify-restructure` 还会重写分支、循环和调用，输出可以再缩小约 1%。它会开启 `--minify-syntax`。
+
+```bash
+bun build ./index.ts --minify --minify-restructure --outfile=out.js
+```
+
+```ts
+await Bun.build({
+  entrypoints: ["./index.ts"],
+  outdir: "./out",
+  minify: { whitespace: true, identifiers: true, restructure: true },
+});
+```
+
+<Warning>
+  重构会改变 `fn.toString()` 的返回值。某些库会读这段文本判断如何调用函数，可能在未报错的情况下改变行为。因此 `--minify`、`minify: true` 和 `--production` 都不会自动开启重构。
+</Warning>
+
+重构会内联更多变量，所以 `--define` 和 `--env` 能在 `const env = process.env` 之后替换 `env.KEY` 一类的读取。它会将 `--define` 的 `api.method` 一类值视为普通变量，不带 getter 或 `this`。
+
+<a id="conditions" />
+
+### 条件语句
+
+将 `if` 语句转换为表达式，并缩短条件表达式。
+
+```ts Input
+if (x) a();
+if (x) {} else b();
+x ? true : false
+x ? x : y
+(x, y) => x != null ? x : y
+(x, y) => x != null ? x[y] : undefined
+```
+
+```js Output
+x&&a();
+x||b();
+!!x
+x||y
+(x,y)=>x??y
+(x,y)=>x?.[y]
+```
+
+<a id="control-flow-optimization" />
+
+### 优化控制流
+
+合并提前退出的分支，缩短循环，并移除 `switch`、`try` 及带标签语句中无实际行为的部分。
+
+```ts Input
+function f(x) { if (x) return a; return b; }
+function g(x) { if (!x) return; a(); }
+while (true) { if (done()) break; step(); }
+switch ("prod") { case "dev": a(); break; case "prod": b(); }
+try { a(); } catch (error) {} finally {}
+```
+
+```js Output
+function f(x){return x?a:b}
+function g(x){x&&a()}
+for(;!done();)step();
+b();
+try{a()}catch{}
+```
+
+<a id="call-folding" />
+
+### 折叠调用
+
+折叠对常量值调用内置方法的结果。在 bundle 中，返回字符串的调用会保留，因为这类调用可用于使路径不被打包器静态解析。
+
+```ts Input
+String.fromCharCode(65)
+f(...[a, b])
+```
+
+```js Output
+"A"
+f(a,b)
+```
+
+<a id="cross-module-constant-inlining" />
+
+### 跨模块常量内联
+
+打包时内联无导入文件开头的短常量，例如数字、布尔值、`null`、`undefined` 和最多 3 个字符的字符串，并折叠对它们使用的运算符。
+
+```ts Input
+// flags.ts
+export const DEBUG = false;
+// index.ts
+import { DEBUG } from "./flags";
+console.log(DEBUG ? "debug" : "release");
+```
+
+```js Output
+console.log("release");
+```
+
+<a id="empty-and-identity-function-inlining" />
+
+### 内联空函数和恒等函数
+
+打包时，将对空函数声明或仅返回实参的函数声明的调用替换为对应结果。
+
+```ts Input
+function noop() {}
+function identity(x) {
+  return x;
+}
+noop(first());
+console.log(identity(second()));
+```
+
+```js Output
+first();console.log(second());
+```
+
+<a id="assumptions" />
+
+## 前提假设
+
+`--minify-syntax` 和 `--minify-restructure` 基于以下前提：
+
+- `String.fromCharCode` 和数组迭代器等内置功能未被替换。
+- 两次读取全局变量会得到相同的值，且在 `try` 外读取 `window` 等标准变量不会抛出异常。
+- 将值转换成字符串不会给执行转换的代码中的变量赋值。
+- 不存在 `document.all` 这个与 `null` 宽松相等的值。
+
+<a id="keep-names" />
 
 ## 保留名称
 
@@ -1187,11 +1482,17 @@ await Bun.build({
 });
 ```
 
-`--keep-names` 会在继续压缩标识符的同时，保留函数和类的 `.name` 属性。
+`--keep-names` 在压缩标识符时保留函数和类的 `.name` 属性。未压缩时，若 Bun 因 bundle 中其他文件使用同名标识符而重命名函数或类，该选项也适用。
+
+如果保留局部函数或类的标识符开销较小，Bun 会直接保留。其他名称通过 `Object.defineProperty` 或 `Reflect.defineProperty` 设置，每次创建函数或类时执行。压缩输出通常增大 3% 至 13%。函数文本不会引用其外部的命名辅助函数，因此仍可将 `fn.toString()` 发送给 Worker 或页面。
+
+若文件中的 `with` 或直接调用 `eval` 可能改变 `Object` 或 `Reflect` 的含义，Bun 不会设置名称。未使用 `--minify-restructure` 时，Bun 不在函数的解构模式中设名称，因此其中的默认值可能失去单字符或冲突的名称。位于方法开头且自身没有方法的类也可能失去名称。在包含解析堆栈跟踪的 `fastify-plugin` 的 bundle 中，不恢复 `plugin` 名称。
+
+<a id="combined-example" />
 
 ## 组合示例
 
-同时使用三种压缩模式：
+同时压缩空白、语法和标识符：
 
 ```ts input.ts (176 bytes)
 const myVariable = 42;
@@ -1209,6 +1510,8 @@ const output = myFunction();
 // Output with --minify (20 bytes, 89% reduction)
 var t=()=>42,e=t();
 ```
+
+<a id="when-to-use-minification" />
 
 ## 何时使用压缩
 

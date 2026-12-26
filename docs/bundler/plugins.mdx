@@ -7,6 +7,8 @@ Bun 的通用插件 API 同时扩展了运行时和打包器。
 
 插件会拦截导入并执行自定义加载逻辑，例如读取文件或转译代码。它们可以添加对其他文件类型的支持，例如 `.scss`。在打包器中，插件可以实现框架级功能，例如 CSS 提取、宏以及客户端和服务器端代码共置。
 
+<a id="lifecycle-hooks" />
+
 ## 生命周期钩子
 
 插件注册在打包生命周期的不同阶段运行的回调：
@@ -16,6 +18,9 @@ Bun 的通用插件 API 同时扩展了运行时和打包器。
 - `onLoad()`：打包器加载模块之前运行
 - `onBeforeParse()`：打包器解析文件之前，在解析器线程中运行零拷贝原生插件
 - `onEnd()`：打包完成后运行
+- `onDispose()`：在插件不再使用时运行
+
+<a id="reference" />
 
 ## 参考
 
@@ -37,6 +42,7 @@ type PluginBuilder = {
       loader?: Loader;
       contents?: string;
       exports?: Record<string, any>;
+      resolveDir?: string;
     },
   ) => void;
   onEnd(callback: (result: BuildOutput) => void | Promise<void>): void;
@@ -56,9 +62,18 @@ type Loader =
   | "napi"
   | "wasm"
   | "text"
+  | "base64"
+  | "dataurl"
+  | "binary"
+  | "empty"
+  | "copy"
+  | "local-css"
+  | "global-css"
   | "css"
   | "html";
 ```
+
+<a id="usage" />
 
 ## 用法
 
@@ -85,13 +100,17 @@ await Bun.build({
 });
 ```
 
+<a id="plugin-lifecycle" />
+
 ## 插件生命周期
+
+<a id="namespaces" />
 
 ### 命名空间
 
 `onLoad` 和 `onResolve` 接受一个可选的 `namespace` 字符串。
 
-每个模块都有一个命名空间。命名空间会为转译代码中的导入添加前缀；例如，一个具有 `filter: /\.yaml$/` 和 `namespace: "yaml:"` 的加载器，会将从 `./myfile.yaml` 的导入转换为 `yaml:./myfile.yaml`。
+每个模块都有为路径加前缀的命名空间。例如 `onResolve` 返回 `{ path: "./myfile.yaml", namespace: "yaml" }` 时，模块完整名称为 `yaml:./myfile.yaml`。
 
 默认命名空间是 `"file"`，无需指定：`import myModule from "./my-module.ts"` 等同于 `import myModule from "file:./my-module.ts"`。
 
@@ -99,6 +118,10 @@ await Bun.build({
 
 - `"bun"`：用于 Bun 特有的模块（`"bun:test"`、`"bun:sqlite"`）
 - `"node"`：用于 Node.js 模块（`"node:fs"`、`"node:path"`）
+
+在 `Bun.build` 中，`onResolve` 的 `namespace` 与包含导入语句的模块命名空间比较，回调通过 `args.namespace` 接收该值。使用 `namespace: "virtual"` 的 `onResolve` 会对插件置于 `"virtual"` 命名空间的模块的导入运行，使用 `namespace: "file"` 的 `onResolve` 则不会运行。未指定 `namespace` 的 `onResolve` 会为各模块的导入运行。
+
+当 `onLoad` 回调返回模块内容时，该模块属于插件命名空间，否则属于 `"file"`，包括 Bun 自行添加的模块。[运行时插件](/runtime/plugins#onresolve)会将 `namespace` 与导入字符串的前缀比较。
 
 ### onStart
 
@@ -162,6 +185,10 @@ const result = await Bun.build({
   `build.config`，请直接在 `setup()` 函数中进行。
 </Note>
 
+如果 `setup()` 或 `onStart()` 返回尚未完成的 Promise，`Bun.build()` 会立即返回，待 Promise 完成后继续。等待它不会保持进程运行。之后发生的错误会拒绝 `Bun.build()` 返回的 Promise。选项在最后一次 `setup()` 后读取，请为每次调用传入独立对象，以免修改尚在等待的构建所用的选项。
+
+构建依次执行。若后一个构建需要前一个的输出，可在 `setup()` 或 `onStart()` 中启动前一个，或者在启动依赖它的构建前启动。从 `onLoad()` 或 `onResolve()` 启动的构建要等进程没有其他等待事项时才执行。因此有服务器、监听器或定时器活动时，不能在这些回调中等待该构建。
+
 ### onResolve
 
 ```ts
@@ -212,6 +239,7 @@ onLoad(
     loader?: Loader;
     contents?: string;
     exports?: Record<string, any>;
+    resolveDir?: string;
   },
 ): void;
 ```
@@ -227,6 +255,8 @@ Bun 的打包器解析模块后，会读取并解析模块的内容。
 回调会接收匹配模块的路径、其命名空间、默认加载器以及一个 `defer` 函数。
 
 回调可以返回该模块新的 `contents` 字符串和新的 `loader`。
+
+插件命名空间的模块不是文件，默认没有用于解析导入的目录。通过返回 `resolveDir` 指定目录。`contents` 中的导入便从该目录解析，`onResolve()` 回调以 `args.resolveDir` 接收它。`import.meta.glob` 的模式也从该目录开始匹配。它不会影响 `import.meta.url`、`import.meta.dir` 或 `import("./" + name)` 等运行时计算的路径。使用 `aot` 时，不适用于 `require.resolve()`，也不适用于包含计算所得路径的条件表达式的任一部分。
 
 例如：
 
@@ -357,6 +387,82 @@ const result = await Bun.build({
 });
 ```
 
+### onDispose
+
+```ts
+onDispose(callback: () => void): void;
+```
+
+注册一个在 `Bun.build()` 完成且所有 `onEnd` 回调均已结束后执行的回调，构建成败均执行。可用于释放插件持有的资源，例如子进程。
+
+<a id="errors-and-warnings" />
+
+### 错误和警告
+
+`onStart`、`onResolve`、`onLoad` 或 `onEnd` 回调可返回 `errors` 和 `warnings`。Bun 会将它们加入构建的 `logs`，有任一错误即使构建失败。如果 `onStart` 出错，Bun 不打包任何内容。执行 `onEnd` 时，Bun 已写完输出文件。
+
+```ts
+build.onLoad({ filter: /\.lang$/ }, args => ({
+  errors: [{ text: "Unexpected token", location: { file: args.path, line: 1, column: 0 } }],
+}));
+```
+
+<a id="import-attributes" />
+
+### 导入属性
+
+`onResolve` 和 `onLoad` 回调以 `args.with` 获得导入属性，插件可自行解释。
+
+```ts
+// import sheet from "./app.css" with { type: "css" };
+build.onResolve({ filter: /\.css$/ }, args => {
+  if (args.with?.type !== "css") return;
+  return { path: Bun.resolveSync(args.path, args.resolveDir), namespace: "sheet" };
+});
+
+build.onLoad({ filter: /./, namespace: "sheet" }, async args => {
+  const css = JSON.stringify(await Bun.file(args.path).text());
+  return {
+    contents: `const sheet = new CSSStyleSheet(); sheet.replaceSync(${css}); export default sheet;`,
+    loader: "js",
+  };
+});
+```
+
+只有 `type` 指定另一个加载器时，才为同一文件生成第二个模块。该文件的其他导入共用一次 `onLoad` 调用，调用时不会传递指定文件本身加载器的 `type`。如果回调读取 `args.with`，这些导入的属性又各不相同，构建会失败。可如上在 `onResolve` 中返回不同的 `namespace` 或 `suffix` 来区分它们。在 `onLoad` 中，`with` 不可枚举，所以 `{ ...args }` 不会包含它。
+
+在开发服务器和使用 `--aot` 时，`onLoad` 对每个文件运行一次。若各导入的属性不同，`onLoad` 可能会收到其中任一导入的属性。
+
+### resolve
+
+`build.resolve(path, options)` 按构建过程解析路径，先运行 `onResolve` 回调，再用 Bun 的解析器和构建选项。在 `onResolve` 或 `onLoad` 回调活动期间调用。
+
+```ts
+build.onResolve({ filter: /^react$/ }, async ({ kind, importer, resolveDir }) => {
+  const result = await build.resolve("preact/compat", { kind, importer, resolveDir });
+  if (result.errors.length > 0) return { errors: result.errors };
+  return { path: result.path, sideEffects: result.sideEffects };
+});
+```
+
+选项与 `onResolve` 回调的参数一致，其中 `kind` 为必填项。若 `onResolve` 回调未返回 `namespace`，则无论传入什么 `namespace`，其路径均会视作文件。如果自己的筛选规则匹配 `path`，请传入 `pluginData`，以便回调区分嵌套调用。
+
+构建同时含服务端和浏览器端文件时，Bun 通过异步上下文确定发起调用的回调的目标平台，并依目标解析。在事件监听器等处没有该上下文时，Bun 会找运行中的回调，先按 `importer` 匹配，若无匹配则查看全部运行中的回调。若不同目标对路径的解析不同，结果会包含错误。
+
+<Warning>
+  若队列用某个回调的异步上下文启动另一个回调的任务，`resolve()` 可能会在错误的目标下解析，将服务端代码打包到浏览器端且不报错。请在任务所属回调内部用 `AsyncResource.bind()` 包装任务，并分开缓存服务端和浏览器端的解析结果。
+</Warning>
+
+```ts
+import { AsyncResource } from "node:async_hooks";
+
+build.onResolve({ filter: /^~/ }, ({ path, kind, importer, resolveDir }) =>
+  queue.add(AsyncResource.bind(() => build.resolve(path.slice(1), { kind, importer, resolveDir }))),
+);
+```
+
+<a id="native-plugins" />
+
 ## 原生插件
 
 Bun 的打包器使用原生代码编写，并使用多个线程并行加载和解析模块。JavaScript 插件运行在单个线程上，因为 JavaScript 本身是单线程的。
@@ -368,6 +474,8 @@ Bun 的打包器使用原生代码编写，并使用多个线程并行加载和�
 - `onBeforeParse()`：在 Bun 的打包器解析文件之前，可在任何线程上调用
 
 要创建原生插件，请导出一个与要实现的原生生命周期钩子签名匹配的 C ABI 函数。
+
+<a id="creating-a-native-plugin-in-rust" />
 
 ### 用 Rust 创建原生插件
 

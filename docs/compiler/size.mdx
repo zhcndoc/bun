@@ -1,0 +1,213 @@
+---
+title: "缩小可执行文件"
+description: "了解可执行文件的体积构成，以及如何用 bun compile --trim 减少体积"
+---
+
+<Warning>`--trim` 和提前编译均为实验性功能。</Warning>
+
+可执行文件是附带程序的 Bun 运行时副本。小程序的大部分文件体积来自 Bun。`--trim` 会移除程序未使用的 Bun 和 Node.js API。
+
+```bash terminal icon="terminal"
+bun compile --trim ./server.ts
+```
+
+构建会打印可执行文件的体积和移除量。在 `Bun.build` 中，对应选项为 `compile: { trim: true }`。
+
+即使未设置 `--trim`，`bun compile` 也会省去 `bun` CLI 和 JIT，除非代码通过 `Bun.build` 调用 `compile` 等需要它们的选项。`bun build --compile` 保留两者，此模式下 `--trim` 只移除 CLI。
+
+Windows 上的文件缩小幅度较低。基于 [Microsoft Detours](https://github.com/microsoft/Detours) 的工具无法启动含超过 32 个段的程序，而 Bun 每移除文件的一部分都会增加段。Bun 会删除最大部分，并以易压缩的填充字节覆盖其余可省略部分。
+
+除非传入 `--compile-autoload-bunfig`，精简后的可执行文件在启动时不读取 `bunfig.toml`。
+
+<a id="see-what-the-compiler-found" />
+
+## 查看编译器的分析结果
+
+`--trim` 只移除编译器能证明你未使用的内容。`--explain=trim` 会列出保留的项目和原因。将它传给 `bun check --aot` 即可在不构建的情况下获得报告。
+
+```ts server.ts icon="/icons/typescript.svg"
+Bun.serve({
+  port: 3000,
+  routes: { "/": () => new Response("hello") },
+});
+console.log("listening");
+```
+
+```bash terminal icon="terminal"
+bun check --aot --explain=trim ./server.ts
+```
+
+```txt
+aot: trim: the compiler can see every API this program uses
+aot: trim: kept Bun.serve (serve): used (Bun.serve) at server.ts:1:1
+aot: trim: removed bun:sqlite and node:sqlite (sqlite): unused
+```
+
+完整报告较长。请先看 `blocked by` 行，再看 `kept` 行。
+
+<a id="what-blocks-trim" />
+
+<a id="what-blocks---trim" />
+
+## 阻止 `--trim` 精简的情况
+
+`blocked by` 行表示程序或依赖会运行编译器看不到的代码，因此 `--trim` 会保留更多功能。
+
+| `blocked by` | 程序行为 |
+| ----------------- | ------------------------------------------------------------------------------- |
+| `eval` | 调用 `eval` 或 `new Function` |
+| `runtime-code` | 使用 `node:vm` 或 `Bun.plugin` |
+| `native-code` | 使用 `bun:ffi` 或原生扩展 |
+| `dynamic-import` | 导入计算得到的路径，或从计算所得路径或文本启动 `Worker` |
+| `external-import` | 导入指定为 `--external` 的包或 URL |
+| `build-option` | 用 `--compile-inspector` 构建 |
+
+出现 `external-import` 和 `build-option` 时，`--trim` 几乎保留所有 API。其他情况仍会移除未使用的 Bun 和 Node.js API。
+
+通过 `globalThis[name]` 或 `Bun[name]` 等动态名称访问内置对象也会让构建保留几乎所有 API。报告将相应代码行归入 `eval` 或 `dynamic-import`。可像 `Bun.color` 那样直接写明名称，让 `--trim` 移除其他功能。
+
+<a id="make-it-smaller" />
+
+## 进一步缩小体积
+
+- `--disallow-code-generation-from-strings` 会移除解析器和解释器。`eval` 和 `new Function` 随后都会抛出异常。
+- `--trim-locales en,de` 会移除其他全部区域的 `Intl` 数据。使用其他区域设置时，进程退出。
+- `--no-compile-function-source` 会移除函数的源码文本。`fn.toString()` 会返回 `[native code]`，错误消息也会[附上更少的](/compiler/compatibility)出错代码。
+- `--no-compile-runtime` 可代替 `--trim`，[省略整个运行时](/compiler/aot#share-one-runtime-between-programs)。此时程序需要 `bun` 来运行。
+
+未设置 `--trim-locales` 时，Bun 会保留代码传入的常量区域参数，例如 `toLocaleString("de")`。有一次调用使用计算所得的区域设置或不传参数，就会保留所有数据。macOS 上该标志无效，因为 Bun 使用系统 ICU 库。
+
+<a id="turn-off-code-from-strings" />
+
+### 禁用通过字符串生成代码
+
+最常见的阻碍是依赖调用 `new Function`。使用 [`--disallow-code-generation-from-strings`](/runtime/code-generation-from-strings) 后，这些调用会抛出 `EvalError`，不再阻碍 `--trim`。
+
+若库在 `try` 块中尝试 `new Function`，会回退到普通代码。依赖生成代码的库则会抛出异常。可先使用 `bun --disallow-code-generation-from-strings` 运行程序，在构建前检查行为。
+
+与 Node.js 相同，该标志不涵盖 `node:vm` 和 `module._compile`。可用 `=strict` 一并关闭它们。
+
+<a id="using-a-removed-feature" />
+
+## 使用已移除的功能
+
+`--trim` 移除实现代码但保留名称，因此 `typeof HTMLRewriter` 的结果保持原样。调用已移除的功能会抛出 `Error`，错误码为 `ERR_FEATURE_REMOVED`，并提示如何保留功能。导入 `bun:sqlite` 等已移除的模块会抛出 `ERR_MODULE_NOT_FOUND`。
+
+若某功能唯一的使用位置在传给 `eval` 或 `new Function` 的字符串中，就会发生这种情况。编译器不读取该字符串，只收集程序其余位置使用的 API。`Intl`、`Temporal`、`WebAssembly` 和测试运行器同样只有在代码提及时才会保留。
+
+`bun test` 运行源码，无法发现这类错误。请测试可执行文件。
+
+要手动保留或移除功能，请用 `Bun.build`。对应选项没有 CLI 标志。
+
+```ts build.ts icon="/icons/typescript.svg"
+await Bun.build({
+  entrypoints: ["./server.ts"],
+  compile: {
+    aot: true,
+    trim: {
+      allow: ["color"], // keep it, even if the compiler sees no use
+      remove: ["sqlite"], // remove it, even if your code uses it
+    },
+  },
+});
+```
+
+若移除 `serve`，`node:http` 的 `listen()` 将发出 `"error"` 事件。若移除 `shadow-realm`，则不会定义 `ShadowRealm` 全局对象。移除 `bundled-root-certs` 后，TLS 客户端只信任 `ca`、`NODE_EXTRA_CA_CERTS`、OpenSSL 默认路径及启用 `--use-system-ca` 时的系统证书库。
+
+<a id="feature-names" />
+
+### 功能名称
+
+`allow` 和 `remove` 接受下列名称。`--explain=trim` 将它们显示在括号中。尺寸是该功能为精简可执行文件增加的大致体积。单元格留空表示小于 0.1 MB。
+
+<Accordion title="All feature names">
+
+| 名称 | 涵盖内容 | Linux x64 | macOS arm64 |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------- |
+| `cli` | 完整的 `bun` CLI：包管理器、测试运行器、`bun build`、`bun lint`、`bun fmt`、`bun check` 及提前编译器。 | 47.4 MB | 44.8 MB |
+| `lint` | `bun lint`。 | 12.2 MB | 11.9 MB |
+| `fmt` | `bun fmt`。 | 0.2 MB | |
+| `check` | `bun check`、`--check`，以及 `bun build` 和 `Bun.build()` 中的类型检查和声明文件。 | 0.3 MB | 0.3 MB |
+| `install` | 包管理器：`bun install`、`add`、`remove`、`update`、`link`、`unlink`、`pm` 及其子命令、`patch`、`outdated`、`publish`、`audit`、`why`、`prune`、`dedupe`、`info` 和 `bunx`。 | 1.8 MB | 1.6 MB |
+| `aot` | 提前编译器：`bun compile`、`bun build --compile --aot`、`bun run --aot` 及 `Bun.build()` 中的 `compile.aot`。 | 9.6 MB | 9.3 MB |
+| `repl`               | `bun repl`.                                                                                                                                                                                                                                               |           |             |
+| `create` | `bun create` 和 `bun init`。 | | |
+| `upgrade`            | `bun upgrade`.                                                                                                                                                                                                                                            |           |             |
+| `run` | CLI 的其余功能：`bun run` 运行 `package.json` 脚本、`--filter`、`bun exec`、`--help` 及 shell 补全。 | 0.6 MB | 0.3 MB |
+| `spawn` | 各种启动进程的方式：`Bun.spawn()`、`Bun.spawnSync()`、`node:child_process`、`node:cluster`、`Bun.$`、`Bun.cron`、`Bun.WebView`、`Bun.Terminal`、`Bun.openInEditor()`、`process.execve()`、`--watch`、`--hot` 和自动崩溃报告。 | 1.8 MB | 1.3 MB |
+| `execve`             | `process.execve()`.                                                                                                                                                                                                                                       |           |             |
+| `reload` | `--watch` 和 `--hot`。 | | |
+| `open-in-editor`     | `Bun.openInEditor()`.                                                                                                                                                                                                                                     |           |             |
+| `process-kill`       | `process.kill()`.                                                                                                                                                                                                                                         |           |             |
+| `process-report` | Node.js 诊断报告 `process.report`。 | | |
+| `dialogs` | 从终端读取输入的 `alert()`、`confirm()` 和 `prompt()`。 | | |
+| `ipc` | 与通过 `ipc` 或 `fork()` 启动可执行文件的父进程建立 IPC：`process.send()`、`process.disconnect()`、`process.channel`、`process.connected`，以及 `"message"` 和 `"disconnect"` 事件。 | | |
+| `native-code` | 所有加载原生代码的功能：`bun:ffi`、`process.dlopen()`、`.node` 扩展和 `bun:sqlite` 的 `Database.loadExtension()`。 | 0.7 MB | 0.5 MB |
+| `jit` | JavaScript、正则表达式和 WebAssembly 的 JIT 编译器。 | 14.1 MB | 14.2 MB |
+| `interpreter` | 运行未包含在可执行文件中代码所需的功能：JavaScript 解析器、解释器和转译器。 | 3.7 MB | 2.7 MB |
+| `bundler` | `bun build`、`Bun.build()`、HTML 导入和 `Bun.serve()` 内置开发服务器，包含 CSS 解析器和 React Compiler。 | 6.0 MB | 2.5 MB |
+| `macros` | 宏：可执行文件在运行时转译或打包的代码中带 `type: "macro"` 的导入。 | | |
+| `test` | `bun test`、`bun:test` 和 `node:test`，包含测试运行器、`expect()` 及其匹配器、模拟和快照。 | 2.1 MB | 1.8 MB |
+| `inspector` | 调试器：`--inspect`、`BUN_INSPECT` 和 `node:inspector`。 | 0.6 MB | 0.7 MB |
+| `profiler` | CPU 和堆性能分析器、堆快照及代码覆盖率：`--cpu-prof`、`--heap-prof`、`Bun.generateHeapSnapshot()`、`v8.writeHeapSnapshot()` 和 `bun:jsc` 中的性能分析函数。 | 0.3 MB | 0.4 MB |
+| `source-maps` | 源映射：`sourcemap` 嵌入可执行文件供堆栈跟踪使用的映射，以及 `node:module` 中的 `SourceMap` 和 `findSourceMap()`。 | | |
+| `image` | `Bun.Image` 和 `Blob` 的 `.image()`。 | 1.3 MB | 0.9 MB |
+| `archive` | `Bun.Archive` 及其他读写 tar 归档的功能。 | | |
+| `sqlite` | `bun:sqlite`、`node:sqlite` 和带 `type: "sqlite"` 的导入。 | 1.9 MB | |
+| `sql` | 支持 PostgreSQL 和 MySQL 的 `Bun.sql` 和 `Bun.SQL`。 | 0.3 MB | 0.3 MB |
+| `redis` | `Bun.redis`、`Bun.RedisClient` 和 `--redis-preconnect`。 | 0.3 MB | 0.3 MB |
+| `s3` | `Bun.s3`、`Bun.S3Client`，以及用于 `Bun.file()`、`Bun.write()` 和 `fetch()` 中的 `s3:` URL。 | 0.2 MB | |
+| `html-rewriter`      | `HTMLRewriter`.                                                                                                                                                                                                                                           |           |             |
+| `ffi` | `bun:ffi` 及其 C 编译器。 | 0.7 MB | 0.5 MB |
+| `native-addons` | 原生扩展：`.node` 文件、`process.dlopen()`、N-API 及扩展所链接的 V8 和 libuv 符号。 | | |
+| `webassembly` | `WebAssembly`、`node:wasi` 和 `.wasm` 文件的导入。 | 1.0 MB | 1.1 MB |
+| `shell` | `Bun.$` shell。 | 0.4 MB | 0.4 MB |
+| `webview`            | `Bun.WebView`.                                                                                                                                                                                                                                            |           |             |
+| `fetch` | Bun 的 HTTP 客户端：`fetch()`、`Bun.fetch()` 和 `Bun.FetchSession`。 | 0.3 MB | |
+| `serve` | `Bun.serve()`，以及基于它的 `node:http` 和 `node:https` 服务器。 | 0.4 MB | 0.3 MB |
+| `bun-info` | `Bun.serve()` 在开发模式提供的 `/bun:info` 路由。 | | |
+| `sockets` | `Bun.listen()`、`Bun.connect()`，以及通过 `node:net` 打开或接受连接的功能：`net.connect()`、`net.createServer().listen()`、`node:tls`、`node:http2`、`http.request()` 和 `https.request()`。 | | |
+| `dns` | `Bun.dns` 和 `node:dns`。 | 0.1 MB | 0.1 MB |
+| `http2` | `node:http2`，以及 `Bun.serve()` 中的 HTTP/2 和 HTTP/3。 | 0.3 MB | |
+| `http3` | `Bun.serve()` 和 `fetch()` 中的 HTTP/3，以及 `node:quic`。 | 0.6 MB | |
+| `bundled-root-certs` | Bun 内置的根证书。 | 0.1 MB | 0.1 MB |
+| `websocket` | `WebSocket` 客户端。 | 0.2 MB | |
+| `udp` | `Bun.udpSocket()` 和 `node:dgram`。 | | |
+| `worker` | `Worker` 和 `node:worker_threads`。 | | |
+| `node-vm` | `node:vm`。 | 0.1 MB | |
+| `node-crypto` | `node:crypto`。 | 0.4 MB | |
+| `web-crypto` | `crypto.subtle`、`SubtleCrypto` 和 `CryptoKey`。 | 0.2 MB | |
+| `password`           | `Bun.password`.                                                                                                                                                                                                                                           |           |             |
+| `brotli` | `node:zlib`、`CompressionStream`、`DecompressionStream` 和 `fetch` 中的 Brotli。 | 1.0 MB | 0.8 MB |
+| `intl` | `Intl` 的全部功能，以及 `localeCompare()`、`toLocaleString()`、`toLocaleDateString()` 和 `toLocaleTimeString()` 及其区域数据。 | 10.5 MB | |
+| `intl-segmenter` | `Intl.Segmenter` 及其词典。 | 3.1 MB | |
+| `temporal` | `Temporal` 和 `Date.prototype.toTemporalInstant()`。 | 0.5 MB | 0.5 MB |
+| `bun-jsc` | `bun:jsc` 和 `node:v8`。 | | |
+| `serialize` | `serialize()` 和 `deserialize()` 中的 `bun:jsc` 与 `node:v8`，以及设置 `serialization: "advanced"` 的 IPC 消息。 | | |
+| `shadow-realm`       | `ShadowRealm`.                                                                                                                                                                                                                                            |           |             |
+| `module-graph`       | `Bun.ModuleGraph`.                                                                                                                                                                                                                                        |           |             |
+| `mmap`               | `Bun.mmap()`.                                                                                                                                                                                                                                             |           |             |
+| `alloc-unsafe`       | `Bun.allocUnsafe()`.                                                                                                                                                                                                                                      |           |             |
+| `plugin`             | `Bun.plugin()`.                                                                                                                                                                                                                                           |           |             |
+| `fs-router`          | `Bun.FileSystemRouter`.                                                                                                                                                                                                                                   |           |             |
+| `terminal` | `Bun.Terminal`，以及 `Bun.spawn()` 的 `terminal` 选项。 | | |
+| `cron`               | `Bun.cron()`.                                                                                                                                                                                                                                             |           |             |
+| `secrets`            | `Bun.secrets`.                                                                                                                                                                                                                                            |           |             |
+| `markdown`           | `Bun.markdown`.                                                                                                                                                                                                                                           |           |             |
+| `yaml`               | `Bun.YAML`.                                                                                                                                                                                                                                               |           |             |
+| `toml`               | `Bun.TOML`.                                                                                                                                                                                                                                               |           |             |
+| `json5`              | `Bun.JSON5`.                                                                                                                                                                                                                                              |           |             |
+| `jsonc`              | `Bun.JSONC`.                                                                                                                                                                                                                                              |           |             |
+| `jsonl`              | `Bun.JSONL`.                                                                                                                                                                                                                                              |           |             |
+| `xml`                | `Bun.XML`.                                                                                                                                                                                                                                                |           |             |
+| `glob`               | `Bun.Glob`.                                                                                                                                                                                                                                               |           |             |
+| `semver`             | `Bun.semver`.                                                                                                                                                                                                                                             |           |             |
+| `diff`               | `Bun.diff`.                                                                                                                                                                                                                                               |           |             |
+| `color`              | `Bun.color()`.                                                                                                                                                                                                                                            |           |             |
+| `cookie` | `Bun.Cookie`、`Bun.CookieMap`，以及 `Bun.serve()` 中的 `request.cookies`。 | | |
+| `csrf`               | `Bun.CSRF`.                                                                                                                                                                                                                                               |           |             |
+| `hash` | `Bun.hash()`、`Bun.sha()` 和从 `Bun.MD4` 到 `Bun.SHA512_256` 的哈希类。 | | |
+| `crypto-hasher`      | `Bun.CryptoHasher`.                                                                                                                                                                                                                                       |           |             |
+| `url-pattern`        | `URLPattern`.                                                                                                                                                                                                                                             |           |             |
+
+</Accordion>

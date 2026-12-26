@@ -3,13 +3,15 @@ title: 图像
 description: 使用快速的原生管道解码、转换和编码图像
 ---
 
-`Bun.Image` 是一个可链式调用的图像管道，用于解码、调整大小、旋转以及重新编码 JPEG、PNG、WebP、HEIC 和 AVIF。它基于 libjpeg-turbo、spng、libwebp 和 SIMD 几何内核构建，无需 npm 依赖，也无需构建原生插件。
+`Bun.Image` 是可链式调用的图像处理管线，可解码、调整大小、旋转和重新编码 JPEG、PNG、WebP、HEIC 和 AVIF。它使用 Bun 自有的 JPEG、PNG、WebP 编解码器及 SIMD 几何处理内核，不依赖 npm 软件包，也无需构建原生扩展。
 
 ```ts
 await Bun.file("photo.jpg").image().resize(400, 400, { fit: "inside" }).webp({ quality: 80 }).write("thumb.webp");
 ```
 
 此 API 参考了 [Sharp](https://sharp.pixelplumbing.com/) 的设计：从输入构造实例，链式调用转换，选择输出格式，然后 `await` 一个终结方法。只有在你等待终结方法时才会执行操作，且处理会在 JavaScript 线程之外执行。
+
+<a id="input" />
 
 ## 输入
 
@@ -29,7 +31,15 @@ Bun 会从字节中检测格式，并忽略扩展名和 `Content-Type`。
 
 传入 `TypedArray`/`ArrayBuffer` 时，终结方法正在执行期间不要修改它——解码会在线程外运行，并借用这些字节。Bun 不接受 `SharedArrayBuffer` 和可调整大小的缓冲区；请使用 `buf.slice()` 传入固定视图。
 
-当 libjpeg-turbo 仅发出警告就能完成解码时，Bun 会解码损坏的 JPEG。例如，段之间有多余字节、缺少图像结束标记，以及扫描数据被截断。libjpeg-turbo 会将没有数据的块填充为纯灰色。渐进式文件若在第一次扫描后被截断，则每个块都有数据，因此 Bun 会返回细节较少的完整图像。当 libjpeg-turbo 无法完成解码时，终结方法会以 `ERR_IMAGE_DECODE_FAILED` 拒绝。`metadata()` 只读取头部，因此即使终结方法会拒绝，它也可能成功解析。
+只要能读到图像结尾，Bun 就可以解码受损 JPEG，例如数据段之间有多余字节、缺少图像结尾标记或扫描数据被截断：
+
+- 在最常见的 Huffman 编码 JPEG 中，没有数据的区域会显示为均匀的灰色，边缘的像素可能带有相邻区域的颜色。
+- 渐进式 JPEG 如果在后续扫描处截断，仍会得到整幅图像，只是细节较少。
+- 算术编码 JPEG 缺少数据的部分可能显示为噪点。
+
+如果 Bun 无法完成解码，或文件带有超过 100 次扫描，管线的最终操作会以 `ERR_IMAGE_DECODE_FAILED` 拒绝。`metadata()` 只读取标头，因此它可能正常返回，而最终操作仍会拒绝。
+
+Bun 不会验证 PNG 的校验和，包括各数据块的 CRC 和像素数据的 Adler-32，因此损坏的字节可能导致解码后的像素不同。Bun 在读取完可构成最后一行的 `IDAT` 数据块后停止。如果文件在该数据块结束前中断，或像素数据在最后一行前耗尽，最终操作会以 `ERR_IMAGE_DECODE_FAILED` 拒绝。
 
 第二个 `options` 参数用于防护解压炸弹并控制 EXIF 处理：
 
@@ -43,6 +53,10 @@ new Bun.Image(input, {
 });
 ```
 
+解码后的图像每像素需要 4 字节，因此默认的 `maxPixels` 可以让单幅图像占用 1 GiB。一个 32 KiB 的 PNG 就可能解码到这么大。解码时的内存需求还会更高，单行非常宽的 PNG 每像素最多需要 20 字节，按默认限制计算就是 5 GiB。处理不可信输入时，请将 `maxPixels` 设置为应用可接受的最大图像尺寸。
+
+<a id="metadata" />
+
 ## 元数据
 
 无需解码像素数据即可读取 `width`、`height` 和 `format`：
@@ -51,6 +65,8 @@ new Bun.Image(input, {
 const { width, height, format } = await new Bun.Image(input).metadata();
 // => { width: 1920, height: 1080, format: "jpeg" }
 ```
+
+<a id="resize" />
 
 ## 调整大小
 
@@ -90,6 +106,8 @@ img.flip(); // 垂直镜像（绕 x 轴）
 img.flop(); // 水平镜像（绕 y 轴）
 ```
 
+<a id="modulate" />
+
 ## 调节
 
 ```ts
@@ -99,21 +117,28 @@ img.modulate({
 });
 ```
 
+<a id="output-formats" />
+
 ## 输出格式
 
 调用格式方法会设置编码目标；如果没有调用格式方法，Bun 会沿用源格式。
 
 ```ts
-img.jpeg({ quality: 85 }); // 1–100，默认 80
-img.png({ compressionLevel: 6 }); // zlib 级别 0–9
-img.png({ palette: true, colors: 64, dither: true }); // 索引 PNG
+img.jpeg({ quality: 85 }); // 1–100, default 80. With maxBytes, the highest quality to use
+img.jpeg({ quality: 90, maxBytes: 300_000 }); // lowers the quality to fit
+img.png({ compressionLevel: 6 }); // zlib level 0–9
+img.png({ palette: true, colors: 64, dither: true }); // indexed PNG
 img.webp({ quality: 80 });
 img.webp({ lossless: true });
-img.heic({ quality: 80 }); // 仅 macOS / Windows
-img.avif({ quality: 60 }); // 仅 macOS / Windows
+img.heic({ quality: 80 }); // macOS / Windows only
+img.avif({ quality: 60 }); // macOS / Windows only
 ```
 
+使用 `maxBytes` 时，`jpeg()` 先尝试 `quality`，再最多尝试五种更低的质量设置，源文件仅解码一次。如果结果都不符合上限，就会返回最小但仍大于 `maxBytes` 的版本。如果上限是硬性要求，请检查实际大小。
+
 `palette: true` 会将图像量化为不超过 256 种颜色的调色板，并输出索引（color-type 3）PNG，可选择使用 Floyd–Steinberg `dither`。对于屏幕截图和 UI 资源，索引 PNG 通常比真彩色图像小 3–5 倍。
+
+<a id="terminals" />
 
 ## 终结方法
 
@@ -131,6 +156,8 @@ await img.write(Bun.s3.file("bucket/out.webp"));
 
 `.write()` 接受与 `Bun.write` 相同的目标类型——路径字符串、`Bun.file()`、`Bun.s3.file()` 或文件描述符。如果你没有链式调用格式方法，并且目标是路径字符串，则扩展名会决定格式（`.jpg`/`.png`/`.webp`/`.heic`/`.avif`）。
 
+<a id="placeholders" />
+
 ## 占位符
 
 `.placeholder()` 会返回一个低质量占位图，可在真实图像加载前内嵌到 HTML 中。占位图是以 `data:` URL 呈现的 [ThumbHash](https://evanw.github.io/thumbhash/) 渲染的 ≤32px 模糊图像。大小约为 400–700 字节，无需客户端解码器：
@@ -147,6 +174,8 @@ img.jpeg({ progressive: true });
 ```
 
 第一个终结方法解析后，`img.width` 和 `img.height` 反映的是 _输出_ 尺寸（在此之前它们为 `-1`）。
+
+<a id="bun-serve-integration" />
 
 ## `Bun.serve` 集成
 
@@ -167,6 +196,8 @@ Bun.serve({
 
 直接传递管道（`new Response(img)`）同样有效，但会在正文初始化期间同步执行编码。
 
+<a id="clipboard" />
+
 ## 剪贴板
 
 ```ts
@@ -180,11 +211,13 @@ if (img) {
 
 对于“剪贴板中有图像，按 ⌘V”这种被动提示，请轮询 `clipboardChangeCount()`（一次整数读取），并仅在值发生变化时调用 `hasClipboardImage()`。轮询是文档推荐的模式，因为 macOS 没有剪贴板更改通知。
 
+<a id="platform-backends" />
+
 ## 平台后端
 
 |                        | Linux                             | macOS               | Windows      |
 | ---------------------- | --------------------------------- | ------------------- | ------------ |
-| JPEG / PNG / WebP      | libjpeg-turbo · spng · libwebp    | same                | same         |
+| JPEG / PNG / WebP | 内置 | 相同 | 相同 |
 | BMP / GIF (decode)     | built-in                          | ImageIO             | WIC          |
 | TIFF (decode)          | ❌                                | ImageIO             | WIC          |
 | Resize / rotate / flip | Highway SIMD                      | Accelerate vImage ³ | Highway SIMD |

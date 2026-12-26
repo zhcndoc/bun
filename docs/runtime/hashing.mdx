@@ -50,9 +50,7 @@ const bcryptHash = await Bun.password.hash(password, {
 ```ts
 const password = "super-secure-pa$$word";
 
-const hash = await Bun.password.hash(password, {
-  /* 配置 */
-});
+const hash = await Bun.password.hash(password, {/* config */});
 
 const isMatch = await Bun.password.verify(password, hash);
 // => true
@@ -63,17 +61,19 @@ const isMatch = await Bun.password.verify(password, hash);
 ```ts
 const password = "super-secure-pa$$word";
 
-const hash = Bun.password.hashSync(password, {
-  /* 配置 */
-});
+const hash = Bun.password.hashSync(password, {/* config */});
 
 const isMatch = Bun.password.verifySync(password, hash);
 // => true
 ```
 
+<a id="salt" />
+
 ### 盐值
 
 `Bun.password.hash` 会自动生成盐值，并将其包含在哈希中。
+
+<a id="bcrypt-modular-crypt-format" />
 
 ### bcrypt — 模块化密码格式
 
@@ -107,6 +107,8 @@ await Bun.password.hash("hello".repeat(100), {
   algorithm: "bcrypt",
 });
 ```
+
+<a id="argon2-phc-format" />
 
 ### argon2 - PHC 格式
 
@@ -272,6 +274,8 @@ hasher.digest(arr);
 console.log(arr);
 // => Uint8Array(32) [ 185, 77, 39, 185, 147, ... ]
 ```
+
+<a id="hmac-in-bun-cryptohasher" />
 
 ### `Bun.CryptoHasher` 中的 HMAC
 

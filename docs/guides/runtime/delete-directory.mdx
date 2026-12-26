@@ -23,11 +23,13 @@ await rm("path/to/directory", { recursive: true, force: true });
 省略 `force` 可在目录不存在时获取错误：
 
 ```ts delete-directory.ts icon="/icons/typescript.svg"
+import { rm } from "node:fs/promises";
+
 try {
   await rm("path/to/directory", { recursive: true });
-} catch (error) {
+} catch (error: any) {
   if (error.code === "ENOENT") {
-    console.log("目录不存在");
+    console.log("Directory doesn't exist");
   } else {
     throw error;
   }

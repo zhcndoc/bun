@@ -7,6 +7,8 @@ Bun 的包管理器可以在安装软件包之前扫描它们，以捕获供应�
 
 ---
 
+<a id="quick-start" />
+
 ## 快速开始
 
 在您的 `bunfig.toml` 中配置安全扫描器：
@@ -24,13 +26,19 @@ scanner = "@oven/bun-security-scanner" # 示例名称，请替换为您扫描器
 
 ---
 
+<a id="how-it-works" />
+
 ## 工作原理
 
-安全扫描器会在执行 `bun install`、`bun add` 及其他包操作时分析包。它们可以检测：
+安全扫描器会在 `bun install`、`bun add` 及 `bun patch`、`bun link` 和 `bun dedupe` 等其他安装软件包的命令中分析包。它们可以检测：
 
 - 已知安全漏洞（CVE）
 - 恶意包
 - 许可证合规问题
+
+除以下例外，每条命令都会将项目所有软件包发给扫描器：当项目同时有锁文件和 `node_modules` 时，`bun add <package>`、`bun install <package>` 和 `bun update <package>` 只发送指定的软件包、这些软件包的依赖，以及命令会更改版本的软件包。可以运行 `bun install` 扫描所有软件包。
+
+<a id="security-levels" />
 
 ### 安全级别
 
@@ -41,9 +49,13 @@ scanner = "@oven/bun-security-scanner" # 示例名称，请替换为您扫描器
 
 ---
 
+<a id="using-pre-built-scanners" />
+
 ## 使用预构建扫描器
 
 安全公司会将 Bun 安全扫描器作为 npm 包发布。
+
+<a id="installing-a-scanner" />
 
 ### 安装扫描器
 
@@ -57,6 +69,8 @@ bun add -d @oven/bun-security-scanner
   `@oven/bun-security-scanner` 是示例包名，并非真实的软件包。请将其替换为您想要使用的扫描器，并查阅该扫描器的文档以获取确切的包名和安装说明。您可以使用 `bun add` 安装大多数扫描器。
 </Note>
 
+<a id="configuring-the-scanner" />
+
 ### 配置扫描器
 
 安装后，在您的 `bunfig.toml` 中进行配置：
@@ -65,6 +79,8 @@ bun add -d @oven/bun-security-scanner
 [install.security]
 scanner = "@oven/bun-security-scanner" # 示例名称，请替换为您扫描器的包名
 ```
+
+<a id="enterprise-configuration" />
 
 ### 企业配置
 
@@ -80,10 +96,51 @@ bun install
 
 请查阅扫描器的文档，了解需要设置的环境变量以及其他必需的配置。
 
+<a id="authoring-your-own-scanner" />
+
 ### 自定义扫描器开发
 
 完整的示例（含测试和 CI 配置）请查看官方模板：
 [github.com/oven-sh/security-scanner-template](https://github.com/oven-sh/security-scanner-template)。
+
+扫描器模块导出实现 `Bun.Security.Scanner` 的 `scanner` 对象。Bun 会把即将安装的每个软件包（包括传递依赖）传给 `scan()`。只要返回的任一公告为 `fatal`，就会取消安装：
+
+```ts scanner.ts icon="/icons/typescript.svg"
+export const scanner: Bun.Security.Scanner = {
+  version: "1",
+  async scan({ packages }) {
+    const advisories: Bun.Security.Advisory[] = [];
+
+    for (const pkg of packages) {
+      if (pkg.name === "event-stream" && Bun.semver.satisfies(pkg.version, ">=3.3.6 <4.0.0")) {
+        advisories.push({
+          level: "fatal",
+          package: pkg.name,
+          url: "https://blog.npmjs.org/post/180565383195/details-about-the-event-stream-incident",
+          description: "event-stream 3.3.6 shipped a compromised dependency",
+        });
+      }
+    }
+
+    return advisories;
+  },
+};
+```
+
+`packages` 中的每个条目描述一个已解析的软件包：
+
+| 字段 | 说明 |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name` | 软件包名称。 |
+| `version` | 注册表软件包的确切版本（`4.1.2`）。若来自其他来源，则与 `bun.lock` 一样写入解析出的说明符：`github:user/repo#<commit>`、`https://example.com/pkg.tgz`、`./pkg.tgz`、`file:pkg`、`link:pkg`。 |
+| `requestedRange` | `package.json` 或命令行请求的内容：`^4.0.0`、`latest`、`github:user/repo`、`file:./pkg`。 |
+| `tarball` | 压缩包的 URL 或本地路径。对于 `github:` 依赖，它是已解析提交的 GitHub API 压缩包 URL。`git+` 依赖和本地目录的值为空。 |
+
+包括每种来源的软件包：注册表、Git、GitHub、远程和本地压缩包以及本地目录。工作区软件包属于项目本身，不在此范围内。对于非注册表来源，`version` 不是 semver，`Bun.semver.satisfies()` 会返回 `false`。
+
+三个字段中的所有 URL 都会移除 `user:password@` 部分与查询字符串。注册表软件包的 `tarball` 会保留查询字符串，因为有些注册表会对压缩包 URL 签名。
+
+<a id="related" />
 
 ## 相关链接
 

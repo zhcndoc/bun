@@ -20,7 +20,7 @@ registry = "https://registry.npmjs.org"
 
 ---
 
-你的 `bunfig.toml` 可以引用环境变量。无论 `NODE_ENV` 的值是什么，`bun install` 都会自动加载 `.env.production.local`、`.env.local`、`.env.production` 和 `.env` 中的环境变量。它不会读取 `.env.development` 或 `.env.test`。参见[环境变量](/runtime/environment-variables)。
+`bunfig.toml` 可引用环境变量。`bun install` 会自动从 `.env.production.local`、`.env.local`、`.env.production` 和 `.env` 加载环境变量。如果 `BUN_ENV`（未设置时取 `NODE_ENV`）为 `development`，则改读 `.env.development.local` 和 `.env.development`，代替两个生产文件。不会读取 `.env.test`。要加载特定文件，传入 `--env-file`。若要跳过环境文件，传入 `--no-env-file`。参见[环境变量](/runtime/environment-variables)。
 
 ```toml bunfig.toml icon="settings"
 [install]

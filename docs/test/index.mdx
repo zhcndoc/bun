@@ -18,6 +18,8 @@ Bun 自带一个快速且与 Jest 兼容的测试运行器。测试在 Bun 运�
   Bun 旨在兼容 Jest，但并非所有功能均已实现。要跟踪兼容性，请查看[此跟踪问题](https://github.com/oven-sh/bun/issues/1825)。
 </Note>
 
+<a id="run-tests" />
+
 ## 运行测试
 
 ```bash terminal icon="terminal"
@@ -72,6 +74,8 @@ bun test ./test/specific-file.test.ts
 
 无需额外配置，只需在工作流程中安装 `bun` 并运行 `bun test`。
 
+<a id="how-to-install-bun-in-a-github-actions-workflow" />
+
 #### 如何在 GitHub Actions 工作流程中安装 `bun`
 
 要在 GitHub Actions 工作流程中使用 `bun test`，添加如下步骤：
@@ -92,6 +96,10 @@ jobs:
         run: bun test
 ```
 
+要在同一步骤中对测试做类型检查，请运行 `bun test --check`。请参阅[对测试进行类型检查](#type-check-your-tests)。
+
+<a id="junit-xml-reports-gitlab-etc" />
+
 ### JUnit XML 报告（GitLab 等）
 
 要写入 JUnit XML 报告，请将 `--reporter=junit` 与 `--reporter-outfile` 一起传入。
@@ -104,6 +112,8 @@ bun test --reporter=junit --reporter-outfile=./bun.xml
 
 JUnit XML 是 CI/CD 管道中报告测试结果的流行格式。
 
+<a id="timeouts" />
+
 ## 超时设置
 
 使用 `--timeout` 标志指定每个测试的超时时间，单位为毫秒。如果测试超时，Bun 会将其标记为失败。默认值为 `5000`。
@@ -112,6 +122,8 @@ JUnit XML 是 CI/CD 管道中报告测试结果的流行格式。
 # 默认值是 5000
 bun test --timeout 20
 ```
+
+<a id="concurrent-test-execution" />
 
 ## 并发测试执行
 
@@ -199,6 +211,10 @@ test.failing.each([1, 2, 3])("chained qualifiers %d", input => {
 });
 ```
 
+`test.sequential` 是 `test.serial` 的别名，用于兼容 Vitest。
+
+<a id="retry-failed-tests" />
+
 ## 重试失败的测试
 
 使用 `--retry` 标志自动重试失败的测试，最多重试指定次数。如果测试失败后在后续尝试中通过，Bun 会将其报告为通过。
@@ -228,6 +244,8 @@ test("custom retry", { retry: 1 }, () => {
 retry = 3
 ```
 
+<a id="rerun-tests" />
+
 ## 重新运行测试
 
 使用 `--rerun-each` 标志多次运行每个测试。这有助于发现不稳定或非确定性的测试失败。
@@ -235,6 +253,8 @@ retry = 3
 ```sh terminal icon="terminal"
 bun test --rerun-each 100
 ```
+
+<a id="randomize-test-execution-order" />
 
 ## 随机化测试执行顺序
 
@@ -269,6 +289,20 @@ bun test --seed 123456
 
 `--seed` 标志会隐式启用 `--randomize`，因此无需同时指定这两个标志。相同的种子始终会产生相同的测试执行顺序。
 
+### 用 `describe.shuffle` 打乱单个块中的顺序
+
+`describe.shuffle()` 会随机运行一个块及其嵌套块中的测试，无需使用 `--randomize`。摘要会显示随机种子，使用该 `--seed` 运行即可复现块中的执行顺序。
+
+```ts title="cart.test.ts" icon="/icons/typescript.svg"
+import { describe, test } from "bun:test";
+
+describe.shuffle("cart", () => {
+  test("adds an item", () => {});
+  test("removes an item", () => {});
+  test("empties", () => {});
+});
+```
+
 ## 失败即停止 `--bail`
 
 使用 `--bail` 标志，在测试失败达到指定次数后中止测试运行。默认情况下，Bun 会运行所有测试并报告所有失败，但在 CI 中，提前停止测试并减少 CPU 使用量可能更为合适。
@@ -281,6 +315,8 @@ bun test --bail
 bun test --bail=10
 ```
 
+<a id="watch-mode" />
+
 ## 监视模式
 
 与 `bun run` 类似，`bun test` 接受 `--watch` 标志，以监视更改并重新运行测试。
@@ -289,16 +325,32 @@ bun test --bail=10
 bun test --watch
 ```
 
+<a id="type-check-your-tests" />
+
+## 对测试进行类型检查
+
+`bun test` 默认会直接运行 TypeScript 测试。在运行任何测试前，可以用 `--check` 标志对测试文件及其导入的所有内容执行类型检查。
+
+```bash terminal icon="terminal"
+bun test --check
+```
+
+若有类型错误，Bun 会打印错误并以状态码 `1` 退出，不运行任何测试。请参阅 [`bun check`](/runtime/check#check-before-you-run-build-or-test)。
+
+<a id="lifecycle-hooks" />
+
 ## 生命周期钩子
 
 Bun 支持以下生命周期钩子：
 
 | 钩子           | 描述                          |
-| -------------- | ----------------------------- |
+| ------------ | --------------------------- |
 | `beforeAll`    | 所有测试开始前执行一次         |
 | `beforeEach`   | 每个测试开始前执行             |
 | `afterEach`    | 每个测试结束后执行             |
 | `afterAll`     | 所有测试完成后执行一次         |
+| `aroundEach` | 包裹各个测试。 |
+| `aroundAll` | 包裹所有测试。 |
 
 在测试文件中定义钩子，或在使用 `--preload` 标志预加载的单独文件中定义钩子。
 
@@ -307,6 +359,8 @@ bun test --preload ./setup.ts
 ```
 
 请参阅[生命周期](/test/lifecycle)。
+
+<a id="mocks" />
 
 ## 模拟
 
@@ -335,6 +389,8 @@ const random = jest.fn(() => Math.random()); // [!code ++]
 ```
 
 请参阅[模拟](/test/mocks)。
+
+<a id="snapshot-testing" />
 
 ## 快照测试
 
@@ -366,6 +422,8 @@ Bun 兼容流行的 UI 测试库：
 - [React Testing Library](https://testing-library.com/docs/react-testing-library/intro/)
 
 请参阅 [DOM 测试](/test/dom)。
+
+<a id="large-codebases" />
 
 ## 大型代码库
 
@@ -424,15 +482,21 @@ jobs:
 
 **6. 在文件内部：[`test.concurrent`](#concurrent-test-execution)** 适用于将大部分时间花在等待上的 I/O 密集型测试。
 
+<a id="performance" />
+
 ## 性能
 
 Bun 的测试运行器非常快速。
 
 <Frame>![运行 266 个 React SSR 测试，速度快于 Jest 打印版本号。](/images/buntest.jpeg)</Frame>
 
+<a id="ai-agent-integration" />
+
 ## AI 代理集成
 
 当你将 Bun 的测试运行器与 AI 编程助手结合使用时，可以启用更安静的输出，在保留失败详情的同时去除其余噪音。
+
+<a id="environment-variables" />
 
 ### 环境变量
 
@@ -441,6 +505,8 @@ Bun 的测试运行器非常快速。
 - `CLAUDECODE=1` - 适用于 Claude Code
 - `REPL_ID=1` - 适用于 Replit
 - `AGENT=1` - 通用 AI 代理标志
+
+<a id="behavior" />
 
 ### 行为
 

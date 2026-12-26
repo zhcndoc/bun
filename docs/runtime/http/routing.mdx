@@ -5,7 +5,9 @@ description: 在 `Bun.serve` 中使用静态路径、参数和通配符定义路
 
 使用 `routes` 属性（静态路径、参数和通配符）向 `Bun.serve()` 添加路由，或使用 [`fetch`](#fetch-request-handler) 方法处理未匹配的请求。
 
-`Bun.serve()` 的路由器基于 uWebSocket 的[树形结构方案](https://github.com/oven-sh/bun/blob/0d1a00fa0f7830f8ecd99c027fce8096c9d459b6/packages/bun-uws/src/HttpRouter.h#L57-L64)构建。路由器还添加了 [SIMD 加速的路由参数解码](https://github.com/oven-sh/bun/blob/main/src/jsc/bindings/decodeURIComponentSIMD.cpp#L21-L271)和 [JavaScriptCore 结构缓存](https://github.com/oven-sh/bun/blob/main/src/jsc/bindings/ServerRouteList.cpp#L100-L101)，以充分发挥现代硬件的性能潜力。
+`Bun.serve()` 的路由器基于 uWebSockets 的[树形匹配方式](https://github.com/oven-sh/bun/blob/0d1a00fa0f7830f8ecd99c027fce8096c9d459b6/packages/bun-uws/src/HttpRouter.h#L57-L64)实现，加入了 [SIMD 加速的路由参数解码](https://github.com/oven-sh/bun/blob/main/src/url/uri_component.rs)和 [JavaScriptCore 结构缓存](https://github.com/oven-sh/bun/blob/main/src/runtime/server/ServerRouteList.rs)，充分利用现代硬件提高性能。
+
+<a id="basic-setup" />
 
 ## 基本设置
 
@@ -32,7 +34,11 @@ interface BunRequest<T extends string> extends Request {
 }
 ```
 
+<a id="asynchronous-routes" />
+
 ## 异步路由
+
+<a id="async/await" />
 
 ### 异步/等待
 
@@ -75,6 +81,8 @@ serve({
 
 ---
 
+<a id="route-precedence" />
+
 ## 路由优先级
 
 Bun 按具体程度从高到低匹配路由：
@@ -97,6 +105,8 @@ Bun.serve({
 ```
 
 ---
+
+<a id="type-safe-route-parameters" />
 
 ## 类型安全的路由参数
 
@@ -124,7 +134,11 @@ Bun.serve({
 });
 ```
 
-Bun 会自动解码百分号编码的路由参数值，包括 Unicode 字符。对于无效的 Unicode，Bun 会将其替换为 Unicode 替换字符（`\uFFFD`）。
+仅当路径段以 `:` 开头时，该段才视为参数，而且参数会捕获整个路径段。位于段内其他位置的 `:` 按字面值匹配，所以 `/files:batchGet/:id` 只有一个参数 `id`。
+
+Bun 会自动解码采用百分号编码的参数值，包括 Unicode 字符。无效 Unicode 会替换为 Unicode 替换字符（`\uFFFD`）。如果 `%` 后没有两个十六进制数码，就保留为普通 `%`。
+
+<a id="static-responses" />
 
 ### 静态响应
 
@@ -158,17 +172,23 @@ Bun.serve({
 
 Bun 会在服务器对象的整个生命周期内缓存静态路由响应。要重新加载静态路由，请调用 `server.reload(options)`。
 
+<a id="file-responses-vs-static-responses" />
+
 ### 文件响应与静态响应的区别
 
 从路由提供文件时，具体行为取决于你是将文件内容缓冲起来，还是直接提供文件：
 
 ```ts
+const logo = Bun.file("./logo.png");
+
 Bun.serve({
   routes: {
-    // 静态路由 — 内容在启动时缓冲到内存
-    "/logo.png": new Response(await Bun.file("./logo.png").bytes()),
+    // Static route - content is buffered in memory at startup
+    "/logo.png": new Response(await logo.bytes(), {
+      headers: { "Content-Type": logo.type },
+    }),
 
-    // 文件路由 — 每次请求从文件系统读取内容
+    // File route - content is read from filesystem on each request
     "/download.zip": new Response(Bun.file("./download.zip")),
   },
 });
@@ -181,6 +201,7 @@ Bun.serve({
 - 支持 **If-None-Match** — 客户端 ETag 匹配时返回 `304 Not Modified`
 - **无 404 处理** — 缺失文件在启动时报错，不在运行时 404
 - **内存占用** — 文件内容全量存储于 RAM
+- **没有 Content-Type**：字节本身没有类型，请自行设置 `Content-Type` 标头。`file.type` 是 Bun 根据扩展名推断的类型
 - 适合用于：小型静态资源、API 响应、频繁访问的文件
 
 **文件路由** (`new Response(Bun.file(path))`) 每次请求从文件系统读取：
@@ -190,9 +211,12 @@ Bun.serve({
 - 支持 **Last-Modified** — 基于文件修改时间处理 `If-Modified-Since` 头
 - 支持 **If-Modified-Since** — 缓存有效时返回 `304 Not Modified`
 - 支持 **范围请求** — 自动处理部分内容请求，返回 `Content-Range` 头
+- **If-Range**：`If-Range` 校验值既不等于响应的强 `ETag`，又不等于确切的 `Last-Modified` 时，会发送完整文件，不返回 `206`
 - 支持流传输 — 使用带背压处理的缓冲读取器，实现高效内存使用
 - 内存高效 — 只缓冲传输时的小块数据，不缓存整个文件
 - 适合用于：大文件、动态内容、用户上传、频繁变更的文件
+
+<a id="directory-routes" />
 
 ### 目录路由
 
@@ -206,7 +230,16 @@ Bun.serve({
 });
 ```
 
-Bun 会对请求 URL 中前缀之后的部分进行一次百分号解码，并相对于 `dir` 打开该路径。对于非规范路径，Bun 会返回 `404`，因此实际提供的路径始终是路由器所匹配的路径。如果路径中包含 `.`、`..`、空片段、`%2F`，或将可直接出现在路径片段中的字符编码为 `%XX` 序列，则该路径为非规范路径。在 Linux 上，打开文件时会使用 `openat2(RESOLVE_IN_ROOT)`，因此内核会限制符号链接，防止其指向 `dir` 之外。
+Bun 对请求 URL 中前缀之后的部分仅做一次百分号解码，并相对于 `dir` 打开该文件。Bun 对非规范路径返回 `404`，因此提供的路径总是与路由器匹配的路径一致。如果包含正好是 `.` 或 `..` 的路径段、空段、`%2F`，或用 `%XX` 编码了本可以直接出现在路径段中的字符，则为非规范路径。
+
+符号链接无法离开 `dir`。Bun 按 `dir` 为根目录解析符号链接：
+
+- `..` 解析至 `dir` 时停止。
+- 绝对目标以 `dir` 为起点。指向 `/var/data/logo.png` 的符号链接会提供 `dir` 内的 `var/data/logo.png`。如果没有该文件，则返回 `404`。
+
+这些规则来自 Linux 的 `openat2(RESOLVE_IN_ROOT)`。在 macOS、FreeBSD 以及 `openat2` 不可用的 Linux 上，Bun 自行实现相同规则。在 Windows 上，Bun 会继续解析符号链接，不限制目录边界。
+
+Bun 不会过滤点文件。它会提供 `dir` 中的所有普通文件，包括 `.env` 文件或 `.git` 目录中的文件。请让 `dir` 指向只含公开文件的目录。
 
 <Info>
   路由区分大小写，但 macOS 和 Windows 上的文件系统默认不区分大小写。因此，大小写不同的 URL（`/static/Admin/secret.txt`）会匹配目录通配符，而不是同级的 `/static/admin/*` 处理程序，并仍会打开 `admin/secret.txt`。与 nginx、Caddy 和其他静态文件服务器一样，应将受访问控制的内容放在 `dir` 之外，而不要依赖重叠路由来限制访问。
@@ -216,13 +249,15 @@ Bun 会对请求 URL 中前缀之后的部分进行一次百分号解码，并�
 
 - **Content-Type** 根据文件扩展名设置。
 - 每个响应都会发送 **Last-Modified** 和弱 **ETag**（`W/"<size>-<mtime>"`），并会根据 `If-Modified-Since` / `If-None-Match` 返回 `304 Not Modified`。
-- 支持 **范围请求**，并使用 `Accept-Ranges: bytes` 和 `Content-Range`。
+- **范围请求**支持 `Accept-Ranges: bytes` 和 `Content-Range`。`If-Range` 会根据 `Last-Modified` 日期判断。由于 `ETag` 为弱校验值，它始终无法匹配 `If-Range`，此时会返回完整文件。
 - 请求解析到的目录若没有尾随 `/`，则会收到重定向到尾随斜杠 URL 的 `301` 响应。若 URL 有尾随斜杠，Bun 会从该目录提供 `index.html`。
 - 缺失文件会返回 `404`。
 
 传入 `statCache: false` 可禁用按路径缓存的 `Last-Modified`（每个路由可节省约 20 KB）。
 
 ---
+
+<a id="streaming-files" />
 
 ## 流式传输文件
 
@@ -246,22 +281,25 @@ Bun.serve({
 ```ts
 Bun.serve({
   fetch(req) {
-    // 解析 `Range` 头部
+    // parse `Range` header
     const [start = 0, end = Infinity] = req.headers
-      .get("Range") // Range: bytes=0-100
-      .split("=") // ["Range: bytes", "0-100"]
+      .get("Range") // "bytes=0-100"
+      .split("=") // ["bytes", "0-100"]
       .at(-1) // "0-100"
-      .split("-") // ["0", "100"]
-      .map(Number); // [0, 100]
+      .split("-") // ["0", "100"], or ["100", ""] for "bytes=100-"
+      .map(part => (part ? Number(part) : undefined)); // [0, 100]
 
-    // 返回文件的片段
+    // return a slice of the file
+    // the end of a `Range` is inclusive and the end of a `slice` is exclusive, so add 1
     const bigFile = Bun.file("./big-video.mp4");
-    return new Response(bigFile.slice(start, end));
+    return new Response(bigFile.slice(start, end + 1));
   },
 });
 ```
 
 ---
+
+<a id="fetch-request-handler" />
 
 ## `fetch` 请求处理器
 

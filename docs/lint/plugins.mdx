@@ -1,0 +1,251 @@
+---
+title: "ESLint 插件"
+description: "在 bun lint 中运行 ESLint 插件，也可编写自己的规则"
+---
+
+`bun lint` 支持 npm 上的 ESLint 插件和自定义插件。规则可访问与 ESLint 相同的 `context`、`sourceCode`、作用域和修复器。
+
+此插件只有一条规则，报告 `TODO` 注释。
+
+```js lint/plugin.js icon="/icons/javascript.svg"
+const noTodo = {
+  meta: {
+    type: "suggestion",
+    messages: { todo: "Open an issue instead of leaving a TODO." },
+    schema: [],
+  },
+  create(context) {
+    const { sourceCode } = context;
+    return {
+      Program() {
+        for (const comment of sourceCode.getAllComments()) {
+          if (comment.value.includes("TODO")) {
+            context.report({ loc: comment.loc, messageId: "todo" });
+          }
+        }
+      },
+    };
+  },
+};
+
+export default {
+  meta: { name: "local" },
+  rules: { "no-todo": noTodo },
+};
+```
+
+在 `bunfig.toml` 中加载插件后，Bun 默认规则仍保持开启，插件规则会加入其中。
+
+```toml bunfig.toml icon="settings"
+[lint]
+plugins = ["./lint/plugin.js"]
+
+[lint.rules]
+"local/no-todo" = "warn"
+```
+
+```bash terminal icon="terminal"
+bun lint
+```
+
+```txt
+1 | // TODO: handle errors
+    ^
+warn: Open an issue instead of leaving a TODO.  local/no-todo
+   at src/index.js:1:1
+
+1 problem (0 errors, 1 warning)
+Linted 3 files [15.40ms]
+```
+
+无需安装 `eslint`。API 用法见 ESLint 的[插件指南](https://eslint.org/docs/latest/extend/plugins)。
+
+如果已有 ESLint 或 oxlint 配置，可沿用平常的加载方式。
+
+<CodeGroup>
+
+```js eslint.config.js icon="/icons/javascript.svg"
+import local from "./lint/plugin.js";
+
+export default [
+  {
+    plugins: { local },
+    rules: { "local/no-todo": "warn" },
+  },
+];
+```
+
+```json .oxlintrc.json icon="file-json"
+{
+  "jsPlugins": ["./lint/plugin.js"],
+  "rules": { "local/no-todo": "warn" }
+}
+```
+
+</CodeGroup>
+
+即使旁边有上述配置或 `.eslintrc.*` 文件，`bunfig.toml` 中的 `plugins` 也可使用。每个名称只能加载一次插件，请只在一处加载。
+
+<a id="plugins-from-npm" />
+
+## 来自 npm 的插件
+
+安装包并填入其名称。支持 ESLint 短名称，例如 `"perfectionist"` 对应 `eslint-plugin-perfectionist`。
+
+```bash terminal icon="terminal"
+bun add -d eslint-plugin-perfectionist
+```
+
+```toml bunfig.toml icon="settings"
+[lint]
+plugins = ["perfectionist"]
+
+[lint.rules]
+"perfectionist/sort-imports" = "error"
+```
+
+路径相对于 `bunfig.toml`。规则前缀是插件的 `meta.name` 名称，不含 `eslint-plugin-`。也可配置其他前缀。
+
+```toml bunfig.toml icon="settings"
+[lint]
+plugins = [{ name = "sort", specifier = "eslint-plugin-perfectionist" }]
+
+[lint.rules]
+"sort/sort-imports" = "error"
+```
+
+`react`、`import` 或 `unicorn` 等内置插件的[规则](/lint/rules)无需加载即可使用。在 ESLint 或 oxlint 配置旁指定它们的名称，与在其配置中添加到 `plugins` 的效果相同，会启用对应插件。
+
+以这种方式加载的插件，其处理器和语言无法在配置文件中使用。如果需要这些能力，请在配置文件中导入该插件。
+
+仅在一次运行中使用时，传入 `--plugin`。使用 ESLint 配置时，前缀就是标志指定的名称，与 ESLint 一致。
+
+```bash terminal icon="terminal"
+bun lint --plugin perfectionist --rule 'perfectionist/sort-imports: error'
+```
+
+使用 ESLint 配置时，有 8 个插件原生运行，包括 `@typescript-eslint`、`react`、`react-hooks`、`import`、`n`、`prettier`、`json` 和 `markdown`。其余插件从 `node_modules` 加载，包括 `unicorn`、`jsx-a11y`、`promise`、`jest` 和 `vitest`。Bun 的内置版本沿用 oxlint 规则，所以只有使用 `bunfig.toml` 或 oxlint 配置时才采用这些插件的内置版本。
+
+`bun lint --doctor` 会显示规则使用原生还是 JavaScript 实现。
+
+<a id="performance" />
+
+## 性能
+
+JavaScript 规则比原生规则慢。`bun lint --timing` 可查看它们的耗时。
+
+- 可以只对需要的文件开启插件规则。没有 JavaScript 规则的文件不承担这部分开销。
+- 建议将插件放在独立模块中。若在 `eslint.config.js` 内定义它，每个线程都要运行整个配置文件。
+
+<a id="run-the-installed-package-instead" />
+
+## 运行已安装的插件包
+
+若由于固定了较旧版本等原因，需要从 `node_modules` 加载内置插件对应的包，可配置如下。
+
+```bash terminal icon="terminal"
+bun lint --no-native-plugin-rules
+bun lint --native-plugin-rules=@typescript-eslint,import # only these two stay native
+```
+
+```toml bunfig.toml icon="settings"
+[lint]
+nativePluginRules = ["@typescript-eslint", "import"]
+```
+
+ESLint 核心规则总是原生运行。如果使用类型感知规则，请保持 `@typescript-eslint` 的原生实现，因为 JavaScript 规则可访问的类型信息有限。
+
+`nativePluginRules` 决定运行插件的哪个版本。若要启用或禁用规则，请参见 [`lint.rules`](/runtime/bunfig#lint-rules)。
+
+## `prettier/prettier`
+
+[eslint-plugin-prettier](https://github.com/prettier/eslint-plugin-prettier) 的 `prettier/prettier` 走原生实现。它将文件与 [`bun fmt`](/format) 的输出比较，不启动 Prettier。
+
+无法确保输出和你的 Prettier 相同时，Bun 会回退到已安装的插件包并说明原因。
+
+- 使用的版本不是 Prettier 3.9。
+- 所用的 Prettier 插件未集成入 `bun fmt`。
+- 文件不是 JavaScript 或 TypeScript。
+
+不使用 Prettier 时，可以用 [`bun/format`](/lint/rules/bun/format) 按 `bun fmt` 的输出检查文件。
+
+<a id="other-languages" />
+
+## 其他语言
+
+ESLint 配置可以通过插件为文件指定 `language`。Bun 原生支持两个插件的语言。
+
+- `@eslint/json` 支持 `json/json`、`json/jsonc` 和 `json/json5`，并提供相应[规则](/lint/rules#json)。
+- `@eslint/markdown` 支持 `markdown/commonmark` 和 `markdown/gfm`，并提供相应[规则](/lint/rules#markdown)。
+
+Bun 用自己的解析器读取这些文件，并运行内置的同名规则，无需安装 `eslint`。
+
+```js eslint.config.js icon="/icons/javascript.svg"
+import json from "@eslint/json";
+
+export default [
+  {
+    files: ["**/*.json"],
+    plugins: { json },
+    language: "json/json",
+    rules: { "json/no-duplicate-keys": "error" },
+  },
+];
+```
+
+`// eslint-disable-next-line` 等注释可在 JSONC 和 JSON5 中使用，与 ESLint 一致。含语法错误的文件只报告一条错误，不运行规则。ESLint 行为相同，错误措辞由 Bun 提供。
+
+```js eslint.config.js icon="/icons/javascript.svg"
+import markdown from "@eslint/markdown";
+
+export default [
+  {
+    files: ["**/*.md"],
+    plugins: { markdown },
+    language: "markdown/gfm",
+    languageOptions: { frontmatter: "yaml" },
+    rules: { "markdown/no-missing-label-refs": "error" },
+  },
+];
+```
+
+也支持 `markdown.configs.recommended`、`languageOptions.frontmatter`、`languageOptions.math`，及 `<!-- eslint-disable-next-line markdown/no-html -->` 等注释。
+
+该插件以 micromark 解析 Markdown。Bun 使用 [`Bun.markdown`](/runtime/markdown) 的解析器。两者对大多数文档结果相同。若 micromark 与 CommonMark 及 GFM 规范存在差异，Bun 遵循规范。例如 Bun 将 `<a href=b/c>` 视为 HTML 标记，而插件将其视为普通文本。
+
+其他文件会交给项目里的 `eslint`。若使用下列功能，请保留 `eslint` 8.57 或更高版本。
+
+- 其他插件的语言，例如 `css/css`。
+- 非内置的 JSON 或 Markdown 规则，例如自己编写的规则。整个文件会交给 `eslint`。
+- 用于其他文件类型的解析器，例如 `vue-eslint-parser`、`svelte-eslint-parser` 或 `yaml-eslint-parser`。
+- `eslint-plugin-html`.
+
+仍可用 `bun lint` 运行检查，这些文件会出现在同一份报告中。`bun lint --doctor` 会显示交给 `eslint` 的文件数量。
+
+<a id="processors" />
+
+## 处理器
+
+支持处理器。以下配置会检查 Markdown 文件中的代码块。
+
+```js eslint.config.js icon="/icons/javascript.svg"
+import markdown from "@eslint/markdown";
+
+export default [
+  { files: ["**/*.md"], plugins: { markdown }, processor: "markdown/markdown" },
+  { files: ["**/*.md/*.js"], rules: { "no-var": "error" } },
+];
+```
+
+<a id="notes" />
+
+## 注意事项
+
+- **JavaScript 规则能访问的类型信息有限。** 若文件的 ESLint 配置启用了类型信息，调用 typescript-eslint 的 `getParserServices()` 的规则可直接对节点调用 `getTypeAtLocation()`，也可先通过 `esTreeNodeToTSNodeMap.get()` 获得 TypeScript 节点，再调用 `program.getTypeChecker().getTypeAtLocation()`。类型包含 `flags`、`getFlags()`、`getCallSignatures()` 和 `getConstructSignatures()`，签名仅暴露长度还具有 `symbol` 和 `getSymbol()`，其中可读取 `name` 和 `getName()`。和 ESLint 中一样，`flags` 采用 `@typescript-eslint/parser` 找到的 `typescript` 里的 `ts.TypeFlags` 值，所以需要安装 TypeScript。以下节点没有类型：`Program`；`import.meta` 中的 `import`；`new.target` 中的 `new`；`<a:b />` 中的 `a`；`({ x = 1 } = y)` 中的 `x = 1`；对象字面量中 `v` 无类型时的 `set a(v) {}`；`implements A.B.C` 或接口的 `extends A.B.C` 中的 `A`、`B` 和 `A.B`；`A.B.C` 类型中的 `A.B`；`class A extends B<T>` 中的 `<T>`；`typeof import()` 中的 `import()`；`unique symbol` 中的 `symbol`；`-1` 类型中的 `-1`。如果规则读取其他类型信息，它不会运行，`bun lint` 会报告读取内容并以 `2` 退出。其他规则的 `parserServices.program` 为 `null`。
+- **插件在多个线程上运行。** 每个线程都导入插件，因此模块级状态是各线程独立的。
+- **常见插件的模块按需加载。** 当 `typescript-eslint`、`eslint-plugin-react`、`eslint-plugin-import` 等知名包将 `require()` 的结果存入变量或属性时，Bun 会在首次读取值时加载模块。其他包按通常方式加载。配置或规则如果因此以 `TypeError` 或 `ReferenceError` 失败，Bun 会加载全部依赖并重试。`BUN_FEATURE_FLAG_DISABLE_DEFERRED_REQUIRE=1` 可关闭延迟加载。
+- **重命名后的内置插件以 JavaScript 运行。** 例如 `@antfu/eslint-config` 将 `@typescript-eslint` 注册为 `ts`。
+- **规则抛出异常会终止检查**，退出码为 `2`。使用 oxlint 配置时，Bun 会报告对应文件的错误并继续检查。
+- **`loc: { line: 0, column: 0 }` 位置的报告显示在 `1:1`。** 文件开头的 `/* eslint-disable */` 会禁用相应报告，但在 ESLint 或 oxlint 配置下，两者均不允许用注释禁用它。使用 ESLint 配置时，`stylish`、`json` 和 `unix` 格式会像 ESLint 一样打印 `0:1`。使用 oxlint 配置时，如果 `loc` 超出文件范围且会被 oxlint 拒绝，规则也会和 oxlint 一样抛出异常。
+- **仅用 `bunfig.toml` 时，每个节点都有 `start` 和 `end`。** 使用 ESLint 配置时，JavaScript 文件采用 espree 的节点和 token，TypeScript 文件采用 typescript-estree 的节点和 token，它们有 `range` 和 `loc`，但没有 `start` 或 `end`。使用 oxlint 配置时，所有文件采用 oxlint 的表示。两种配置都未采用时，TypeScript 文件在 typescript-estree 的节点、token 和注释上另有 `start` 和 `end`，让规则可在每种文件读取它们。其他字段沿用 typescript-estree，缺失的字段为 `undefined`，而在 oxlint 中是 `null`。
+- **类型感知规则跳过使用处理器的文件。**

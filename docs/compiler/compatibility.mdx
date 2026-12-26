@@ -1,0 +1,501 @@
+---
+title: "兼容性"
+description: "用 bun compile 构建的可执行文件有何不同，以及需要调整哪些代码"
+---
+
+<Warning>提前编译是实验性功能。</Warning>
+
+大多数程序通过 [`bun compile`](/compiler/aot) 和 `bun run` 运行时表现一致。语言、全部 `node:` 和 `bun:` 模块、Worker、原生扩展及几乎所有 npm 包都能正常使用。
+
+差异来自执行时机提前到了构建阶段。可执行文件只包含构建找到的代码和文件，并假定内置对象的方法不会改变，也无需 JIT。
+
+| 如果程序 | 处理方式 |
+| ----------------------------------------------------------------- | ------------------------------------------ |
+| [读取源码旁的文件](#files-beside-your-code) | 用 `--asset` 嵌入这些文件 |
+| [启动程序的另一份实例](#start-a-copy-of-your-program) | 从参数里去掉脚本路径 |
+| [导入运行时拼出的路径](#dynamic-imports) | 用目录作为路径起点 |
+| [读取 `process.env.NODE_ENV`](#build-time-constants) | 需要 `development` 时传入 `--development` |
+| 运行时[需要 `.env` 或 `bunfig.toml`](#config-files) | 构建时启用它们 |
+| [修改 `Array` 等内置对象](#built-in-objects-are-read-only) | 添加方法并保留已有方法 |
+| [使用 `eval` 或 `new Function`](#code-from-strings) | 将这类代码移出热点路径 |
+| [拦截 `require()`](#loader-hooks-and-the-module-cache) | 使用 `tsconfig.json` 中的 `paths` |
+| [为副作用导入包](#sideeffects-false) | 用 `--ignore-dce-annotations` 构建 |
+| [按 `error.message` 匹配错误](#error-messages) | 检查 `error.name` 或使用 `instanceof` |
+
+[构建时会警告许多这类情况](#build-warnings)。要以编译后的代码运行测试，请使用 [`bun test --aot`](/compiler/debugging#run-your-tests-compiled)。
+
+<a id="files-beside-your-code" />
+
+## 源码旁的文件
+
+构建会包含通过 `import` 或 `require()` 加载的每个文件，以及构建能识别到读取的 `.wasm` 文件，例如 `fetch(new URL("./add.wasm", import.meta.url))`。对于通过 `node:fs` 或 `Bun.file()` 读取的其他文件，请使用 [`--asset`](/compiler/executables#embed-directories) 嵌入。该标志接受文件或目录。
+
+```js render.js icon="/icons/javascript.svg"
+import fs from "node:fs";
+console.log(fs.readFileSync(new URL("./template.html", import.meta.url), "utf8"));
+```
+
+```html template.html icon="file-code"
+<p>hello</p>
+```
+
+```bash terminal icon="terminal"
+bun compile ./render.js --asset ./template.html && ./render
+```
+
+```txt
+<p>hello</p>
+```
+
+未传 `--asset` 时会因 `ENOENT` 而读取失败。若构建能识别到此读取，会给出警告：
+
+```bash terminal icon="terminal"
+bun compile ./render.js
+```
+
+```txt
+warn: TS100098: This reads "template.html", but the executable has no file at that path. Embed it with --asset template.html
+```
+
+用 `Bun.file(import.meta.path)` 等方式读取源码时也一样。要将已编译文件作为文本读取，可将其传给 `--asset`，或使用 `with { type: "text" }` 导入。
+
+<Note>
+  在没有源码的机器上测试可执行文件。`__dirname` 指向构建时文件的位置，因此在自己的机器上仍可能找到忘记嵌入的文件。
+</Note>
+
+<a id="embedded-files-are-read-only" />
+
+### 嵌入文件为只读
+
+写入 `import.meta.dir` 下的路径会触发 `EROFS` 或 `ENOENT`。`__dirname` 是实际路径，目录存在时写入会落盘。请将缓存、上传文件和数据库放在其他位置，例如工作目录或 `os.tmpdir()`。
+
+<a id="files-for-other-programs" />
+
+### 供其他程序使用的文件
+
+只有程序自身的进程能看到嵌入文件。子进程、`Bun.$`、`Bun.build()`、`fs.watch()` 及供 `cc()` 使用的 C 文件都需要磁盘上的文件。请将这些文件随可执行文件分发，并通过 `process.execPath` 定位：
+
+```ts
+const root = Bun.isStandaloneExecutable ? path.dirname(process.execPath) : import.meta.dir;
+spawn("python3", [path.join(root, "tool.py")]);
+```
+
+使用 [`--no-compile-runtime`](/compiler/aot#share-one-runtime-between-programs) 时，`process.execPath` 是 `bun`。请通过环境变量或参数传入文件夹。
+
+程序直接启动的应用是例外。通过 `spawn()` 或 `execFile()` 启动嵌入的文件时，会将其写到临时文件目录并在那里运行：
+
+```ts
+// bun compile ./app.ts --asset ./bin/tool
+spawn(path.join(import.meta.dir, "bin/tool"), ["--version"]);
+```
+
+<a id="files-that-packages-read" />
+
+### 包读取的文件
+
+当 `node_modules` 内的包读取属于自身的文件，例如字体或 `package.json`，若构建能看到读取操作，则会嵌入该文件。`--explain` 会列出这些文件。同样适用于其原生扩展、旁边的共享库以及它启动的程序。工作区包、链接包、点文件、锁文件和符号链接始终需要 `--asset`。
+
+要读取自身的 `package.json`，请 `import` 它，或传入 `--asset package.json`。
+
+某些包在运行时构造路径，需要手动处理：
+
+| 包 | 问题 | 处理方式 |
+| ------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `express` | `res.render()` 找不到视图引擎 | 使用 `app.engine("ejs", require("ejs").__express)` 并传入 `--asset ./views` |
+| `require-directory` | 抛出 `ENOENT` | 将该目录的文件作为入口传入 |
+| `pino` | `pino.transport()` 无法启动 Worker | 使用 `pino.destination()` 或将下列文件作为入口传入 |
+| `typescript` | 类型检查报 `Cannot find global type 'Array'` | `--asset ./node_modules/typescript/lib` |
+| `jest-worker` | 调用报 `Call retries were exceeded` | 将 Worker 文件和供子进程使用的 `jest-worker/build/workers/processChild.js` 作为入口传入 |
+
+```bash terminal icon="terminal"
+bun compile ./app.ts ./node_modules/thread-stream/lib/worker.js ./node_modules/pino/lib/worker.js ./node_modules/pino/file.js
+```
+
+<a id="paths" />
+
+## 路径
+
+已编译文件位于虚拟目录 `/$bunfs/root` 下（Windows 上为 `B:\~BUN\root`），目录结构与源码一致。根目录为入口所在目录，或通过 `--root` 指定的目录。
+
+| `lib/inner.js` 中的值 | 可执行文件中的值 |
+| ------------------------------------------ | --------------------------------------- |
+| `import.meta.url`                          | `file:///$bunfs/root/lib/inner.js`      |
+| `import.meta.dirname`, `import.meta.dir`   | `/$bunfs/root/lib`                      |
+| `import.meta.filename`, `import.meta.path` | `/$bunfs/root/lib/inner.js`             |
+| `module.filename`, `module.id`             | `/$bunfs/root/lib/inner.js`             |
+| `process.argv[1]`、`Bun.main` | `/$bunfs/root/cli.js`，即入口 |
+| `__dirname`、`__filename` | 构建时文件的位置 |
+| 同上，开启 `--obfuscate` | `/$bunfs/root/lib` 及其中的文件 |
+| `process.execPath` | 可执行文件路径 |
+| 同上，开启 `--no-compile-runtime` | 运行程序的 `bun` |
+
+要判断文件是否为入口，可用 `import.meta.main` 或 `require.main === module`。`process.argv[1] === __filename` 也可用，但不能将 `__filename` 传给另一个函数做比较。
+
+<a id="files-above-the-root" />
+
+### 根目录上方的文件
+
+添加其他入口或在工作目录内增加 `--asset` 路径时，根目录将上移到这些路径的共同父目录。仍在根目录之外的内容（例如 `src` 旁的 `node_modules`）位于 `/$bunfs/_.._` 下。
+
+从 `import.meta.dir` 开始的路径最多只能到根目录上方一层。要访问更高层，可让 `--root` 指向更高层目录或从 `__dirname` 开始。使用 `--obfuscate` 时，`__dirname` 也不能访问更高层目录。
+
+<a id="start-a-copy-of-your-program" />
+
+### 启动程序的另一份实例
+
+`process.execPath` 指向可执行文件，并始终运行入口。启动它时不要传入脚本路径，否则子进程会将该路径作为第一个参数收到。
+
+```ts
+if (process.argv[2] === "child") {
+  runChild();
+} else {
+  const args = Bun.isStandaloneExecutable ? ["child"] : [Bun.main, "child"];
+  spawn(process.execPath, args);
+}
+```
+
+使用 [`--no-compile-runtime`](/compiler/aot#share-one-runtime-between-programs) 时，`process.execPath` 是 `bun`。请使用 `fork(process.argv[1], ["child"])`。
+
+构建会沿着传给 `fork()` 的路径，或传给 `cluster.setupPrimary()` 的 `exec` 参数，找到并编译相应文件。如果路径没有直接写入代码，请将文件作为额外入口：`bun build --compile --aot ./app.ts ./child.ts`。
+
+<a id="dynamic-imports" />
+
+## 动态导入
+
+构建会从入口跟踪所有 `import`、`require()` 和 `new Worker()`。路径不是常量时，构建用能识别的部分匹配并编译所有符合条件的文件。
+
+```ts app.ts icon="/icons/typescript.svg"
+const plugin = await import("./plugins/" + process.argv[2] + ".ts");
+console.log(plugin.default);
+```
+
+```ts plugins/hello.ts icon="/icons/typescript.svg"
+export default "hello from a plugin";
+```
+
+```bash terminal icon="terminal"
+bun compile ./app.ts && ./app hello
+```
+
+```txt
+hello from a plugin
+```
+
+| 路径 | 构建包含的内容 |
+| ------------------------------------------ | --------------------------------------------------------------- |
+| `"./plugins/" + name + ".ts"` | `plugins/` 下的所有 `.ts` 文件 |
+| `` `@/plugins/${name}.ts` `` | 与上一行相同，在 `tsconfig.json` 中配置 `"paths": { "@/*": ["./*"] }` |
+| `` `locales/data/${name}.js` `` | `node_modules/locales/data/` 下的所有 `.js` 文件 |
+| `"./locales/" + lang` | `locales/` 下的代码和数据文件 |
+| `"./" + name` | 仅代码文件。对于数据，请加上扩展名，例如 `name + ".json"` |
+| `process.env.PLUGIN \|\| "./plugins/a.ts"` | `plugins/a.ts`                                                  |
+| `paths[key]`，且值均为常量 | `paths` 里的所有文件 |
+| `name` | 不添加文件，但可调用它加载入口 |
+
+构建能理解路径中的 `__dirname`、`import.meta.dir`、`import.meta.url`、`path.join()` 和 `new URL()`。可以使用 `import.meta.glob()`，也可以用 `fs.readdirSync()` 列出目录，再依次调用 `require()`。
+
+构建会对这类路径发出警告（`TS100064`）。确认所需文件均已包含后，可以[用注释关闭警告](/compiler/troubleshooting#silence-a-warning)。
+
+<a id="a-file-that-isnt-in-the-executable" />
+
+### 不在可执行文件中的文件
+
+加载构建未包含的模块会抛出 `MODULE_NOT_FOUND`，如果由 `import()` 发起则抛出 `ERR_MODULE_NOT_FOUND`。`try { require(name) } catch {}` 等可选依赖仍可用。
+
+| 要加载的内容 | 处理方式 |
+| ---------------------------------------------- | ----------------------------------------------------------------- |
+| 自己的文件 | 将它作为额外入口传入 |
+| 从 `process.cwd()` 访问自己的文件 | 改用 `import.meta.dir` 或 `__dirname` 作为路径起点 |
+| 名称动态的包 | 将该包的主文件作为额外入口传入 |
+| 名称动态的 `node:` 或 `bun:` 模块 | 在程序的一处按名称导入它 |
+| 路径动态的 Worker | 将其文件作为额外入口传入 |
+| 磁盘上的 JSON、TOML、YAML 或文本 | 使用绝对路径 |
+| 磁盘上的代码 | 构建时使用 `--aot-allow-code-from-disk` |
+| 磁盘上的一个包 | 使用 `--external <package> --compile-autoload-package-json` 构建 |
+
+```bash terminal icon="terminal"
+bun compile ./app.ts './extra/*.ts' ./node_modules/pg/lib/index.js
+```
+
+Bun 以解释方式运行从磁盘加载的代码。这些代码无法导入已编译文件，导入的包也会使用自己的实例。Bun 从工作目录查找外部包。
+
+`require.resolve()` 和 `import.meta.resolve()` 返回路径，但不会将文件加入可执行文件。
+
+Next.js 和 Angular 用动态路径加载页面。[库](/compiler/libraries#frameworks)中有对应命令。
+
+<a id="build-time-constants" />
+
+## 编译时常量
+
+构建时将 `process.env.NODE_ENV`、`process.env.BUN_ENV`、`process.platform` 和 `process.arch` 替换为具体值。`process.env.NODE_ENV` 为 `production`，即使构建或运行时设置了 `NODE_ENV`：
+
+```ts env.ts icon="/icons/typescript.svg"
+console.log(process.env.NODE_ENV);
+```
+
+```bash terminal icon="terminal"
+bun compile ./env.ts && NODE_ENV=development ./env
+```
+
+```txt
+production
+```
+
+开发构建请传入 `--development`：
+
+```bash terminal icon="terminal"
+bun compile ./env.ts --development
+```
+
+其他读取方式，例如 `const { NODE_ENV } = process.env` 或 `Bun.env.NODE_ENV`，仍会在运行时获得值。从磁盘加载的代码也会在运行时读取。请在运行环境中继续设置该变量。
+
+<a id="config-files" />
+
+## 配置文件
+
+可执行文件默认不读取运行目录中的 `.env` 或 `bunfig.toml`。请传入相应标志以读取：
+
+```bash terminal icon="terminal"
+bun compile ./server.ts --compile-autoload-dotenv --compile-autoload-bunfig
+```
+
+若要读取 `.env.production`，还需在启动时设置 `NODE_ENV=production`。
+
+<a id="built-in-objects-are-read-only" />
+
+## 内置对象的方法为只读
+
+已编译代码直接调用 `push` 等内置方法，因此不能替换它们。可以添加新的方法。
+
+```js patch.js icon="/icons/javascript.svg"
+Array.prototype.last = function () {
+  return this[this.length - 1];
+};
+Array.prototype.push = function () {};
+```
+
+```bash terminal icon="terminal"
+bun compile ./patch.js
+```
+
+```txt
+4 | Array.prototype.push = function () {};
+error: TS100014: this assignment always throws: built-in objects are read-only in a compiled executable
+```
+
+如果赋值一定会执行，构建会终止。如果赋值可能不会执行，则只发出警告，但执行到该行时会抛出 `TypeError`：
+
+```txt
+TypeError: Cannot assign to Array.prototype.push because built-in objects are read-only in a compiled executable (bun compile differs from bun run here: https://bun.com/docs/compiler/compatibility)
+```
+
+可以采用以下方式：
+
+- 添加方法或属性，如 `Array.prototype.last`、`Math.tau`、`BigInt.prototype.toJSON`、`Error.prototype.toJSON`
+- 填充缺失的功能，例如 `Array.prototype.at ??= at`
+- 继承内置类，例如 `class List extends Array {}`
+- 替换测试通常要模拟的 API，包括 `Date.now`、`Math.random`、`JSON.parse`、`JSON.stringify`、`fetch`、定时器、`console.*`、`process.exit` 和 `process.emit`
+- 修改 `node:` 模块的大部分导出，例如 `fs.readFileSync`、`http.request`
+- 替换其他全局值，例如 `globalThis.Promise = Bluebird`
+- 冻结原型，例如 `Object.freeze(Object.prototype)`
+
+以下操作不受支持：
+
+- 替换或删除 JavaScript 内置对象的大多数现有成员，例如 `Array.prototype.push`、`Promise.prototype.then`、`Object.keys`
+- 替换或删除 `Buffer`、`Blob`、`Request`、`Response`、`Headers`、`URL` 和 `URLSearchParams` 的大多数方法
+- 替换 `node:module` 中的 `createRequire`，或替换 `process` 上继承的成员，例如 `Object.getPrototypeOf(process).on`
+- 向 `Object.prototype` 添加成员
+- 添加某些会被语言自动查找的成员，例如 `Array.prototype.then`、`Array.prototype.toJSON`、`Array.prototype[Symbol.toPrimitive]`
+- 更改内置对象的原型，例如 `Object.setPrototypeOf(Array.prototype, null)`
+- 更改 `Object.prototype` 方法转换为文本时的结果后，将其用作属性名，例如以修改后的 `Function.prototype.toString` 计算 `obj[Object.prototype.valueOf]`。某些程序中会抛出 `TypeError`
+- 替换这些全局对象：`Object`、`Array`、`String`、`Number`、`Boolean`、`BigInt`、`Symbol`、`RegExp`、`Map`、`Set`、`WeakSet`、`Math`、`JSON`、`Reflect`、`Proxy`、`Atomics`、`ArrayBuffer`、各类型化数组、`globalThis` 和 `process`
+- 更改 `process.versions`、`process.release` 或 `process.isBun`
+
+构建必须能从代码中看到 `Date.now = fake` 这样的替换操作。将同样的赋值放在 `eval` 的字符串中会抛出异常。
+
+若替换的 `Promise` 的 `all()` 返回不同结果，请直接赋值，例如 `globalThis.Promise = Other`。如果构建看不到替换操作，就会将 `Promise.all([import("./a.js")])` 视作返回 `a.js` 的导出。
+
+若出错的行在包中，可在[库](/compiler/libraries#packages-that-dont-work)中查找该包。
+
+<a id="code-from-strings" />
+
+## 通过字符串生成代码
+
+支持 `eval`、`new Function` 和 `node:vm`。如果程序只能经构建时未知的值取得 `Function`（例如 `JSON.parse(text).constructor.constructor(code)`），此调用会抛出 `EvalError`。
+
+```ts strings.ts icon="/icons/typescript.svg"
+const add = new Function("a", "b", "return a + b");
+const local = 5;
+console.log(add(2, 3), eval("local * 2"), (0, eval)("typeof Bun"));
+```
+
+```bash terminal icon="terminal"
+bun compile ./strings.ts && ./strings
+```
+
+```txt
+5 10 object
+```
+
+可执行文件没有 JIT，因此 Bun 解释执行程序在运行时生成的代码。适合模板或配置文件。若像 zod 4、ajv、fast-json-stringify 和 Elysia 那样用此方式生成热点路径，执行会较慢。
+
+| 库 | 处理方式 |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| zod 4 | 创建 schema 前调用 `z.config({ jitless: true })` |
+| Fastify | 调用 `app.setSerializerCompiler(() => JSON.stringify)`，并用 `@fastify/ajv-compiler` 的独立模式将校验函数写入文件 |
+
+字符串生成的代码可以导入入口，但可能找不到其他文件。可将所需模块作为参数传入。
+
+若程序不需 `eval`，请使用 [`--disallow-code-generation-from-strings`](/runtime/code-generation-from-strings) 构建。此时 `eval` 和 `new Function` 会抛出 `EvalError`，编译器可执行更多优化。
+
+<a id="unused-built-ins" />
+
+### 未使用的内置功能
+
+构建会省略代码从未使用的 Bun API。用字符串构建的代码如果调用其中一项，则会抛出错误：
+
+```txt
+Error: Bun.$ was not compiled into this executable because your code never uses it. To keep it, use it somewhere in your code. (bun compile differs from bun run here: https://bun.com/docs/compiler/compatibility)
+```
+
+要保留该 API，请在源码中引用它一次：
+
+```ts
+void Bun.$;
+```
+
+## WebAssembly
+
+构建会编译导入或用常量路径读取的 `.wasm` 文件，以及源码中以 Base64 字符串提供的模块。对程序下载、生成或通过动态路径查找的模块，Bun 会以解释方式执行，速度远低于 `bun run` 下的执行速度。
+
+[`import source` 和 `import.source()`](/runtime/module-resolution#import-phases) 也会嵌入并编译文件。在 `bun run` 下，失败的 `import source` 会在任何模块运行前报错。用 `--aot` 时，在发起导入的文件之前导入的模块可能已经运行。
+
+<a id="loader-hooks-and-the-module-cache" />
+
+## 加载器钩子与模块缓存
+
+构建会提前解析所有 `import` 以及路径为常量的 `require()`。模块加载钩子不会收到这些导入，每个模块只运行一次。
+
+| 程序代码 | 可执行文件中的行为 |
+| --------------------------------------------------------------- | ---------------------------------------------------- |
+| `Module._resolveFilename`、`Module._extensions`、`Bun.plugin()` | 只在使用动态路径时调用 |
+| `delete require.cache[path]`、`require.cache[path] = entry` | 对程序自身文件和包没有影响 |
+| 为内置模块设置 `require.cache["url"] = entry` | 使用字面量键时有效，使用计算键时抛出异常 |
+| `Object.keys(require.cache)` | 不列出已编译模块 |
+| 模块加载时对其打补丁的跟踪器，例如 OpenTelemetry 的跟踪器 | 无法插桩 |
+
+对于路径别名，请使用 `tsconfig.json` 的 `paths`，或 `package.json` 的 `imports`。要转换文件，可向 `Bun.build()` 传入[插件](/bundler/plugins)。
+
+`--no-aot` 也会打包代码。这种情况下，钩子会看到 `node:http` 等内置模块的 `require()` 调用，但仍看不到程序自己的文件或包。
+
+<a id="packages" />
+
+## 包
+
+可执行文件是 bundle，按 `bun build` 的方式读取 `package.json` 的两个字段。
+
+<a id="main-and-module" />
+
+### `"main"` 和 `"module"`
+
+若包同时有两个字段且未设置 `"exports"`，则 `import` 在可执行文件中加载 `"module"`，在 `bun run` 下加载 `"main"`。一旦某个文件用 `require()` 加载该包，此后的所有导入都会加载 `"main"`。
+
+两个文件通常有相同的导出。若不同，请将 `"main"` 放在前面：
+
+```bash terminal icon="terminal"
+bun compile ./app.ts --main-fields main --main-fields module
+```
+
+### `"sideEffects": false`
+
+此字段声明，当包的导出均未被使用时，打包器可移除包的文件。`bun run` 会忽略该字段。`bun compile` 会读取它，包括你自己的 `package.json`。
+
+```ts
+import "polyfill"; // removed if polyfill has "sideEffects": false
+```
+
+构建会保留入口中的导入、`require()` 调用和 `import()` 调用。
+
+有些包设置了该字段，但加载时仍有副作用。如果 polyfill 或插件停止工作，请用 `--ignore-dce-annotations` 构建。例如 `zod@3.25.76` 中的 `zod/v4` 需要该标志，否则所有错误消息只会显示 `Invalid input`。
+
+<a id="error-messages" />
+
+## 错误消息
+
+错误通常与 `bun run` 下的类和行号一致。以下是差异：
+
+- 堆栈跟踪中的路径相对于构建所在目录，例如 `./src/server.ts:12:9`。
+- 堆栈帧会显示源码中为函数指定的名称，即便代码后来改了 `fn.name`。
+- 未捕获错误不会附带源码片段。
+- 加载有语法错误的文件会抛出 `SyntaxError`，而不是 `BuildMessage`。
+- 引用代码片段的错误消息措辞可能不同。可检查 `error.name` 或用 `instanceof`，避免匹配 `error.message` 的文本。
+- `fn.toString()` 返回原样编写的函数，去除类型。使用 `--minify` 时，另会移除注释和多余空白。`bun run` 返回转译后的代码。
+
+使用 [`--no-compile-function-source`](/compiler/size#make-it-smaller) 时，可执行文件中没有可供引用的源码文本，因此消息提供的细节更少：
+
+```txt
+TypeError: null is not an object (evaluating 'o.a.c')    default
+TypeError: null is not an object (evaluating 'null.c')   --no-compile-function-source
+```
+
+<a id="language-and-modules" />
+
+## 语言与模块
+
+以下差异较少遇到，大多不会触发警告。
+
+| 程序代码 | `bun run` | 可执行文件 |
+| --------------------------------------------------- | --------------------------------------- | ------------------------------------ |
+| 在 `const` 声明执行前读取它 | 可能返回该值 | 抛出 `ReferenceError` |
+| 在非严格模式下读取 `fn.caller` 和 `fn.arguments` | 返回调用方和参数 | `null` |
+| `useDefineForClassFields` | 来自工作目录的 `tsconfig` | 来自离该文件最近的 `tsconfig` |
+| `require("./notes.txt")` | 返回一个将文本放在 `default` 上的对象 | 返回文本 |
+| `require()` 加载的 ES 模块中的 `import()` | 在 `require()` 期间运行 | 返回后运行，与 Node.js 一致 |
+
+<a id="not-supported" />
+
+## 不支持的功能
+
+| 功能 | 处理方式 |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| 用 `--target` 跨平台编译 | 在目标平台上构建，或传入 `--no-aot` |
+| [宏](/bundler/macros) | 传入 `--no-aot` |
+| [`BUN_BE_BUN=1`](/compiler/executables#act-as-the-bun-cli) | 传入 `--no-aot` |
+| 断点和 `debugger` | 用 `bun --inspect-brk ./app.ts` 对源码进行调试 |
+| `BUN_OPTIONS` 中的 `--inspect` 或 `BUN_INSPECT` | 用 `--compile-inspector` 构建 |
+| `BUN_OPTIONS` 中的 `--preload` 或 `--import` | 从入口导入该文件，或用 `--compile-inspector` 构建 |
+| `bunfig.toml` 中的 `preload` | 导入该文件，或同时使用 `--compile-autoload-bunfig` 和 `--compile-inspector` 构建 |
+| 同一功能与 `--no-compile-function-source` 或 `--obfuscate` 搭配 | 可执行文件不会启动。请省略 `--compile-autoload-bunfig` |
+| `BUN_OPTIONS` 中的 `--unhandled-rejections` 或 `--sql-preconnect` | 构建时通过 `--compile-exec-argv` 传入该标志 |
+| `ShadowRealm` | 使用 `node:vm` 上下文 |
+| Linux 6.7 及之后版本上的 `bun:ffi` 中的 `cc()` | 先编译 C 文件，再用 `dlopen()` 加载 |
+| `?raw` 和 `?url` 导入 | 使用 `with { type: "text" }` 或 `with { type: "file" }` |
+| 全局 `console` 的 `console.*` 诊断通道 | 替换 `console` 的方法，或通过 `new console.Console()` 记录 |
+| 单线程中超过 32 GB 的对象 | 使用 `--aot-huge-heap` 构建 |
+| `bun run` 解析方式不同的表达式（`TS100310`） | 为表达式加括号或改写表达式 |
+| 触及编译器限制的程序（`TS100057`、`TS100202`） | 传入 `--no-aot` |
+
+<a id="build-warnings" />
+
+## 构建警告
+
+警告不会终止构建，但它所指向的那一行可能在运行时失败。
+
+| 代码 | 原因 | 处理方式 |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TS100014` | 代码修改了内置对象 | [添加新成员并保留已有成员](#built-in-objects-are-read-only) |
+| `TS100064` | 导入路径不是常量 | [检查构建是否已包含文件](#dynamic-imports) |
+| `TS100080` | 代码拦截模块加载器 | [移除钩子](#loader-hooks-and-the-module-cache) |
+| `TS100082` | 构建无法确定 Worker 从哪个文件启动 | 将该文件作为额外入口传入 |
+| `TS100087` | `import.meta` 中的路径超出根目录上方允许的级数 | 传入警告中指定的 `--root` |
+| `TS100089` | 动态路径可能指向未包含的数据文件 | 在路径中补上目录或扩展名 |
+| `TS100091`、`TS100092`、`TS100093` | 代码修改或传递了 `require.cache` | [移除该操作](#loader-hooks-and-the-module-cache) |
+| `TS100098`、`TS100172` | 代码读取未嵌入的文件，或传递其路径 | 用 `--asset` 嵌入 |
+| `TS100099` | `Bun.resolve()`、`Bun.resolveSync()` 或 `import.meta.resolveSync()` 指定了未包含的文件 | 将该文件作为额外入口传入 |
+| `TS100165` | 代码读取 `--asset` 目录中的符号链接 | 也将符号链接传给 `--asset` |
+| `TS100173` | 代码需要磁盘上的文件 | [将它随可执行文件分发](#files-for-other-programs)。关于 `fork()`，见[启动程序的另一份实例](#start-a-copy-of-your-program) |
+| `TS100174` | 包查找了未嵌入的 `package.json` | 用 `--asset` 嵌入 |
+| `TS100175` | 包可能会访问只嵌入了一部分的目录 | 用 `--asset` 嵌入整个目录 |
+| `TS100177` | `require()` 的 `type` 选项不是字面量 | 直接写出该值：`require("./a.json", { type: "file" })` |
+| `TS100309` | `import.defer()` 或 `import.source()` 的选项不是字面量 | 直接写出选项：`{ with: { type: "json" } }` |
+| `TS100302` | 代码读取 `fn.caller` 或 `fn.arguments` | 将所需内容作为参数传入 |

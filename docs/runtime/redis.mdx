@@ -30,6 +30,8 @@ await redis.del("greeting");
 
 ---
 
+<a id="getting-started" />
+
 ## 入门
 
 使用 Redis 客户端，首先需要创建一个连接：
@@ -53,6 +55,10 @@ await client.incr("counter");
 - `REDIS_URL`
 - `VALKEY_URL`
 - 若未设置，默认使用 `"redis://localhost:6379"`
+
+空值视为未设置。
+
+<a id="connection-lifecycle" />
 
 ### 连接生命周期
 
@@ -89,46 +95,57 @@ client.close();
 
 ---
 
+<a id="basic-operations" />
+
 ## 基本操作
+
+<a id="string-operations" />
 
 ### 字符串操作
 
 ```ts redis.ts icon="/icons/typescript.svg"
-// 设置键值
+// Set a key
 await redis.set("user:1:name", "Alice");
 
-// 获取键值
+// Get a key
 const name = await redis.get("user:1:name");
 
-// 以 Uint8Array 形式获取键值
-const buffer = await redis.getBuffer("user:1:name");
+// Get a key as a Buffer
+const buffer = await redis.get("user:1:name", { buffer: true });
 
-// 删除键
+// Delete a key
 await redis.del("user:1:name");
 
-// 检查键是否存在
+// Check if a key exists
 const exists = await redis.exists("user:1:name");
 
-// 设置过期时间（秒）
+// Set expiration (in seconds)
 await redis.set("session:123", "active");
-await redis.expire("session:123", 3600); // 一小时后过期
+await redis.expire("session:123", 3600); // expires in 1 hour
 
-// 获取剩余生存时间（秒）
+// Get time to live (in seconds)
 const ttl = await redis.ttl("session:123");
 ```
+
+<a id="numeric-operations" />
 
 ### 数值操作
 
 ```ts redis.ts icon="/icons/typescript.svg"
-// 设置初始值
+// Set initial value
 await redis.set("counter", "0");
 
-// 自增 1
+// Increment by 1
 await redis.incr("counter");
 
-// 自减 1
+// Redis 8.8 or Valkey 9.2: increment and set the expiration in one command
+const [value, increment] = await redis.increx("counter", "BYINT", 5, "EX", 60);
+
+// Decrement by 1
 await redis.decr("counter");
 ```
+
+<a id="hash-operations" />
 
 ### 哈希操作
 
@@ -150,6 +167,8 @@ await redis.hincrby("user:123", "visits", 1);
 // 哈希字段浮点数递增
 await redis.hincrbyfloat("user:123", "score", 1.5);
 ```
+
+<a id="set-operations" />
 
 ### 集合操作
 
@@ -173,7 +192,22 @@ const randomTag = await redis.srandmember("tags");
 const poppedTag = await redis.spop("tags");
 ```
 
+<a id="binary-data" />
+
+### 二进制数据
+
+Bun 将响应按 UTF-8 解码。如果需要获得 `Buffer`，请将 `{ buffer: true }` 作为 `send()` 或读取存储数据的方法的最后一个实参传入。在事务中，设为 `true` 时会作用于 `EXEC` 响应中的当前结果，也可在 `EXEC` 上应用到所有结果。`dump()` 不需要此选项。`getBuffer(key)` 从 Bun 1.5 开始弃用，请使用 `get(key, { buffer: true })`。
+
+```ts redis.ts icon="/icons/typescript.svg"
+await redis.hset("images", "logo", new Uint8Array([0xff, 0xd8]));
+
+await redis.hget("images", "logo", { buffer: true }); // <Buffer ff d8>
+await redis.send("HGET", ["images", "logo"], { buffer: true }); // <Buffer ff d8>
+```
+
 ---
+
+<a id="pub/sub" />
 
 ## 发布/订阅（Pub/Sub）
 
@@ -182,6 +216,8 @@ Bun 为 [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/) 协议提�
 <Warning>
   Redis Pub/Sub 目前处于实验阶段。我们预计它会趋于稳定，但仍在持续收集反馈并寻找改进方向。
 </Warning>
+
+<a id="basic-usage" />
 
 ### 基本用法
 
@@ -239,13 +275,20 @@ await redis.set("bar", "baz");
 
 </Note>
 
+<a id="publishing" />
+
 ### 发布消息
 
 使用 `publish()` 方法发布消息：
 
 ```typescript redis.ts icon="/icons/typescript.svg"
 await client.publish(channelName, message);
+
+// A buffer is sent as its bytes
+await client.publish(channelName, new Uint8Array([0xff, 0xfe]));
 ```
+
+<a id="subscriptions" />
 
 ### 订阅频道
 
@@ -263,7 +306,13 @@ await client.unsubscribe(channel); // 取消指定频道订阅
 await client.unsubscribe(channel, listener); // 取消指定监听器订阅
 ```
 
+重连后，客户端会重新订阅带有监听器的频道，因此不要在 `onconnect` 中再次调用 `.subscribe()`。如果服务器拒绝某个频道，Bun 会发出进程警告，该频道直到下一次连接都不再接收消息。可以调用 `.close()`、`.connect()` 再试一次。断开期间发布的消息会丢失，`.psubscribe()` 的模式也不会恢复。
+
+<a id="advanced-usage" />
+
 ## 高级用法
+
+<a id="command-execution-and-pipelining" />
 
 ### 命令执行与流水线
 
@@ -282,9 +331,11 @@ const client = new RedisClient("redis://localhost:6379", {
 });
 ```
 
+<a id="raw-commands" />
+
 ### 原生命令执行
 
-使用 `send` 方法运行任意 Redis 命令，包括没有专用方法的命令。第一个参数是命令名称，第二个参数是字符串参数数组。
+使用 `send` 执行任何 Redis 命令，包括没有专用方法的命令。第一个实参为命令名，第二个是由字符串、数字、缓冲区或内存中的 `Blob` 组成的数组。`Bun.file()` 和 `S3File` 在这里以及其他任何方法中都会抛出异常，请传入 `await file.bytes()`。
 
 ```ts redis.ts icon="/icons/typescript.svg"
 // 执行任意 Redis 命令
@@ -296,6 +347,10 @@ await redis.send("LPUSH", ["mylist", "value1", "value2"]);
 // 获取列表范围
 const list = await redis.send("LRANGE", ["mylist", "0", "-1"]);
 ```
+
+在 `null` 或 `undefined` 会导致其他实参移位或被省略的位置，传入这些值会抛出异常，例如 `mget(a, undefined, c)` 或 `set(key, value, undefined, "NX")`。在 `MULTI` 后，请捕获此类错误并发送 `DISCARD`，否则后续命令会一直留在队列中。
+
+<a id="connection-events" />
 
 ### 连接事件
 
@@ -319,6 +374,8 @@ await client.connect();
 client.close();
 ```
 
+<a id="connection-status-and-monitoring" />
+
 ### 连接状态及监控
 
 ```ts redis.ts icon="/icons/typescript.svg"
@@ -329,16 +386,18 @@ console.log(client.connected); // 布尔值，表示连接是否建立
 console.log(client.bufferedAmount);
 ```
 
+<a id="type-conversion" />
+
 ### 类型转换
 
 客户端会自动将 Redis 响应转换为 JavaScript 值：
 
 - Integer 响应会作为 JavaScript 数字返回
-- Bulk 字符串会作为 JavaScript 字符串返回
+- 批量字符串和逐字字符串会返回为 JavaScript 字符串，使用 `Buffer` 后则会返回为 `{ buffer: true }`。对象键始终为字符串。启用该选项后，非 UTF-8 文本的键会导致 `ERR_ENCODING_INVALID_ENCODED_DATA` 错误，`reply` 中会带有 `[key, value]` 键值对。
 - Simple 字符串会作为 JavaScript 字符串返回
 - Null Bulk 字符串和 Null 数组会作为 `null` 返回
 - 数组响应会作为 JavaScript 数组返回
-- Big number 响应（RESP3）会作为 `BigInt` 返回。非整数文本的负载会作为字符串返回。`getBuffer` 会将负载作为 `Buffer` 返回
+- 大数响应（RESP3）以 `BigInt` 返回。如果载荷不是整数字面量，则作为字符串返回。
 - 错误响应会抛出带有相应错误代码的 JavaScript 错误
 - 布尔响应（RESP3）会作为 JavaScript 布尔值返回
 - Map 响应（RESP3）会作为 JavaScript 对象返回
@@ -366,9 +425,10 @@ console.log(client.bufferedAmount);
 - `SUBSCRIBE`
 - `PSUBSCRIBE`
 - `UNSUBSCRIBE`
-- `UNPSUBSCRIBE`
 
 ---
+
+<a id="connection-options" />
 
 ## 连接选项
 
@@ -376,7 +436,7 @@ console.log(client.bufferedAmount);
 
 ```ts redis.ts icon="/icons/typescript.svg"
 const client = new RedisClient("redis://localhost:6379", {
-  // 连接超时（毫秒），默认 10000
+  // Connection timeout in milliseconds (default: 10000)
   connectionTimeout: 5000,
 
   // Idle timeout in milliseconds (default: 0 = no timeout). Bun counts it
@@ -385,29 +445,33 @@ const client = new RedisClient("redis://localhost:6379", {
   // on its own, even with autoReconnect: true. Call connect() to reconnect.
   idleTimeout: 30000,
 
-  // 断线后是否自动重连，默认 true
+  // Whether to automatically reconnect on disconnection (default: true)
   autoReconnect: true,
 
-  // 最大重连尝试次数（默认：20）
+  // Maximum number of reconnection attempts (default: 20)
   maxRetries: 10,
 
-  // 断线时是否队列命令，默认 true
+  // Whether to queue commands when disconnected (default: true)
   enableOfflineQueue: true,
 
-  // 是否自动流水线命令，默认 true
+  // Whether to automatically pipeline commands (default: true)
   enableAutoPipelining: true,
 
-  // TLS 配置（默认 false）
+  // TLS options (default: false)
   tls: true,
-  // 或者提供自定义 TLS 配置：
+  // Alternatively, provide custom TLS config:
   // tls: {
   //   rejectUnauthorized: true,
   //   ca: "path/to/ca.pem",
   //   cert: "path/to/cert.pem",
   //   key: "path/to/key.pem",
+  //   serverName: "redis.example.com", // SNI and the name the certificate must match (default: the URL host)
+  //   checkServerIdentity: (hostname, cert) => undefined, // replaces the name check; return an Error to refuse
   // }
 });
 ```
+
+<a id="reconnection-behavior" />
 
 ### 重连行为
 
@@ -419,40 +483,46 @@ const client = new RedisClient("redis://localhost:6379", {
 4. 断开连接期间，客户端会：
    - 如果 `enableOfflineQueue` 为 true（默认值），则将命令加入队列
    - 如果 `enableOfflineQueue` 为 false，则立即拒绝命令
+5. 一次超时或服务器忙碌计为一次重试。第一次重试之后，只有存在命令、订阅或处理器时，重试才会让进程保持运行。`WRONGPASS` 等错误会结束重试
+6. 客户端会返回最后一次成功执行 `SELECT` 所选择的数据库，`close()` 和 `connect()` 之后也是如此。在执行 `RESET` 或服务器拒绝该数据库时，会忘记该选择
 
 ---
+
+<a id="supported-url-formats" />
 
 ## 支持的 URL 格式
 
 Redis 客户端支持多种连接 URL 格式：
 
 ```ts redis.ts icon="/icons/typescript.svg"
-// 标准 Redis URL
+// Standard Redis URL
 new RedisClient("redis://localhost:6379");
 new RedisClient("redis://localhost:6379");
 
-// 带认证信息
+// With authentication (percent-encode special characters with encodeURIComponent)
 new RedisClient("redis://username:password@localhost:6379");
 
-// 带数据库编号
+// With database number
 new RedisClient("redis://localhost:6379/0");
 
-// TLS 连接
+// TLS connections
 new RedisClient("rediss://localhost:6379");
 new RedisClient("rediss://localhost:6379");
 new RedisClient("redis+tls://localhost:6379");
 new RedisClient("redis+tls://localhost:6379");
 
-// Unix 套接字连接
+// Unix socket connections
 new RedisClient("redis+unix:///path/to/socket");
 new RedisClient("redis+unix:///path/to/socket");
 
-// Unix 套接字上的 TLS
+// TLS over Unix socket
 new RedisClient("redis+tls+unix:///path/to/socket");
 new RedisClient("redis+tls+unix:///path/to/socket");
 ```
 
 ---
+
+<a id="error-handling" />
 
 ## 错误处理
 
@@ -461,13 +531,13 @@ Redis 客户端会抛出带类型的错误，用于不同场景的异常：
 ```ts redis.ts icon="/icons/typescript.svg"
 try {
   await redis.get("non-existent-key");
-} catch (error) {
+} catch (error: any) {
   if (error.code === "ERR_REDIS_CONNECTION_CLOSED") {
-    console.error("与 Redis 服务器的连接已关闭");
+    console.error("Connection to Redis server was closed");
   } else if (error.code === "ERR_REDIS_AUTHENTICATION_FAILED") {
-    console.error("认证失败");
+    console.error("Authentication failed");
   } else {
-    console.error("意外错误:", error);
+    console.error("Unexpected error:", error);
   }
 }
 ```
@@ -478,10 +548,17 @@ try {
 - `ERR_REDIS_AUTHENTICATION_FAILED` - 无法通过服务器的身份验证
 - `ERR_REDIS_INVALID_RESPONSE` - 收到来自服务器的无效响应
 - `ERR_REDIS_SERVER_ERROR` - 服务器发送了错误回复，可能是拒绝某条命令，或者在订阅者模式下关闭连接
+- `ERR_REDIS_CONNECTION_TIMEOUT`、`ERR_REDIS_IDLE_TIMEOUT`：`connectionTimeout` 或 `idleTimeout` 已超时
+
+连接失败时，`connect()`、排队的命令和 `onclose` 会收到同一个错误。最后一次重试后，`error.cause` 为最后一次尝试的错误。
 
 ---
 
+<a id="example-use-cases" />
+
 ## 示例用例
+
+<a id="caching" />
 
 ### 缓存
 
@@ -506,6 +583,8 @@ async function getUserWithCache(userId) {
 }
 ```
 
+<a id="rate-limiting" />
+
 ### 限流
 
 ```ts redis.ts icon="/icons/typescript.svg"
@@ -527,6 +606,8 @@ async function rateLimit(ip, limit = 100, windowSecs = 3600) {
   };
 }
 ```
+
+<a id="session-storage" />
 
 ### 会话存储
 
@@ -561,9 +642,13 @@ async function getSession(sessionId) {
 
 ---
 
+<a id="implementation-notes" />
+
 ## 实现说明
 
 Bun 的 Redis 客户端使用 Rust 实现，并使用 Redis 序列化协议（RESP3）。它会使用指数退避算法自动重连。它还会对命令进行流水线处理，因此可以在不等待先前命令响应的情况下发送多个命令。
+
+<a id="limitations-and-future-plans" />
 
 ## 限制及未来规划
 

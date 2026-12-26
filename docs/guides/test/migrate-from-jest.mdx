@@ -64,12 +64,14 @@ Bun 实现了 Jest 的大多数匹配器，但兼容性并非 100%。请参阅[�
 
 ---
 
-如果你使用 `testEnvironment: "jsdom"` 在类似浏览器的环境中运行测试，请按照 [Bun 和 happy-dom 进行 DOM 测试](/guides/test/happy-dom)指南，将浏览器 API 注入全局作用域。该指南使用 [`happy-dom`](https://github.com/capricorn86/happy-dom)，这是 [`jsdom`](https://github.com/jsdom/jsdom) 的一个更轻量、更快速的替代方案。
+将 Jest 配置中的 `testEnvironment: "jsdom"` 改为 `bunfig.toml` 中的 `environment`，并安装 `jsdom`（`bun add -d jsdom`）。[`happy-dom`](https://github.com/capricorn86/happy-dom) 是更轻量、更快的替代方案。
 
 ```toml bunfig.toml icon="settings"
 [test]
-preload = ["./happydom.ts"]
+environment = "jsdom"
 ```
+
+测试文件中的 `@jest-environment jsdom` 和 `@jest-environment node` 注释可直接使用。如果注释指定了 Bun 不支持的名称，如 `jest-environment-jsdom`，Bun 会发出警告并在没有 DOM 的环境下运行该文件。请将其改为 `jsdom` 或 `node`。见 [DOM 测试](/test/dom#test-environments)。
 
 ---
 

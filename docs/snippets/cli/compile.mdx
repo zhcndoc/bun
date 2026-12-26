@@ -1,0 +1,105 @@
+## 命令行用法
+
+```bash
+bun compile [flags] [entry point]
+```
+
+`bun compile` 接受 [`bun build --compile`](/bundler#cli-usage) 的所有标志和本文列出的标志。传入其他标志会报错。如果 `package.json` 包含 `"compile"` 脚本，Bun 会运行该脚本。
+
+入口点可以是文件，或已安装包中的命令行工具名，例如 `rollup`。
+
+### 输出
+
+<ParamField path="--outfile" type="string">
+  将可执行文件写入此路径
+</ParamField>
+
+<ParamField path="--target" type="string">
+  指定目标平台，例如 <code>bun-linux-x64</code>。<code>bun compile</code> 默认只能为当前运行平台构建。添加 <code>--no-aot</code> 可以为其他平台构建
+</ParamField>
+
+<ParamField path="--development" type="boolean">
+  设置 <code>NODE_ENV=development</code>。默认为 <code>production</code>
+</ParamField>
+
+<ParamField path="--asset" type="string">
+  将文件或目录嵌入可执行文件中，保留相对路径。可以多次指定
+</ParamField>
+
+<ParamField path="--compile-exec-argv" type="string">
+  在可执行文件的 <code>process.execArgv</code> 前插入参数
+</ParamField>
+
+### 提前编译
+
+<ParamField path="--no-aot" type="boolean">
+  像 bun build --compile 一样，将 JavaScript 直接打包到可执行文件中
+</ParamField>
+
+<ParamField path="--explain" type="string">
+  列出编译成慢速路径的代码，按耗时最严重的优先排列，并给出各自的修复方法。<code>--explain=json</code> 每行输出一个对象。还支持 <code>guards</code>、<code>guards-json</code>、<code>trim</code> 报告
+</ParamField>
+
+<ParamField path="--no-compile-function-source" type="boolean">
+  不嵌入函数源码。<code>fn.toString()</code> 返回 <code>[native code]</code>
+</ParamField>
+
+<ParamField path="--no-compile-runtime" type="boolean">
+  生成不含 Bun 运行时的编译程序。可用同一个 <code>bun</code> 通过{" "} <code>--aot-program-file</code> 运行它
+</ParamField>
+
+<ParamField path="--obfuscate" type="boolean">
+  从可执行文件提取函数名和源码位置，并写入 <code>&lt;outfile&gt;.map</code>。{" "} 所有函数和类的 <code>name</code> 为空
+</ParamField>
+
+<ParamField path="--compile-inspector" type="boolean">
+  允许调试器附加到可执行文件。它会增大文件体积并降低运行速度
+</ParamField>
+
+<ParamField path="--aot-allow-code-from-disk" type="boolean">
+  允许运行时通过 <code>import()</code>、<code>require()</code> 和 <code>new Worker()</code> 加载可执行文件未包含的代码。它会增大文件体积并降低运行速度
+</ParamField>
+
+<ParamField path="--aot-order" type="string">
+  根据 <code>--aot-record-order</code> 记录的性能数据布局可执行文件，以加快冷盘启动。接收文件列表，最重要的排在前面
+</ParamField>
+
+<ParamField path="--aot-record-order" type="boolean">
+  构建将性能数据记录到 <code>BUN_AOT_ORDER_OUT</code> 指定路径的可执行文件
+</ParamField>
+
+<ParamField path="--aot-harden" type="string">
+  添加运行时检查，以防范编译器缺陷。可指定 <code>proof-checks</code> 和{" "} <code>bounds-checks</code>。可执行文件运行更慢
+</ParamField>
+
+<ParamField path="--compile-in-place" type="boolean">
+  保留模块的磁盘路径，并从该路径加载未编译的内容。可执行文件仅在构建机上运行，并读取 <code>.env</code> 和 <code>bunfig.toml</code>
+</ParamField>
+
+<ParamField path="--aot-huge-heap" type="boolean">
+  取消每线程 32 GB 的堆限制。可执行文件会消耗更多内存且运行更慢
+</ParamField>
+
+<ParamField path="--disallow-code-generation-from-strings" type="string">
+  在可执行文件内，<code>eval()</code> 和 <code>new Function()</code> 会抛出 <code>EvalError</code>。{" "} <code>=strict</code> 会进一步限制从字符串执行代码
+</ParamField>
+
+### 体积
+
+<ParamField path="--trim" type="boolean">
+  移除代码从未调用的 Bun 和 Node.js API
+</ParamField>
+
+<ParamField path="--trim-locales" type="string">
+  仅保留指定的区域设置，例如 <code>en,de-AT</code>。同时启用 <code>--trim</code>
+</ParamField>
+
+### 库
+
+要构建[待发布的包](/compiler/libraries#publish-a-package-with-its-types)，请运行 [`bun build --library`](/bundler#cli-usage)。`bun compile --library` 总会报错。若要将该标志传给 `"compile"` 脚本，请使用 `bun run compile --library`。在工作区中可使用 `bun --filter <pattern> compile --library`。
+
+### 脚本
+
+<ParamField path="--no-script" type="boolean">
+  即使 <code>package.json</code> 中定义了 <code>"compile"</code> 脚本，也运行此命令
+</ParamField>

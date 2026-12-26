@@ -5,6 +5,8 @@ description: 使用 Bun 原生 TCP API 实现数据库客户端、游戏服务�
 
 Bun 的 TCP API 属于底层 API，面向库作者和高级使用场景。
 
+<a id="start-a-server-bun-listen" />
+
 ## 启动服务器（`Bun.listen()`）
 
 使用 `Bun.listen` 启动 TCP 服务器：
@@ -98,19 +100,19 @@ Bun.listen({
 `Bun.listen` 返回一个符合 `TCPSocketListener` 接口的服务器。
 
 ```ts server.ts icon="/icons/typescript.svg"
-const server = Bun.listen({
-  /* 配置 */
-});
+const server = Bun.listen({/* config*/});
 
-// 停止监听
-// 参数表示是否关闭所有活动连接
+// stop listening
+// parameter determines whether active connections are closed
 server.stop(true);
 
-// 让 Bun 进程即便服务器仍在监听也能退出
+// let Bun process exit even if server is still listening
 server.unref();
 ```
 
 ---
+
+<a id="create-a-connection-bun-connect" />
 
 ## 创建连接（`Bun.connect()`）
 
@@ -137,7 +139,7 @@ const socket = await Bun.connect({
 });
 ```
 
-要启用 TLS，设置 `tls: true`。
+如果要求使用 TLS，请指定 `tls: true` 或 `tls` 选项对象。不包含任何设置的对象（例如 `{}`）与 `tls: true` 相同。
 
 ```ts
 // 客户端
@@ -149,6 +151,8 @@ const socket = await Bun.connect({
 
 ---
 
+<a id="hot-reloading" />
+
 ## 热重载
 
 你可以使用新的处理器对 TCP 服务器和套接字进行热重载。
@@ -156,28 +160,24 @@ const socket = await Bun.connect({
 <CodeGroup>
 
 ```ts server.ts icon="/icons/typescript.svg"
-const server = Bun.listen({
-  /* 配置 */
-});
+const server = Bun.listen({/* config */});
 
-// 为所有活动的服务器端连接重新加载处理器
+// reloads handlers for all active server-side sockets
 server.reload({
   socket: {
     data() {
-      // 新的 'data' 处理器
+      // new 'data' handler
     },
   },
 });
 ```
 
 ```ts client.ts icon="/icons/typescript.svg"
-const socket = await Bun.connect({
-  /* 配置 */
-});
+const socket = await Bun.connect({/* config */});
 
 socket.reload({
   data() {
-    // 新的 'data' 处理器
+    // new 'data' handler
   },
 });
 ```
@@ -186,9 +186,15 @@ socket.reload({
 
 ---
 
+<a id="buffering" />
+
 ## 缓冲
 
-Bun 中的 TCP 套接字不会缓冲数据，因此对性能敏感的代码应自行缓冲写入。例如：
+`socket.write()` 不会缓存数据，只会返回套接字已接受的字节数，余下数据由你在 `drain` 处理器中发送。`socket.end(data)` 会接收整块数据。Bun 先缓存套接字未接受的内容，待可写时发送，再等待对端最多 10 秒关闭连接，随后关闭当前套接字。如果缓冲数据无法发送，`close(socket, error)` 会收到对应错误。对端已断开时为 `EPIPE` 或 `ECONNRESET`。对端在套接字超时时间内没有读取时为 `ETIMEDOUT`（通过 `socket.timeout(seconds)` 可设置，经 `Bun.listen` 接受的套接字默认 120 秒）。如果先调用了 `socket.close()`、`socket.terminate()` 或 `server.stop(true)`，错误为 `ECANCELED`。缓冲队列内存不足时为 `ENOMEM`（此时 `end(data)` 返回 `-1`）。在最后三种情况下，Bun 会重置连接，使对端知道数据没有完整交付。
+
+`socket.close()` 和 `socket.end()` 会发送 `write()` 已接收的数据。如果对端仍有数据没有被你读取，`close` 处理器会立即运行，Bun 会保持连接打开最多 10 秒以等待对端关闭。`socket.terminate()` 会立即关闭套接字。
+
+对性能敏感的代码应自行缓存写入。例如下面这样：
 
 ```ts
 socket.write("h");
@@ -212,6 +218,7 @@ import { ArrayBufferSink } from "bun";
 const sink = new ArrayBufferSink();
 sink.start({
   stream: true, // [!code ++]
+  asUint8Array: true,
   highWaterMark: 1024,
 });
 
@@ -222,10 +229,10 @@ sink.write("l");
 sink.write("o");
 
 queueMicrotask(() => {
-  const data = sink.flush();
+  const data = sink.flush() as Uint8Array;
   const wrote = socket.write(data);
   if (wrote < data.byteLength) {
-    // 如果连接满了，剩余数据放回缓冲区
+    // put it back in the sink if the socket is full
     sink.write(data.subarray(wrote));
   }
 });
@@ -235,4 +242,5 @@ queueMicrotask(() => {
 **缓冲合并**
 
 计划支持缓冲合并功能。目前必须通过 `drain` 处理器手动管理背压。
+
 </Note>

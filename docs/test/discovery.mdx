@@ -5,6 +5,8 @@ description: "了解 Bun 的测试运行器如何发现和筛选项目中的测�
 
 `bun test` 通过将文件路径与一组模式进行匹配，来决定将哪些文件作为测试运行。
 
+<a id="default-discovery-logic" />
+
 ## 默认发现逻辑
 
 默认情况下，`bun test` 会递归搜索项目目录，查找匹配以下模式的文件：
@@ -14,6 +16,8 @@ description: "了解 Bun 的测试运行器如何发现和筛选项目中的测�
 - `*.spec.{js|jsx|ts|tsx|mjs|cjs|mts|cts}` - 以 `.spec.js`、`.spec.jsx`、`.spec.ts`、`.spec.tsx`、`.spec.mjs`、`.spec.cjs`、`.spec.mts` 或 `.spec.cts` 结尾的文件
 - `*_spec.{js|jsx|ts|tsx|mjs|cjs|mts|cts}` - 以 `_spec.js`、`_spec.jsx`、`_spec.ts`、`_spec.tsx`、`_spec.mjs`、`_spec.cjs`、`_spec.mts` 或 `_spec.cts` 结尾的文件
 
+<a id="exclusions" />
+
 ## 排除项
 
 默认情况下，`bun test` 会忽略：
@@ -22,7 +26,13 @@ description: "了解 Bun 的测试运行器如何发现和筛选项目中的测�
 - 隐藏目录（以句点 `.` 开头的目录）
 - 不具有类似 JavaScript 扩展名的文件（基于可用的[加载器](/bundler/loaders)）
 
+`bun test` 会跟踪指向目录的符号链接，直到遇到符号链接循环。
+
+<a id="customizing-test-discovery" />
+
 ## 自定义测试发现
+
+<a id="position-arguments-as-filters" />
 
 ### 位置参数作为过滤器
 
@@ -42,6 +52,8 @@ bun test utils
 
 这会匹配诸如 `src/utils/string.test.ts` 和 `lib/utils/array_test.js` 这样的文件。
 
+<a id="specifying-exact-file-paths" />
+
 ### 指定精确文件路径
 
 要在测试运行器中运行特定文件，确保路径以 `./` 或 `/` 开头，以区别于过滤器名称：
@@ -49,6 +61,14 @@ bun test utils
 ```bash terminal icon="terminal"
 bun test ./test/specific-file.test.ts
 ```
+
+文件列表超出命令行长度限制时（Windows 允许 32,767 个字符），可将路径逐行写入文件，再用 `--files-from` 传入该文件。每行都按路径读取，可带 `./` 前缀。命令行上还可附加其他路径，但传入筛选条件会报错：
+
+```bash terminal icon="terminal"
+bun test --files-from ./shard-1.txt
+```
+
+<a id="filter-by-test-name" />
 
 ### 按测试名称过滤
 
@@ -73,6 +93,8 @@ describe("Math", () => {
 
 对于此测试，`bun test` 会将模式与字符串 "Math operations should add correctly" 进行匹配。
 
+<a id="changing-the-root-directory" />
+
 ### 更改根目录
 
 默认情况下，Bun 会从当前工作目录开始查找测试文件。可以在 `bunfig.toml` 中使用 `root` 选项进行更改：
@@ -81,6 +103,8 @@ describe("Math", () => {
 [test]
 root = "src"  # 仅扫描 src 目录下的测试
 ```
+
+<a id="execution-order" />
 
 ## 执行顺序
 

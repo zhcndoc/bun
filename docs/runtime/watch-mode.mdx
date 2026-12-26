@@ -10,6 +10,8 @@ Bun 支持两种自动重载方式：
 
 ---
 
+<a id="watch-mode" />
+
 ## `--watch` 模式
 
 观察模式可与 `bun test` 和 `bun build` 配合使用，也可用于运行 TypeScript、JSX 和 JavaScript 文件。
@@ -24,6 +26,12 @@ bun --watch index.tsx
 
 ```bash terminal icon="terminal"
 bun --watch test
+```
+
+如需在每次重启前进行类型检查，请加上 [`--check`](/runtime/check#watch-mode)。如果出现类型错误，Bun 会等待下一次更改后再尝试执行文件。
+
+```bash terminal icon="terminal"
+bun --watch --check index.tsx
 ```
 
 在 `--watch` 模式下，Bun 会跟踪所有导入的文件并监视它们的变化。当文件发生变化时，Bun 会使用与初始运行相同的 CLI 参数和环境变量重新启动进程。如果 Bun 崩溃，`--watch` 会尝试重新启动进程。
@@ -84,6 +92,8 @@ bun --watch test
 
 ---
 
+<a id="hot-mode" />
+
 ## `--hot` 模式
 
 使用 `bun --hot` 在使用 Bun 执行代码时启用热重载。与 `--watch` 模式不同，Bun 不会完全重启整个进程。它会检测代码变化，并使用新代码更新其内部模块缓存。
@@ -125,6 +135,8 @@ Reloaded 2 times
 ```
 
 像 `nodemon` 这样的传统文件监视器会重启整个进程，因此 HTTP 服务器和其他有状态对象都会丢失。相比之下，`bun --hot` 无需重启进程即可反映更新后的代码。
+
+<a id="http-servers" />
 
 ### HTTP 服务器
 

@@ -31,7 +31,11 @@ cd /path/to/my-app
 bun link cool-pkg
 ```
 
-`--save` 标志还会将 `cool-pkg` 添加到应用的 package.json 的 `dependencies` 字段中，并使用版本说明符告知 Bun 从已注册的本地目录加载，而不是从 `npm` 安装：
+传入 `--save` 也会将 `cool-pkg` 添加到应用 package.json 的 `dependencies` 字段，并用版本说明符通知 Bun 从注册的本地目录加载该软件包，无需从 `npm` 安装：
+
+```bash terminal icon="terminal"
+bun link --save cool-pkg
+```
 
 ```json package.json icon="file-json"
 {
@@ -42,6 +46,28 @@ bun link cool-pkg
   }
 }
 ```
+
+<a id="linking-a-directory-by-path" />
+
+## 通过路径链接目录
+
+与 Yarn 和 pnpm 一样，`link:` 也接受路径。路径相对于声明它的 `package.json`，Bun 会为该目录安装符号链接，无需先通过 `bun link` 注册内容。
+
+```json package.json icon="file-json"
+{
+  "dependencies": {
+    "design-tokens": "link:./vendor/design-tokens",
+    "shared": "link:../shared"
+  }
+}
+```
+
+- 非软件包名称的内容都视为路径，例如 `link:./dir`、`link:../dir`、`link:vendor/dir` 或绝对路径。`link:dir` 和 `link:@scope/dir` 是通过 `bun link` 注册的名称。指向目录时请写成 `link:./dir`。
+- 目录必须存在，可以没有 `package.json`。
+- 不会安装该目录自身的依赖。可以使用 `file:` 安装目录副本及其依赖，或将该目录设为[工作区](/pm/workspaces)。
+- 只有当前项目可以使用路径，即根 `package.json`、工作区、两者依赖的 `file:` 目录，或顶层的 `overrides` / `resolutions` 条目。如果来自注册表、Git 或压缩包的软件包声明这样的路径，`bun install` 会失败，因此发布软件包前请替换 `link:` 路径。
+
+<a id="unlinking" />
 
 ## 取消链接
 

@@ -7,6 +7,8 @@ import Build from "/snippets/cli/build.mdx";
 
 通过 `bun build` CLI 命令或 `Bun.build()` JavaScript API 使用 Bun 的原生打包器。
 
+<a id="at-a-glance" />
+
 ### 一览
 
 - JS API: `await Bun.build({ entrypoints, outdir })`
@@ -34,8 +36,13 @@ import Build from "/snippets/cli/build.mdx";
 它的速度很快。以下数据来自 esbuild 的 [three.js 基准测试](https://github.com/oven-sh/bun/tree/main/bench/bundle)。
 
 <Frame>
-  <img src="/images/bundler-speed.png" caption="从零打包 10 份 three.js 副本，带有 sourcemaps 和代码压缩" />
+  <img
+    src="/images/bundler-speed.png"
+    caption="Bundling 10 copies of three.js from scratch, with sourcemaps and minification"
+  />
 </Frame>
+
+<a id="why-bundle" />
 
 ## 为什么要打包？
 
@@ -46,7 +53,11 @@ import Build from "/snippets/cli/build.mdx";
 - **Framework features.** Frameworks rely on bundler plugins & code transformations to implement common patterns like file-system routing, client-server code co-location (think `getServerSideProps` or Remix loaders), and server components.
 - **Full-stack Applications.** Bun's bundler can handle both server and client code in a single command, enabling optimized production builds and single-file executables. With build-time HTML imports, you can bundle your entire application — frontend assets and backend server — into a single deployable unit.
 
-<Note>Bun 打包器不用于替代 `tsc` 进行类型检查或生成类型声明。</Note>
+<Note>
+  只有为 `bun build` 传入 [`--check`](/runtime/check#check-before-you-run-build-or-test) 或为 `Bun.build` 传入 `check: true` 时才会检查类型。Bun 不生成类型声明。可用 `tsc` 生成 `.d.ts` 文件。
+</Note>
+
+<a id="basic-example" />
 
 ## 基本示例
 
@@ -91,7 +102,7 @@ bun build ./index.tsx --outdir ./out
 
 对于 `entrypoints` 中指定的每个文件，Bun 都会生成一个新的 bundle，并将其写入 `./out` 目录（该路径相对于当前工作目录解析）。运行构建命令后，文件系统如下所示：
 
-```text title="文件系统" icon="folder-tree"
+```text title="file system" icon="folder-tree"
 .
 ├── index.tsx
 ├── Component.tsx
@@ -104,40 +115,28 @@ bun build ./index.tsx --outdir ./out
 ```js title="out/index.js" icon="/icons/javascript.svg"
 // out/index.js
 // ...
-// 约 2 万行代码
-// 包含 `react-dom/client` 及所有依赖的内容
-// 这里定义了 $jsxDEV 和 $createRoot 函数
+// ~20k lines of code
+// including the contents of `react-dom/client` and all its dependencies
+// this is where the $jsx and $createRoot functions are defined
 
 // Component.tsx
 function Component(props) {
-  return $jsxDEV(
-    "h1",
-    {
-      children: props.message,
-    },
-    undefined,
-    false,
-    undefined,
-    this,
-  );
+  return $jsx("h1", {
+    children: props.message,
+  });
 }
 
 // index.tsx
 var rootNode = document.getElementById("root");
 var root = $createRoot(rootNode);
 root.render(
-  $jsxDEV(
-    Component,
-    {
-      message: "Sup!",
-    },
-    undefined,
-    false,
-    undefined,
-    this,
-  ),
+  $jsx(Component, {
+    message: "Sup!",
+  }),
 );
 ```
+
+<a id="watch-mode" />
 
 ## 监听模式
 
@@ -146,6 +145,8 @@ root.render(
 ```bash terminal icon="terminal"
 bun build ./index.tsx --outdir ./out --watch
 ```
+
+<a id="content-types" />
 
 ## 支持的内容类型
 
@@ -162,6 +163,8 @@ bun build ./index.tsx --outdir ./out --watch
 | `.html`                                               | HTML files are processed and any referenced assets (scripts, stylesheets, images) are bundled.                                                                                                                                                                                                                              |
 | `.css`                                                | CSS files are bundled together into a single `.css` file in the output directory.                                                                                                                                                                                                                                           |
 | `.node` `.wasm`                                       | The Bun runtime supports these files, but the bundler treats them as assets.                                                                                                                                                                                                                                                |
+
+<a id="assets" />
 
 ### 资源文件
 
@@ -187,17 +190,21 @@ console.log(logo);
 
 <Info>有关文件加载器的更多信息，请参见[加载器](/bundler/loaders)。</Info>
 
+<a id="plugins" />
+
 ### 插件
 
 插件可以覆盖或扩展本表中所述的行为。参见[加载器](/bundler/loaders)。
 
 ## API
 
+<a id="entrypoints" />
+
 ### 入口点
 
 <Badge>必填</Badge>
 
-一个与应用程序入口点对应的路径数组。Bun 会为每个入口点生成一个捆绑包。
+由应用入口所对应的路径组成的数组。Bun 为每个入口生成一个 bundle。除非 `onResolve` 插件解析该路径，否则含 `*` 的路径（如 `./src/**/*.ts`）表示它匹配的文件。只有 `*` 和 `**` 是通配符，`[id]` 视为名称。`**` 不会跟随指向目录的符号链接。使用 `--aot` 时，Bun 按完整 Glob 处理模式。此时 `{a,b}` 和 `[id]` 也是通配符，`**` 会跟随符号链接。AOT 构建不会将模式传给 `onResolve`。
 
 <Tabs>
   <Tab title="JavaScript">
@@ -215,11 +222,15 @@ console.log(logo);
   </Tab>
 </Tabs>
 
+<a id="files" />
+
 ### 文件
 
 用于内存打包的文件路径到文件内容的映射：打包磁盘上不存在的虚拟文件，或覆盖磁盘上已有文件的内容。此选项仅适用于 JavaScript API。
 
 You can provide file contents as a `string`, `Blob`, `TypedArray`, or `ArrayBuffer`.
+
+<a id="bundle-entirely-from-memory" />
 
 #### 完全内存打包
 
@@ -247,6 +258,8 @@ console.log(output);
 
 When all entrypoints are in the `files` map, Bun uses the current working directory as the root.
 
+<a id="override-files-on-disk" />
+
 #### 覆盖磁盘文件
 
 内存文件的优先级高于磁盘上的文件，因此你可以在保持代码库其余部分不变的同时覆盖特定文件：
@@ -265,6 +278,8 @@ await Bun.build({
   outdir: "./dist",
 });
 ```
+
+<a id="mix-disk-and-virtual-files" />
 
 #### 混合磁盘与虚拟文件
 
@@ -329,6 +344,12 @@ for (const res of result.outputs) {
 
 设置 `outdir` 后，`BuildArtifact` 上的 `path` 属性就是写入文件的绝对路径。
 
+### allowOverwrite
+
+允许输出文件覆盖输入文件。CLI 标志为 `--allow-overwrite`。
+
+未启用时，构建失败且不写文件。有两个例外。Bun 会覆盖插件加载的文件并记录警告。使用 `--no-bundle` 时，一个资源可能覆盖 Bun 已经读取的另一个资源。
+
 ### target
 
 指定目标执行环境。
@@ -371,6 +392,35 @@ When you use `target: "bun"` and `format: "cjs"` together, the bundler adds the 
 <Card title="node" icon="node">
 用于在 Node.js 中运行的捆绑包。解析导入时，优先使用 `"node"` 导出条件。Bun 不会为 `Bun` 全局对象或内置的 `bun:*` 模块提供 polyfill。
 </Card>
+
+### cssTarget
+
+指定 CSS 编译所需支持的最早浏览器版本。Bun 改写其中任一浏览器缺少的 [CSS 特性](/bundler/css#syntax-lowering)，其他特性保留原样。
+
+<Tabs>
+  <Tab title="JavaScript">
+    ```ts title="build.ts" icon="/icons/typescript.svg"
+    await Bun.build({
+      entrypoints: ['./app.css'],
+      outdir: './out',
+      cssTarget: ['chrome120', 'firefox121', 'safari17.2'],
+    })
+    ```
+  </Tab>
+  <Tab title="CLI">
+    ```bash terminal icon="terminal"
+    bun build ./app.css --outdir ./out --css-target chrome120,firefox121,safari17.2
+    ```
+  </Tab>
+</Tabs>
+
+可使用以下任一种写法：
+
+- 每项由浏览器标识（`chrome`、`edge`、`firefox`、`ie`、`ios`、`opera` 或 `safari`）与版本号组成
+- `es2015` 到 `es2023`，表示最早支持相应 ECMAScript 版本的浏览器
+- `esnext` 不指定浏览器。单独使用时关闭改写。
+
+当 `target: "browser"` 时，默认值为 `chrome111`、`edge111`、`firefox114`、`ios16.4` 和 `safari16.4`。当 `target: "bun"` 或 `target: "node"` 时，默认值为 `esnext`。此选项不会影响 JavaScript。
 
 ### format
 
@@ -422,13 +472,20 @@ To build a CommonJS module, set `format` to `"cjs"`. When you choose `"cjs"`, th
   </Tab>
 </Tabs>
 
+若 `target` 设为 `"node"`，bundle 末尾包含一行声明导出的代码。Node.js 可读取该行，且不会执行它，因此可使用 `import { add } from "./out/index.js"`。
+
+```js title="out/index.js" icon="/icons/javascript.svg"
+// Annotate the CommonJS export names for ESM import in node:
+0 && (module.exports = { add: null, version: null });
+```
+
 #### 格式: "iife" - IIFE
 
 To build an IIFE bundle, set `format` to `"iife"`. Bun wraps the bundle in an immediately invoked function expression and does not support exposing its exports under a global name.
 
 ### `jsx`
 
-配置 JSX 的编译方式。
+配置 JSX 的编译方式。这里设置的选项[优先于](/runtime/jsx#configuration)项目 `tsconfig.json` 中的同名选项。esbuild 则以 `tsconfig.json` 为准。
 
 **Classic 运行时示例**（使用 `factory` 和 `fragment`）：
 
@@ -474,6 +531,25 @@ bun build ./app.tsx --outdir ./out
 ```
 
 </CodeGroup>
+
+若要在输出中保留 JSX 供其他工具编译，请将 `runtime` 设为 `"preserve"`。在 `tsconfig.json` 中设置 `"jsx": "preserve"` 不会启用此选项。它无法与 `compile`、`bytecode` 或 `reactCompiler` 同时使用。
+
+<Tabs>
+  <Tab title="JavaScript">
+    ```ts title="build.ts" icon="/icons/typescript.svg"
+    await Bun.build({
+      entrypoints: ["./app.tsx"],
+      outdir: "./out",
+      jsx: { runtime: "preserve" },
+    });
+    ```
+  </Tab>
+  <Tab title="CLI">
+    ```bash terminal icon="terminal"
+    bun build ./app.tsx --outdir ./out --jsx-runtime=preserve
+    ```
+  </Tab>
+</Tabs>
 
 ### splitting
 
@@ -537,7 +613,7 @@ export const shared = "shared";
 
 Running this build with the JavaScript API results in the following files:
 
-```text title="文件系统" icon="folder-tree"
+```text title="file system" icon="folder-tree"
 .
 ├── entry-a.ts
 ├── entry-b.ts
@@ -550,13 +626,15 @@ Running this build with the JavaScript API results in the following files:
 
 The generated `chunk-dqmx6gc8.js` file contains the shared code. To avoid collisions, the file name includes a content hash by default. The `bun build` CLI names this chunk `entry-a-t268ez5g.js` instead of `chunk-<hash>.js`. Customize this with [`naming`](#naming).
 
-Each `import()` of a bundled JavaScript module also becomes its own chunk. Tree shaking applies to these chunks too: if every `import()` of a module lives in code that tree shaking removes — for example inside a function that is only called behind a [`define`](#define) or [`features`](#features) gate that evaluates to `false` — and nothing else in the live output imports the module, its chunk is not written and the module is absent from the [metafile](#metafile)'s `inputs` and `outputs`. Setting `treeShaking: false` keeps every `import()` chunk. This differs from esbuild, which emits a chunk for every reachable `import()` target.
+打包的 JavaScript 模块的每个 `import()` 调用也会生成独立代码块。如果 tree-shaking 移除该模块的所有 `import()`，且没有其他位置导入它，Bun 就不写入该代码块。例如仅通过被设为 `false` 的 [`define`](#define) 或 [`features`](#features) 条件才会调用的函数，其中的 `import()` 可能被移除。设置 `treeShaking: false` 后，Bun 会写入该代码块。esbuild 则为每个可达的 `import()` 写入代码块。
 
-With `target: "bun"`, a `require()` of a bundled ES module becomes a chunk of its own as well. The call is emitted as `import.meta.require("./chunk-<hash>.js")` and stays synchronous — Bun evaluates the chunk when the call runs — so a `require()` inside a function that never runs keeps its module out of the startup working set entirely. Tree shaking treats these chunks like `import()` chunks. `require()` of a CommonJS module is unaffected and keeps returning `module.exports`. A `require()` cycle between such chunks follows Bun's runtime `require()` of an ES module: a module required again while its chunk is still being loaded sees the partially initialized CommonJS placeholder (`{}`) rather than the live bindings the in-chunk wrapper provides. For other targets — and with `splitRequire: false` (`--no-split-require`) — the required module is inlined into the calling chunk behind a lazy wrapper instead, because the call must return synchronously.
+使用 `target: "bun"` 时，通过 `require()` 加载打包后的 ES 模块也会生成独立代码块。调用仍是同步的，会变为 `import.meta.require("./chunk-<hash>.js")`，在调用时加载并运行代码块。未运行函数内的 `require()` 不会触发模块在启动时加载。使用其他目标或设置 `splitRequire: false`（`--no-split-require`）时，模块保留在调用方代码块中并用延迟包装器加载。对 CommonJS 模块的 `require()` 不受影响。
+
+如果此类代码块的 `require()` 存在循环，在代码块仍加载时再次加载模块会得到尚未填充的占位对象（`{}`），与 Bun 在运行时通过 `require()` 加载 ES 模块的行为一致。
 
 #### Tree-shaking `import()` and `require()` results
 
-When the result of a string-literal `import()` or `require()` of an ES module is only ever used to read specific exports, the exports nobody reads are dropped from that module — and whatever only they depended on tree-shakes with them. This applies with and without `splitting`; the module is still loaded lazily, exactly where the call is written.
+如果只读取 ES 模块的字符串字面量 `import()` 或 `require()` 结果的若干导出，打包器会移除其余导出及其专用代码。启用或禁用 `splitting` 均适用，模块仍在写入调用处时延迟加载。
 
 ```ts title="entry.ts" icon="/icons/typescript.svg"
 const { render } = await import("./markdown"); // keeps `render`
@@ -565,9 +643,17 @@ const { parse } = require("./yaml"); // keeps `parse` (ES module targets only)
 await import("./polyfill"); // keeps only side effects
 ```
 
-Recognized uses: destructuring (`const { a, b: c, ...rest } = await import(x)`, also `let`/`var` and `export const { a } = …`), property access on the awaited value or on a local holding it (`(await import(x)).a`, `const ns = await import(x); ns.a; const { b } = ns`), `.then(({ a }) => …)` / `.then(ns => ns.a)` with an arrow function, per-element destructuring of `await Promise.all([import(x), import(y)])`, the same shapes for `require()`, and a bare `import(x);` / `await import(x);` / `require(x);` statement (nothing observed).
+Bun 能跟踪对结果的以下用法：
 
-The module keeps every export as soon as one use can't be followed: the namespace is passed, returned, stored, spread or iterated (`() => import(x)`, `fn(ns)`, `{ ...ns }`, `Object.keys(ns)`), accessed with a computed key (or `?.` directly on the `await import(x)` expression), handed to a non-arrow `.then` callback, reached via `import * as ns` elsewhere, or read under a direct `eval`. CommonJS targets always keep everything. The imported module itself is always evaluated; only with `"sideEffects": false` can a module it merely re-exports from be skipped when none of those re-exports are observed.
+- 解构，例如 `const { a, b: c, ...rest } = await import(x)`
+- 访问结果的属性，或访问保存该结果的局部变量的属性：`(await import(x)).a`、`const ns = await import(x); ns.a`
+- 使用箭头函数的 `.then()`：`.then(({ a }) => …)`、`.then(ns => ns.a)`
+- 解构 `await Promise.all([import(x), import(y)])` 的结果
+- 单独的 `import(x);` 或 `require(x);` 语句，仅保留模块的副作用
+
+只要有一种用法无法跟踪，就会保留模块的所有导出。例如传入、返回、存储、展开或迭代命名空间（`fn(ns)`、`{ ...ns }`、`Object.keys(ns)`），用计算键或 `?.` 读取它（`ns?.a`），将其传给非箭头函数的 `.then()` 回调，在其他位置以 `import * as ns` 导入，或者可被直接调用的 `eval` 访问。
+
+目标为 CommonJS 时会保留所有导出。所导入的模块总会运行。
 
 <Tabs>
   <Tab title="JavaScript">
@@ -610,19 +696,25 @@ With `splitting`, also fold small side-effect-free chunks into a chunk that more
   </Tab>
 </Tabs>
 
-Code splitting gives each distinct set of importers its own chunk, then folds chunks that are always loaded together: a module that `index.tsx` imports and that a lazily `import()`ed module also imports lives in the chunk of `index.tsx`, and the lazy chunk imports it from there, because the lazy module can only load after `index.tsx` has run. That fold never makes an entrypoint load more code, so it is always on.
+代码分割为每组不同的导入者生成独立的代码块，再将始终一起加载的代码块合并。例如 `index.tsx` 和一个延迟导入的模块都依赖同一模块，则该模块进入 `index.tsx` 的代码块，因为延迟模块只能在入口之后加载。此合并不会让入口加载更多代码，因此始终启用。
 
-Nothing folds into the chunk of an entrypoint whose name has no `[hash]` (the default `naming`). Whatever loads that file can add a query string to its URL (`index.js?v=123`), and an `import "./index.js"` in another chunk would then run the file a second time. The shared code goes into one hashed chunk next to the entrypoint. Entrypoints that an HTML file loads, and entrypoints with `[hash]` in `naming.entry`, still take the fold.
+文件名不含 `[hash]` 的入口（采用默认 `naming` 时）不会合并其他代码块。加载它的一方可能在 URL 上加查询字符串（`index.js?v=123`），而另一代码块通过 `import "./index.js"` 导入它时可能再次运行它。共享代码放在旁边单独的哈希代码块中。HTML 文件加载的入口仍可合并，`naming.entry` 含 `[hash]` 的入口也可合并。
 
-`minChunkSize` goes further for chunks whose source files add up to fewer than this many bytes and whose modules run nothing at the top level: only declarations, `"sideEffects": false` in their `package.json`, a lazily initialized CommonJS/ESM wrapper, or an import of a CommonJS module (such as `react`) that is already initialized wherever the chunk's code ends up. Such a chunk folds into a chunk loaded by a superset of its importers. Everything it imports must already be loaded whenever that target is, or be side-effect free as well. The extra entrypoints then carry some unused definitions, capped at about 1.5% of what each entrypoint loaded to begin with. No side effect runs earlier than before and nothing lazy becomes eager. Because these rules bound what an entrypoint can end up loading, a large `minChunkSize` is reasonable.
+`minChunkSize` 也会合并源码总字节数小于该值的代码块。目标代码块在原代码块所处的所有位置及更多位置加载。只有模块不在顶层运行逻辑才会合并，例如仅含声明、设置 `"sideEffects": false`，或代码置于延迟包装器中。
 
-For `target: "browser"`, where every chunk is a request, 16 KiB is a good starting point.
+导入 `react` 等 CommonJS 模块会初始化该模块，算作执行顶层代码，除非目标代码块导入的代码块已先执行该初始化。该代码块导入的其余代码也都需要没有副作用，或在每个合并后的位置已加载。
 
-A chunk that absorbs other chunks exports the symbols those chunks' importers need. An entrypoint that has exports of its own never absorbs one, so its module namespace stays as written; an entrypoint without exports can. With `--compile`, nothing folds into the entrypoint's own chunk.
+其他入口会携带少量未使用的定义，各入口最多约多 1.5% 的代码。副作用仍按原顺序执行，延迟初始化的 CommonJS 或 ES 模块包装器也不会更早初始化。因此可以考虑提高 `minChunkSize`。
+
+对 `target: "browser"` 而言，每个代码块都需要单独的请求，建议先试 16 KiB。
+
+自带导出的入口不会合并其他代码块，导出保持原样。使用 `--compile` 时均不会合并到入口代码块。
 
 ### modulePreload
 
-With `splitting` and `target: "browser"`, the browser would otherwise discover a chunk's own imports only after downloading and parsing it, one level per round trip. Bun writes a `<link rel="modulepreload">` into HTML entrypoints for every chunk the page's script statically imports, and every `import()` first inserts one for each chunk its target statically imports (transitively), so the whole dependency chain downloads in parallel. Outside a document (workers, server-side) the `import()` helper does nothing. Inserted links copy the nonce from a `<meta property="csp-nonce" nonce="...">` tag if the page has one. Enabled by default; set `modulePreload: false` (`--no-module-preload`) to emit plain `import()` calls and no links.
+在 `splitting` 和 `target: "browser"` 下，浏览器要先下载并解析代码块才能发现其导入，每层都需要一次往返。为并行下载整个依赖链，Bun 在 HTML 入口为页面脚本静态导入的每个代码块添加 `<link rel="modulepreload">`。每次 `import()` 会先为其目标在各层静态导入的代码块添加对应链接。在 Worker 等文档之外的环境中，`import()` 不添加链接。
+
+如果页面有 `<meta property="csp-nonce" nonce="...">` 标记，链接会复制它的 nonce。此功能默认开启。设置 `modulePreload: false`（`--no-module-preload`）即可只生成普通的 `import()` 调用。
 
 ### 插件
 
@@ -632,13 +724,46 @@ With `splitting` and `target: "browser"`, the browser would otherwise discover a
 await Bun.build({
   entrypoints: ["./index.tsx"],
   outdir: "./out",
-  plugins: [
-    /* ... */
-  ],
+  plugins: [/* ... */],
 });
 ```
 
 The runtime and the bundler share Bun's plugin system. See [plugins](/bundler/plugins).
+
+### development
+
+默认执行生产构建。传入 `development` 可执行开发构建。
+
+<Tabs>
+  <Tab title="JavaScript">
+    ```ts title="build.ts" icon="/icons/typescript.svg"
+    await Bun.build({
+      entrypoints: ['./index.tsx'],
+      outdir: './out',
+      development: true, // default is false
+    })
+    ```
+  </Tab>
+  <Tab title="CLI">
+    ```bash terminal icon="terminal"
+    bun build ./index.tsx --outdir ./out --development
+    ```
+  </Tab>
+</Tabs>
+
+| | 默认 | `development: true` |
+| -------------------------------- | ----------------- | ------------------- |
+| `process.env.NODE_ENV`           | `"production"`    | `"development"`     |
+| JSX | `jsx` | `jsxDEV` |
+| `.env` 文件（[`--env`](#env)） | `.env.production` | `.env.development` |
+| `"development"` 导出条件 | 关闭 | 开启，`--aot` 除外 |
+
+- 设置 `NODE_ENV` 或传入 `--watch` 均不会切换模式。要内联 `.env.test` 等其他文件，请传入 `--env-file`。
+- 未指定模式时，若通过 [`define`](#define) 将 `process.env.NODE_ENV` 设为 `"development"`，会启动开发构建。设为 `"staging"` 等其他值只会替换该表达式。
+- 两种模式下，[`minify`](#minify) 和 [`sourcemap`](#sourcemap) 默认都关闭，需要手动开启。
+- Bundle 运行时，[`external`](#external) 指定的包会读取 `NODE_ENV`。请在该环境中将它设为 `production`，确保 React 各包读取到一致的模式。
+- 向 CLI 传入 `--env=disable` 会在 bundle 中保留 `process.env.NODE_ENV` 表达式。Bun 和 Node.js 在运行时读取它，浏览器则会抛出错误。
+- 使用 `Bun.build()` 时，脚本启动时的 `NODE_ENV` 仍决定读取哪个 `.env` 文件。要读取 `.env.production`，请用 `NODE_ENV=production` 运行脚本。
 
 ### env
 
@@ -696,7 +821,6 @@ console.log("123");
       env: "ACME_PUBLIC_*",
     })
     ```
-
   </Tab>
   <Tab title="CLI">
     ```bash terminal icon="terminal"
@@ -755,17 +879,27 @@ console.log(process.env.BAZ);
 | Value        | Description                                                                                                                                                                                                                                                                                                                                                                                     |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `"none"`     | Default. No sourcemap is generated.                                                                                                                                                                                                                                                                                                                                                             |
-| `"linked"`   | A separate `*.js.map` file is created alongside each `*.js` bundle using a `//# sourceMappingURL` comment to link the two. Requires `--outdir` to be set. You can customize the base URL in this comment with `--public-path`.<br/><br/>`js<br/>// <bundled code here><br/><br/>//# sourceMappingURL=bundle.js.map<br/>`                                                                        |
+| `"linked"` | 为每个 `*.js` bundle 在旁边创建独立的 `*.js.map` 文件，通过 `//# sourceMappingURL` 注释链接两者。要求设置 `--outdir` 或 `--outfile`。可用 `--public-path` 自定义注释里的基础 URL。<br/><br/>`js<br/>// <bundled code here><br/><br/>//# sourceMappingURL=bundle.js.map<br/>` |
 | `"external"` | A separate `*.js.map` file is created alongside each `*.js` bundle without inserting a `//# sourceMappingURL` comment.<br/><br/>Generated bundles contain a debug id that can be used to associate a bundle with its corresponding sourcemap. This `debugId` is added as a comment at the bottom of the file.<br/><br/>`js<br/>// <generated bundle code><br/><br/>//# debugId=<DEBUG ID><br/>` |
 | `"inline"`   | A sourcemap is generated and appended to the end of the generated bundle as a base64 payload.<br/><br/>`js<br/>// <bundled code here><br/><br/>//# sourceMappingURL=data:application/json;base64,<encoded sourcemap here><br/>`                                                                                                                                                                 |
 
 关联的 `*.js.map` sourcemap 是一个包含等效 `debugId` 属性的 JSON 文件。
 
+CSS bundle 会生成 `*.css.map` 源映射，将各条规则映射到源文件。
+
+### inputSourcemaps
+
+读取每个打包文件的 `sourceMappingURL` 注释，使生成的源映射指向原始源码。CLI 标志为 `--input-sourcemaps`。读取源映射会延长构建时间，所以此选项默认关闭。
+
+Bun 读取 `data:` URL 和同一个包或项目中的本地文件。对于插件返回的代码，Bun 只识别 `data:` URL。若包的源映射缺少任一源文件，或源映射远大于文件本身，就会忽略它。对于位于工作目录外部的文件，Bun 只在该文件所属的包或目录中读取缺少的源码。若仍找不到某个文件，或该目录包含工作目录，则会忽略源映射。无效源映射不会使构建失败。开发服务器、`--compile` 和 `--dts` 均不读取这些注释，也不生成 CSS 源映射。
+
+<a id="minify" />
+
 ### 压缩
 
 是否启用代码压缩，默认 `false`。
 
-启用所有压缩选项：
+要压缩空白、标识符和语法：
 
 <Tabs>
   <Tab title="JavaScript">
@@ -807,6 +941,10 @@ console.log(process.env.BAZ);
   </Tab>
 </Tabs>
 
+`restructure: true`（`--minify-restructure`）还会重写分支、循环和调用。它会改变 `fn.toString()` 的返回值，因此 `minify: true` 不会开启该选项。参见[重构代码](/bundler/minifier#restructuring)。
+
+<a id="external" />
+
 ### 外部依赖
 
 外部依赖列表，默认空数组 `[]`。
@@ -828,7 +966,7 @@ console.log(process.env.BAZ);
   </Tab>
 </Tabs>
 
-An external import is not included in the final bundle. Instead, the bundler leaves the import statement as-is, to be resolved at runtime.
+外部导入会原样保留在最终 bundle 中，由运行时解析。使用 `target: "browser"` 时，不会为外部 Node.js 内置模块添加 polyfill。请列出代码所用的每种拼写，例如 `"path"` 和 `"node:path"`。
 
 示例入口：
 
@@ -891,9 +1029,11 @@ console.log(_.upperCase(value));
   </Tab>
 </Tabs>
 
+<a id="packages" />
+
 ### 包
 
-控制是否将包依赖项包含在构建包中。可能的值：`bundle`（默认）、`external`。Bun 将导入路径不以 `.`, `..` 或 `/` 开头的任何导入视为包。
+控制是否将包依赖纳入 bundle。可选值为 `bundle`（默认）或 `external`。Bun 将路径不以 `.`、`..` 或 `/` 开头的导入视为包导入，除非 `tsconfig.json` 中的 `paths` 将其映射到文件。
 
 <Tabs>
   <Tab title="JavaScript">
@@ -910,6 +1050,12 @@ console.log(_.upperCase(value));
     ```
   </Tab>
 </Tabs>
+
+### preserveSymlinks
+
+打包器默认跟随符号链接查找文件的真实路径，再从该处解析文件的导入。使用 `preserveSymlinks: true`（`--preserve-symlinks`）时，会像 [Node.js 对应标志](https://nodejs.org/api/cli.html#--preserve-symlinks)一样从链接所在位置解析。经两个链接到达的同一文件会打包两次。链接目录仍使用真实路径对应的 `tsconfig.json`。
+
+<a id="naming" />
 
 ### 命名
 
@@ -964,9 +1110,9 @@ The `naming` field customizes the names and locations of the generated files. It
 举例：
 
 | 示例文件            | `[name]` | `[ext]` | `[hash]`   | `[dir]`          |
-| ------------------- | -------- | ------- | ---------- | ---------------- |
+| ------------------- | -------- | ------- | ---------- | ------------------- |
 | `./index.tsx`       | `index`  | `js`    | `a1b2c3d4` | `""`（空字符串） |
-| `./nested/entry.ts` | `entry`  | `js`    | `c3d4e5f6` | `"nested"`       |
+| `./nested/entry.ts` | `entry`  | `js`    | `c3d4e5f6` | `"nested"`          |
 
 组合这些标记以创建模板字符串。例如，要在生成的捆绑文件名中包含哈希值：
 
@@ -1024,6 +1170,8 @@ When you provide a string for the `naming` field, Bun uses it only for bundles t
   </Tab>
 </Tabs>
 
+<a id="root" />
+
 ### 根目录
 
 项目根目录。
@@ -1047,7 +1195,7 @@ When you provide a string for the `naming` field, Bun uses it only for bundles t
 
 If unspecified, Bun uses the first common ancestor of all entrypoint files as the root. Consider the following file structure:
 
-```text title="文件系统" icon="folder-tree"
+```text title="file system" icon="folder-tree"
 .
 └── pages
   └── index.tsx
@@ -1074,7 +1222,7 @@ If unspecified, Bun uses the first common ancestor of all entrypoint files as th
 
 结果：
 
-```text title="文件系统" icon="folder-tree"
+```text title="file system" icon="folder-tree"
 .
 └── pages
   └── index.tsx
@@ -1169,9 +1317,17 @@ console.log(logo);
 var logo = "https://cdn.example.com/logo-a7305bdef.svg";
 ```
 
+<a id="define" />
+
 ### 定义
 
-A map of global identifiers to be replaced at build time. Keys of this object are identifiers or dotted property paths such as `process.env.NODE_ENV`, and values are JSON strings, identifiers, or property paths that are inlined.
+构建时替换全局标识符的映射。对象的键为标识符或属性路径，例如 `process.env.NODE_ENV` 或 `process.env["MY-VAR"]`。值可以是 JSON 字符串、BigInt、标识符或属性路径。路径可从 `this` 或 `import.meta` 开始。
+
+- 键 `a.b` 也匹配 `a["b"]` 和 `a?.b`。键 `this` 只匹配顶层 `this`。
+- Bun 如同在键的位置写入标识符来解析它，因此它可以指向导入项或局部变量。
+- Bun 原样输出 `a.b` 等路径，建议使用全局对象作为路径起点。只有 Bun 未重命名或移除 `a` 变量时，路径才能指向该变量。
+- 对于含保留字的路径，例如 `example.in` 或 `ns.default`，Bun 会将其作为字符串读取，除非路径以 `this` 或 `import.meta` 开头。
+- Bun 仅用标识符或路径替换赋值目标。
 
 <Tabs>
   <Tab title="JavaScript">
@@ -1192,6 +1348,8 @@ A map of global identifiers to be replaced at build time. Keys of this object ar
     ```
   </Tab>
 </Tabs>
+
+<a id="loader" />
 
 ### 加载器
 
@@ -1216,6 +1374,8 @@ A map of global identifiers to be replaced at build time. Keys of this object ar
     ```
   </Tab>
 </Tabs>
+
+<a id="banner" />
 
 ### 横幅
 
@@ -1259,9 +1419,48 @@ A map of global identifiers to be replaced at build time. Keys of this object ar
   </Tab>
 </Tabs>
 
+### legalComments
+
+指定 JavaScript 和 CSS 中许可注释的位置。这类注释以 `//!` 或 `/*!` 开头，或包含 `@license` 或 `@preserve`。
+
+<Tabs>
+  <Tab title="JavaScript">
+    ```ts title="build.ts" icon="/icons/typescript.svg"
+    await Bun.build({
+      entrypoints: ['./index.tsx'],
+      outdir: './out',
+      legalComments: 'linked',
+    })
+    ```
+  </Tab>
+  <Tab title="CLI">
+    ```bash terminal icon="terminal"
+    bun build ./index.tsx --outdir ./out --legal-comments=linked
+    ```
+  </Tab>
+</Tabs>
+
+| Value        | Description                                                      |
+| ------------ | ---------------------------------------------------------------- |
+| `"none"` | 移除。 |
+| `"inline"` | 保留在原位置。 |
+| `"eof"` | 去重并移到文件末尾。 |
+| `"linked"` | 移到 `*.LEGAL.txt` 文件中，并用注释引用。 |
+| `"external"` | 移到 `*.LEGAL.txt` 文件中。 |
+
+默认原地保留 `//!` 和 `/*!` 注释（CSS 仅保留文件顶部的此类注释），移除其余许可注释。
+
+### lineLimit
+
+行达到指定字节数后尽快换行，以便兼容难以处理长行的工具。实际行长度仍可能更长。CLI 标志为 `--line-limit`。
+
+### absPaths
+
+指定哪些位置使用绝对路径。`"code"` 用于生成代码中的文件名，`"metafile"` 用于元数据文件中的输入和输出。CLI 标志为 `--abs-paths=code,metafile`。`--aot` 不支持 `"metafile"`。
+
 ### drop
 
-Removes function calls from a bundle. For example, `--drop=console` removes all calls to `console.log`. Bun also removes the arguments to dropped calls, even if they have side effects. Dropping `debugger` removes all `debugger` statements.
+从 bundle 中移除函数调用。例如 `--drop=console` 移除所有对 `console.log` 的调用。被移除调用的参数也会删除，包括有副作用的参数。`console.log.bind(console)` 会变成空操作函数。移除 `debugger` 则会删除所有的 `debugger` 语句。
 
 <Tabs>
   <Tab title="JavaScript">
@@ -1279,6 +1478,137 @@ Removes function calls from a bundle. For example, `--drop=console` removes all 
     ```
   </Tab>
 </Tabs>
+
+### dropLabels
+
+移除所有带以下标签之一的语句。仅被这些语句使用的代码可经 tree-shaking 移除。
+
+```ts title="index.ts" icon="/icons/typescript.svg"
+DEV: checkInvariants(); // removed
+```
+
+<Tabs>
+  <Tab title="JavaScript">
+    ```ts title="build.ts" icon="/icons/typescript.svg"
+    await Bun.build({
+      entrypoints: ["./index.ts"],
+      outdir: "./out",
+      dropLabels: ["DEV", "TEST"],
+    });
+    ```
+  </Tab>
+  <Tab title="CLI">
+    ```bash terminal icon="terminal"
+    bun build ./index.ts --outdir ./out --drop-labels=DEV,TEST
+    ```
+  </Tab>
+</Tabs>
+
+### check
+
+Bun 在写入输出前对入口和它们导入的全部内容进行类型检查。类型错误与其他构建错误一样会使构建失败。参见 [`bun check`](/runtime/check#bun-build)。
+
+<Tabs>
+  <Tab title="JavaScript">
+    ```ts title="build.ts" icon="/icons/typescript.svg"
+    await Bun.build({
+      entrypoints: ['./index.tsx'],
+      outdir: './out',
+      check: true,
+    })
+    ```
+  </Tab>
+  <Tab title="CLI">
+    ```bash terminal icon="terminal"
+    bun build ./index.tsx --outdir ./out --check
+    ```
+  </Tab>
+</Tabs>
+
+项目可以在 `tsconfig.json` 中列出[内容映射器](/runtime/check#vue-svelte-astro-and-other-file-types)。它们是 `node_modules` 里的程序，可为检查将 `.vue` 等文件转换为 TypeScript。类型检查仅在得到显式允许后运行它们。
+
+<Tabs>
+  <Tab title="JavaScript">
+    ```ts title="build.ts" icon="/icons/typescript.svg"
+    await Bun.build({
+      entrypoints: ['./index.tsx'],
+      outdir: './out',
+      check: { runExternalCode: true },
+    })
+    ```
+  </Tab>
+  <Tab title="CLI">
+    ```bash terminal icon="terminal"
+    bun build ./index.tsx --outdir ./out --check --runExternalCode
+    ```
+  </Tab>
+</Tabs>
+
+### dts
+
+不运行 `tsc`，直接在库的 JavaScript 文件旁生成类型。与 [`check`](#check) 一样，Bun 先对入口及其导入的全部内容做类型检查。类型错误会使构建失败。
+
+<Tabs>
+  <Tab title="JavaScript">
+    ```ts title="build.ts" icon="/icons/typescript.svg"
+    await Bun.build({
+      entrypoints: ['./src/index.ts'],
+      outdir: './dist',
+      dts: true,
+    })
+    ```
+  </Tab>
+  <Tab title="CLI">
+    ```bash terminal icon="terminal"
+    bun build ./src/index.ts --outdir ./dist --dts
+    ```
+  </Tab>
+</Tabs>
+
+```txt
+  index.js       135 bytes  (entry point)
+  index.d.ts     123 bytes  (declaration)
+  index.aot.ts   232 bytes  (aot source)
+```
+
+| 文件 | 内容 | 数量 | 读取方 |
+| -------------- | -------------------------------------------------- | ------------------------ | ------------------------------ |
+| `index.js` | Bundle | 每个入口一个 | 所有运行时和打包器 |
+| `index.d.ts` | 源文件各导出的类型 | 每个源文件一个 | 编辑器、`tsc`、`bun check` |
+| `index.aot.ts` | 补回源码类型的 `index.js` | 每个入口一个 | [`bun compile`](/compiler/aot) |
+
+<Warning>`.aot.ts` 文件为实验性功能。</Warning>
+
+Bun 将入口的 `.d.ts` 写在其 bundle 旁。其他 `.d.ts` 文件按其源文件相对于 [`root`](#root) 的位置写入。声明文件互相导入时，Bun 按 Node.js 所需格式写入文件名，例如将 `"./area"` 改成 `"./area.js"`。所有 `moduleResolution` 设置下，TypeScript 都能据此找到 `area.d.ts`。
+
+Bun 复制类型中引用的手写 `.d.ts` 文件。类型需要这些文件时会一并添加：
+
+| 文件 | 内容 |
+| ----------------------------- | -------------------------------------------------------------------------------------------------- |
+| `data.json.d.cts` | `data.json` 的类型 |
+| `_.svg.d.ts` | `declare module "*.svg"` 声明中的类型 |
+| `env.globals.d.ts` | `env.d.ts` 中的全局类型 |
+| `_node_modules/` | 打包的包的类型 |
+| `_.._/` | `root` 之外的文件的类型 |
+| `index-2.d.ts`、`index.d.cts` | 与 bundle 不匹配时，保留入口的类型。`index.d.ts` 重新导出匹配的类型。 |
+
+将 `package.json` 中的 `"types"` 指向 `index.d.ts`，并将 `"exports"` 的 `"aot"` 条件指向 `index.aot.ts`。参见[发布库](/compiler/libraries)。[`bun build --library`](/compiler/libraries) 会运行相同的构建并一并写入 `package.json`。
+
+- **CLI 需要 `--outdir`。** 未指定 `outdir` 时，`Bun.build()` 不写文件，经 `outputs` 返回文件，其类型为 `kind: "declaration"` 或 `kind: "aot-source"`。
+- **将 `outdir` 加入 `tsconfig.json` 的 `exclude`。** 否则 `bun check` 和 `tsc` 会两次读取你发布的全局类型。
+- **`dts` 无法与 `compile` 搭配。**
+- **无类型的导入会原样保留，** 与 `tsc` 相同，在使用端的类型为 `any`。如果 Bun 打包了这段代码，但它未列入 `dependencies`，会发出警告。若要接受此情况，可在导入上方加上 `/** @ts-ignore */`。
+- **JavaScript 入口仅生成 `.d.ts` 文件。** Bun 会复制你编写的声明文件，可以与入口相邻，或由 `package.json` 中的 `"types"` 指定。若没有声明文件，则从代码和 JSDoc 注释中推断。
+- **JSON、TOML、YAML 或 XML 的入口会得到该值的类型。** 要自行编写 `data.yaml` 的类型，可写入 `data.d.yaml.ts` 或 `data.yaml.d.ts`。TOML 中的日期类型为 `{}`。使用 `--no-bundle` 时不为这些入口生成类型。
+- **部分选项会跳过 `index.aot.ts`。** 启用 `--minify-identifiers`（`--minify` 包含此项）、`--no-bundle`、`--sourcemap=inline`，或设置非 `esm` 的 `--format` 时，Bun 仍会写入 `.d.ts` 文件并为其余文件发出警告。
+
+```txt
+warn: the .aot.ts files that --aot compiles a package from are left out: they do not support --minify-identifiers yet
+```
+
+- **生成的 bundle 与未启用 `dts` 的结果有差异。** `const` 会保留为 `const`，死代码仍会删除，而 `--minify-syntax` 会跳过部分重写，让 `index.aot.ts` 能像源文件一样通过类型检查。
+
+<a id="features" />
 
 ### 功能
 
@@ -1317,16 +1647,16 @@ if (feature("DEBUG")) {
 
 Bun replaces the `feature()` function with `true` or `false` at bundle time. When minification is also enabled, Bun eliminates the unreachable code:
 
-```ts title="输入" icon="/icons/typescript.svg"
+```ts title="Input" icon="/icons/typescript.svg"
 import { feature } from "bun:bundle";
 const mode = feature("PREMIUM") ? "premium" : "free";
 ```
 
-```js title="输出（启用 --feature PREMIUM --minify）" icon="/icons/javascript.svg"
+```js title="Output (with --feature PREMIUM --minify)" icon="/icons/javascript.svg"
 var mode = "premium";
 ```
 
-```js title="输出（不启用 --feature PREMIUM，启用 --minify）" icon="/icons/javascript.svg"
+```js title="Output (without --feature PREMIUM, with --minify)" icon="/icons/javascript.svg"
 var mode = "free";
 ```
 
@@ -1382,9 +1712,7 @@ The bundler always loads `export *` re-exports (it never defers them) to avoid c
 
 ### Re-exported namespaces
 
-Property reads on an import that turns out to be a module namespace are linked straight to the export they name, the same as a named import. This covers namespaces reached indirectly:
-
-Each of these shapes of `lib.ts` qualifies:
+若导入项实际是模块命名空间，其属性读取会直接绑定到指定的导出，与具名导入相同。间接访问的命名空间也适用。下列 `lib.ts` 形式均符合条件：
 
 ```ts icon="/icons/typescript.svg"
 // import { z } from "./lib";  z.object()
@@ -1409,15 +1737,23 @@ export function object() {}
 export * as default from "./lib";
 ```
 
-In each case the member access compiles to a direct reference to `object`, the `exports` object for `./external` is not created unless something else uses the namespace as a value (`Object.keys(z)`, `{ ...z }`, passing `z` around), and the exports you don't touch are tree-shaken. One level is resolved (`ns.a.b` binds `a`). Calling a function this way passes `undefined` as `this`, as with `import * as ns; ns.fn()`.
+在每种情形下，`z.object()` 都会编译为对 `object` 的直接引用，未使用的导出会通过 tree-shaking 删除。只有将 `z` 作为值使用时，Bun 才为 `./external` 创建命名空间对象，例如 `Object.keys(z)`、`{ ...z }` 或传递 `z`。绑定只解析一层，例如 `ns.a.b` 绑定 `a`。经命名空间调用时，`this` 为 `undefined`，与 `import * as ns; ns.fn()` 相同。
 
 Assignments (`z.x = 1`), optional chains, and non-literal computed keys (`z[key]`) are left as property accesses; `z["object"]` is treated like `z.object`. `export default someImport` is followed only when it ends at a namespace; a default that snapshots a `let` export keeps snapshot semantics.
 
-The same applies to the default import of a CommonJS module whose `exports.x = ...` assignments the bundler lifted to ES module exports, such as `react` and `scheduler`. The default import of a CommonJS module is its `module.exports`, which is that module's namespace, so `import React from "react"; React.useState()` compiles to a direct call of the lifted `useState` binding. This holds while every use of `React` reads, calls or assigns one of its properties: `React.useState`, `React[key]`, `const { useState } = React`. A write, `React.useLayoutEffect = React.useEffect`, goes through a namespace object whose setters assign the lifted binding, so every importer sees the new value, the same as a write to `module.exports`. Code that holds `React` itself as a value (`fn(React)`, `Object.keys(React)`, `const R = React`, a re-export) or deletes one of its properties can change the object in ways a namespace object cannot pass on to the lifted bindings (`Object.defineProperty`, `delete`, `Object.freeze`). The module then keeps its CommonJS wrapper and the default import is the real `module.exports` object. This rule looks at `import React from` only. `ns.default` on `import * as ns`, the `default` of an `import()` and the `this` of a call like `React.fn()` are still the namespace object of a module that stays lifted. `React.default`, and `ns.default` on `import * as ns`, is the lifted `default` export when the module has one, and otherwise the namespace itself, as `module.exports` is in Node. A module that sets both `exports.__esModule` and `exports.default` keeps its CommonJS wrapper when the importer is not an ES module by type (`.mjs`, `.mts`, or `"type": "module"`), because the default import then depends on that flag at run time. An `import()` of a module that does not set both resolves to that same namespace object as `default`, with or without code splitting.
+对于有 `exports.x = ...` 赋值且已被打包器提升成 ES 模块导出的 CommonJS 模块（如 `react` 和 `scheduler`），其默认导入也适用。只要 `React` 的所有用法都在读取、调用或赋值某个属性，`import React from "react"; React.useState()` 就会编译为直接调用 `useState`。例如 `React.useState`、`React[key]`、`const { useState } = React`。
+
+调用 `React.fn()` 会将 `React` 作为 `this`，和通过 `module.exports` 调用时一样。`React.useLayoutEffect = React.useEffect` 等写入也会和直接写入 `module.exports` 一样影响全部导入者。
+
+若代码将 `React` 本身作为值使用（`fn(React)`、`Object.keys(React)`、`const R = React` 或再导出），或者删除它的属性，模块会保留 CommonJS 包装器，默认导入采用真实的 `module.exports` 对象。若模块同时设置 `exports.__esModule` 和 `exports.default`，也会保留包装器，除非导入方的类型为 ES 模块（`.mjs`、`.mts` 或 `"type": "module"`），因为这类导入方在运行时要根据标记判定默认导入。
 
 ### deprecatedNamespaceObjectSetters
 
-Default `true`. When a namespace object does have to be created, each property currently gets a getter and a setter; the setter accepts `ns.foo = value` without throwing (reads still return the module's binding). Set this to `false` to emit getter-only namespace objects, which is what a future Bun release will do unconditionally. The namespace of a lifted CommonJS module is not affected: it stands in for `module.exports`, so its setters assign the lifted bindings either way.
+默认 `false`。当 Bun 必须创建命名空间对象时，各属性只有 getter，在严格模式下执行 `ns.foo = value` 会抛出 `TypeError`，与未打包 ES 模块的命名空间对象一致。
+
+设为 `true` 时会为各属性也提供 setter，与 Bun 1.5 之前的行为一致。setter 接受 `ns.foo = value` 而不会抛出错误，读取仍返回模块的绑定。未来版本将删除此选项。
+
+提升后的 CommonJS 模块命名空间不受影响。它代替 `module.exports`，因此无论采用何种设置，setter 都会更新提升后的绑定。
 
 <Tabs>
   <Tab title="JavaScript">
@@ -1425,13 +1761,13 @@ Default `true`. When a namespace object does have to be created, each property c
     await Bun.build({
       entrypoints: ['./index.tsx'],
       outdir: './out',
-      deprecatedNamespaceObjectSetters: false,
+      deprecatedNamespaceObjectSetters: true,
     })
     ```
   </Tab>
   <Tab title="CLI">
     ```bash terminal icon="terminal"
-    bun build ./index.tsx --outdir ./out --no-deprecated-namespace-object-setters
+    bun build ./index.tsx --outdir ./out --deprecated-namespace-object-setters
     ```
   </Tab>
 </Tabs>
@@ -1478,6 +1814,8 @@ Default `true`. When a namespace object does have to be created, each property c
   </Tab>
 </Tabs>
 
+<a id="markdown-metafile" />
+
 #### Markdown 元数据文件
 
 使用 `--metafile-md` 生成一个 Markdown 元数据文件，它对 LLM 友好，并且在终端中可读：
@@ -1491,6 +1829,8 @@ You can use both `--metafile` and `--metafile-md` together:
 ```bash terminal icon="terminal"
 bun build ./src/index.ts --outdir ./dist --metafile=./dist/meta.json --metafile-md=./dist/meta.md
 ```
+
+<a id="metafile-option-formats" />
 
 #### `metafile` 选项格式
 
@@ -1554,6 +1894,8 @@ interface BuildMetafile {
 }
 ```
 
+<a id="outputs" />
+
 ## 输出
 
 `Bun.build` 返回一个 `Promise<BuildOutput>`，定义如下：
@@ -1562,12 +1904,12 @@ interface BuildMetafile {
 interface BuildOutput {
   outputs: BuildArtifact[];
   success: boolean;
-  logs: Array<object>; // 详见文档
-  metafile?: BuildMetafile; // 仅当 metafile: true 时存在
+  logs: Array<object>; // see docs for details
+  metafile?: BuildMetafile; // only when metafile: true
 }
 
 interface BuildArtifact extends Blob {
-  kind: "entry-point" | "chunk" | "asset" | "sourcemap" | "bytecode";
+  kind: "entry-point" | "chunk" | "asset" | "sourcemap" | "bytecode" | "declaration" | "aot-source";
   path: string;
   loader: Loader;
   hash: string | null;
@@ -1578,9 +1920,7 @@ interface BuildArtifact extends Blob {
 `outputs` 数组包含构建生成的所有文件。每个 artifact 都实现了 Blob 接口。
 
 ```ts title="build.ts" icon="/icons/typescript.svg"
-const build = await Bun.build({
-  /* */
-});
+const build = await Bun.build({/* */});
 
 for (const output of build.outputs) {
   await output.arrayBuffer(); // => ArrayBuffer
@@ -1602,13 +1942,11 @@ for (const output of build.outputs) {
 `BuildArtifact` 对象可以直接传给 `new Response()`。
 
 ```ts title="build.ts" icon="/icons/typescript.svg"
-const build = await Bun.build({
-  /* */
-});
+const build = await Bun.build({/* */});
 
 const artifact = build.outputs[0];
 
-// 会自动设置 Content-Type 头
+// Content-Type header is automatically set
 return new Response(artifact);
 ```
 
@@ -1618,15 +1956,13 @@ The Bun runtime pretty-prints `BuildArtifact` objects to help with debugging.
 
 ```ts build.ts icon="/icons/typescript.svg"
 // build.ts
-const build = await Bun.build({
-  /* */
-});
+const build = await Bun.build({/* */});
 
 const artifact = build.outputs[0];
 console.log(artifact);
 ```
 
-```bash Shell 输出
+```bash Shell output
 bun run build.ts
 
 BuildArtifact (entry-point) {
@@ -1651,6 +1987,8 @@ BuildArtifact (entry-point) {
 ```
 
 </CodeGroup>
+
+<a id="bytecode" />
 
 ## 字节码
 
@@ -1696,6 +2034,8 @@ The `bytecodeDepth: number` option (a non-negative integer) limits how many leve
   </Tab>
 </Tabs>
 
+<a id="executables" />
+
 ## 可执行文件
 
 Bun 支持将 JavaScript/TypeScript 入口“编译”为独立可执行文件，其中包含 Bun 二进制文件。
@@ -1705,7 +2045,9 @@ bun build ./cli.tsx --outfile mycli --compile
 ./mycli
 ```
 
-请参阅[独立可执行文件](/bundler/executables)。
+参见[独立可执行文件](/compiler/executables)。
+
+<a id="logs-and-errors" />
 
 ## 日志和错误
 
@@ -1767,33 +2109,36 @@ if (result.logs.length > 0) {
 }
 ```
 
+<a id="reference" />
+
 ## 参考
 
-```ts TypeScript 定义 icon="/icons/typescript.svg" expandable
+```ts Typescript Definitions icon="/icons/typescript.svg" expandable
 interface Bun {
   build(options: BuildOptions): Promise<BuildOutput>;
 }
 
 interface BuildConfig {
-  entrypoints: string[]; // 入口文件数组
-  outdir?: string; // 输出目录
-  target?: Target; // 默认 "browser"
+  entrypoints: string[]; // list of file path
+  outdir?: string; // output directory
+  target?: Target; // default: "browser"
+  cssTarget?: string | string[]; // the oldest browsers to compile CSS for
   /**
-   * 输出模块格式，顶层 await 仅支持 "esm"
+   * Output module format. Top-level await is only supported for `"esm"`.
    *
-   * 可选:
-   * - "esm"
-   * - "cjs" (**实验性**)
-   * - "iife" (**实验性**)
+   * Can be:
+   * - `"esm"`
+   * - `"cjs"` (**experimental**)
+   * - `"iife"` (**experimental**)
    *
    * @default "esm"
    */
   format?: "esm" | "cjs" | "iife";
   /**
-   * JSX 配置对象，控制 JSX 转换行为
+   * JSX configuration object for controlling JSX transform behavior
    */
   jsx?: {
-    runtime?: "automatic" | "classic";
+    runtime?: "automatic" | "classic" | "preserve";
     importSource?: string;
     factory?: string;
     fragment?: string;
@@ -1818,52 +2163,68 @@ interface BuildConfig {
   publicPath?: string;
   define?: Record<string, string>;
   loader?: { [k in string]: Loader };
-  sourcemap?: "none" | "linked" | "inline" | "external" | boolean; // 默认 "none"，true 相当于 "inline"
+  sourcemap?: "none" | "linked" | "inline" | "external" | boolean; // default: "none", true -> "inline"
+  inputSourcemaps?: boolean; // default: false
   /**
-   * package.json 的 `exports` 条件，用于解析导入
+   * package.json `exports` conditions used when resolving imports
    *
-   * 等同于 CLI 中 `--conditions` 参数
+   * Equivalent to `--conditions` in `bun build` or `bun run`.
    *
    * https://nodejs.org/api/packages.html#exports
    */
   conditions?: Array<string> | string;
 
   /**
-   * 打包时环境变量处理方式
+   * Controls how environment variables are handled during bundling.
    *
-   * 可选:
-   * - "inline": 将 `process.env.FOO` 替换为实际值字符串字面量
-   * - "disable": 禁用环境变量注入
-   * - 以 "*" 结尾的字符串: 内联匹配前缀的环境变量，如 "MY_PUBLIC_*"
+   * Can be one of:
+   * - `"inline"`: Injects environment variables into the bundled output by converting `process.env.FOO`
+   *   references to string literals containing the actual environment variable values
+   * - `"disable"`: Disables environment variable injection entirely
+   * - A string ending in `*`: Inlines environment variables that match the given prefix.
+   *   For example, `"MY_PUBLIC_*"` will only include env vars starting with "MY_PUBLIC_"
    */
   env?: "inline" | "disable" | `${string}*`;
+  development?: boolean; // default false
   minify?:
     | boolean
     | {
         whitespace?: boolean;
         syntax?: boolean;
         identifiers?: boolean;
+        restructure?: boolean;
       };
   /**
-   * 忽略无用代码消除相关注释和 package.json 中 "sideEffects" 设置，仅作为库注释错误的临时解决方案
+   * Ignore dead code elimination/tree-shaking annotations such as @__PURE__ and package.json
+   * "sideEffects" fields. This should only be used as a temporary workaround for incorrect
+   * annotations in libraries.
    */
   ignoreDCEAnnotations?: boolean;
+  /** Use the path of a symlink instead of the real path of its target. */
+  preserveSymlinks?: boolean;
   /**
-   * 即使 minify.whitespace 为 true，也强制保留 @__PURE__ 注释
+   * Force emitting @__PURE__ annotations even if minify.whitespace is true.
    */
   emitDCEAnnotations?: boolean;
   /**
-   * Emit a setter per property on bundled module namespace objects (default).
-   * @deprecated set to `false` for getter-only namespace objects; this becomes
-   * the only behavior in a future release.
+   * Emit a setter per property on bundled module namespace objects.
+   * @deprecated namespace objects are getter-only by default, and this option
+   * will be removed in a future release.
+   * @default false
    */
   deprecatedNamespaceObjectSetters?: boolean;
 
   /**
-   * 生成字节码，可显著减少冷启动时间，但会增加体积和内存占用。
+   * Generate bytecode for the output. This can dramatically improve cold
+   * start times, but will make the final output larger and slightly increase
+   * memory usage.
    *
-   * 仅支持 CommonJS (`format: "cjs"`)，必须配合 `target: "bun"` 使用
+   * - CommonJS: works with or without `compile: true`
+   * - ESM: requires `compile: true`
    *
+   * Without an explicit `format`, defaults to CommonJS.
+   *
+   * Must be `target: "bun"`
    * @default false
    */
   bytecode?: boolean;
@@ -1889,28 +2250,66 @@ interface BuildConfig {
    */
   banner?: string;
   /**
-   * 添加代码底部内容，如版权注释
+   * Add a footer to the bundled code such as a comment block like
+   *
+   * `// made with bun!`
    */
   footer?: string;
+  absPaths?: Array<"code" | "log" | "metafile">;
+  lineLimit?: number;
+  legalComments?: "none" | "inline" | "eof" | "linked" | "external";
+  allowOverwrite?: boolean;
 
   /**
-   * 移除匹配的函数调用
+   * Drop function calls to matching property accesses.
    */
   drop?: string[];
 
   /**
-   * - true 时构建失败时拒绝并抛出 AggregateError；
-   * - false 时返回 `{success: false}` 的 BuildOutput
+   * Remove every labeled statement that has one of these labels.
+   */
+  dropLabels?: string[];
+
+  /**
+   * - When set to `true`, the returned promise rejects with an AggregateError when a build failure happens.
+   * - When set to `false`, returns a {@link BuildOutput} with `{success: false}`
    *
    * @default true
    */
   throw?: boolean;
 
   /**
-   * 指定自定义 tsconfig.json 路径，用于路径解析
-   * 等同于 CLI 的 `--tsconfig-override`
+   * Type check the entry points and everything they import before writing any output.
+   * A type error fails the build like any other build error.
+   * Equivalent to `--check` in the CLI.
+   *
+   * `runExternalCode` also runs the content mappers that tsconfig.json lists.
+   * Equivalent to `--check --runExternalCode` in the CLI.
+   *
+   * @default false
+   */
+  check?: boolean | { runExternalCode?: boolean };
+
+  /**
+   * Write a declaration file (`.d.ts`) for each source file, and each JavaScript
+   * output file once more with its types kept (`.aot.ts`), for `bun compile`.
+   * Implies `check`. Equivalent to `--dts` in the CLI.
+   *
+   * @default false
+   */
+  dts?: boolean;
+
+  /**
+   * Custom tsconfig.json file path to use for path resolution.
+   * Equivalent to `--tsconfig-override` in the CLI.
    */
   tsconfig?: string;
+
+  /**
+   * Like `tsconfig`, but the contents of the file instead of its path.
+   * Equivalent to `--tsconfig-raw` in the CLI.
+   */
+  tsconfigRaw?: string | TSConfig;
 
   outdir?: string;
 }
@@ -1925,7 +2324,7 @@ interface BuildArtifact extends Blob {
   path: string;
   loader: Loader;
   hash: string | null;
-  kind: "entry-point" | "chunk" | "asset" | "sourcemap" | "bytecode";
+  kind: "entry-point" | "chunk" | "asset" | "sourcemap" | "bytecode" | "declaration" | "aot-source";
   sourcemap: BuildArtifact | null;
 }
 
@@ -1940,6 +2339,13 @@ type Loader =
   | "toml"
   | "yaml"
   | "text"
+  | "base64"
+  | "dataurl"
+  | "binary"
+  | "empty"
+  | "copy"
+  | "local-css"
+  | "global-css"
   | "file"
   | "napi"
   | "wasm"

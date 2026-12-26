@@ -12,17 +12,16 @@ import homepage from "./index.html";
 
 const server = serve({
   routes: {
-    // ** HTML 导入 **
-    // 将 index.html 打包并路由到 "/"
-    // 这使用 HTMLRewriter 扫描 HTML 中的 `<script>` 和 `<link>` 标签，
-    // 对它们运行 Bun 的 JavaScript 和 CSS 打包器，
-    // 转译任何 TypeScript、JSX 和 TSX，
-    // 使用 Bun 的 CSS 解析器降低 CSS 级别并提供结果。
+    // ** HTML imports **
+    // Bundle & route index.html to "/". This uses HTMLRewriter to scan
+    // the HTML for `<script>` and `<link>` tags, runs Bun's JavaScript
+    // & CSS bundler on them, transpiles any TypeScript, JSX, and TSX,
+    // downlevels CSS with Bun's CSS parser and serves the result.
     "/": homepage,
-    // 将 dashboard.html 打包并路由到 "/dashboard"
+    // Bundle & route dashboard.html to "/dashboard"
     "/dashboard": dashboard,
 
-    // ** API 端点 **（需要 Bun v1.2.3+）
+    // ** API endpoints ** (Bun v1.2.3+ required)
     "/api/users": {
       async GET(req) {
         const users = await sql`SELECT * FROM users`;
@@ -40,21 +39,21 @@ const server = serve({
       return Response.json(user);
     },
   },
-
-  // 启用开发模式以获得：
-  // - 详细的错误信息
-  // - 热重载（需要 Bun v1.2.3+）
-  development: true,
 });
 
 console.log(`Listening on ${server.url}`);
 ```
 
 ```bash terminal icon="terminal"
-bun run app.ts
+bun --hot app.ts # development: detailed error messages and hot reloading
+bun app.ts       # production
 ```
 
+<a id="html-routes" />
+
 ## HTML 路由
+
+<a id="html-imports-as-routes" />
 
 ### 将 HTML 导入作为路由
 
@@ -81,6 +80,8 @@ Bun.serve({
 ```
 
 当你请求 `/dashboard` 或 `/` 时，Bun 会自动打包 HTML 文件中的 `<script>` 和 `<link>` 标签，将它们暴露为静态路由并提供结果。
+
+<a id="html-processing-example" />
 
 ### HTML 处理示例
 
@@ -117,6 +118,8 @@ Bun.serve({
   </body>
 </html>
 ```
+
+<a id="react-integration" />
 
 ## React 集成
 
@@ -179,9 +182,11 @@ export default function App() {
 
 </CodeGroup>
 
+<a id="development-mode" />
+
 ## 开发模式
 
-本地开发时，通过在 `Bun.serve()` 中设置 `development: true` 启用开发模式。
+在本地构建时，可运行 `bun --hot` 启用开发模式，也可在 `Bun.serve()` 中设置 `development: true`。
 
 ```ts title="src/backend.ts" icon="/icons/typescript.svg"
 import homepage from "./index.html";
@@ -201,6 +206,8 @@ Bun.serve({
 });
 ```
 
+<a id="development-mode-features" />
+
 ### 开发模式功能
 
 当 `development` 为 `true` 时，Bun：
@@ -209,6 +216,8 @@ Bun.serve({
 - 禁用代码压缩
 - 每次请求 `.html` 文件时重新打包资源
 - 启用热模块重载（除非设置 `hmr: false`）
+
+<a id="advanced-development-configuration" />
 
 ### 高级开发配置
 
@@ -235,10 +244,73 @@ Bun.serve({
 
 Bun 通过现有的 HMR WebSocket 连接发送日志。
 
+<a id="allowed-hosts" />
+
+### 允许的主机
+
+启用 HMR 时（开发模式默认开启），HTML 路由、`/_bun/*` 下的打包资源和 HMR WebSocket 只响应 `Host` 标头为 `localhost`、`*.localhost` 名称、IP 地址或传给 `Bun.serve()` 的 `hostname` 的请求。其他 `Host` 会收到 `403 Forbidden` 响应。此校验防止 DNS 重绑定访问开发服务器中的源码，包括绑定到 `127.0.0.1` 的情况。设置 `hmr: false` 时不启用开发服务器，因此不执行 `Host` 检查。
+
+若通过 mDNS 名称（`mybox.local`）、隧道（如 ngrok、Cloudflare Tunnel）或 `/etc/hosts` 中的名称访问开发服务器，请将其列入 `allowedHosts`：
+
+```ts title="src/backend.ts" icon="/icons/typescript.svg"
+import homepage from "./index.html";
+
+Bun.serve({
+  development: {
+    hmr: true,
+
+    // Hostnames without a port. Matching ignores case.
+    allowedHosts: ["mybox.local"],
+  },
+
+  routes: {
+    "/": homepage,
+  },
+});
+```
+
+值以 `.` 开头时，允许该域及其所有子域。隧道服务每次运行分配不同子域时，可以配置其受控父域：
+
+```ts title="src/backend.ts" icon="/icons/typescript.svg"
+import homepage from "./index.html";
+
+Bun.serve({
+  development: {
+    hmr: true,
+
+    // Allows ngrok-free.app and every *.ngrok-free.app name.
+    allowedHosts: [".ngrok-free.app"],
+  },
+
+  routes: {
+    "/": homepage,
+  },
+});
+```
+
+`.` 前缀会信任指定域的全部子域。只用于你或隧道提供方控制的域名。
+
+请保留 DNS 重绑定防护，并在允许列表中显式列出可访问开发服务器的主机。
+
+`bunfig.toml` 也支持此选项，用于 `bun ./index.html` 等场景。传给 `Bun.serve()` 的值优先。
+
+```toml title="bunfig.toml" icon="settings"
+[serve.static]
+allowedHosts = ["mybox.local", ".ngrok-free.app"]
+```
+
+能访问允许主机的人可以读取源码和源映射，而源映射中包含绝对文件路径。
+
+`--hot` 和 `server.reload()` 将新列表应用于后续请求，已打开的页面也会重新加载。在 `server.reload()` 中省略 `development` 会保留当前列表。
+
+隧道或代理必须原样传递 `Host` 标头。HMR WebSocket 还检查浏览器的 `Origin` 标头是否与请求的 `Host` 匹配，`allowedHosts` 不会改变这项校验。请勿由代理改写请求的主机名，以免破坏开发服务器的主机校验或导致 HMR WebSocket 连接被拒绝。服务器使用 `tls` 时也会进行该检查。
+
+<a id="development-vs-production" />
+
 ### 开发与生产
 
 | 功能            | 开发环境         | 生产环境 |
-| --------------- | ---------------- | -------- |
+| ------------------- | --------------------- | ----------- |
 | **源映射**      | ✅ 启用          | ❌ 禁用  |
 | **代码压缩**    | ❌ 禁用          | ✅ 启用  |
 | **热重载**      | ✅ 启用          | ❌ 禁用  |
@@ -246,9 +318,13 @@ Bun 通过现有的 HMR WebSocket 连接发送日志。
 | **控制台日志**  | 🖥️ 浏览器 → 终端 | ❌ 禁用  |
 | **错误详情**    | 📝 详细          | 🔒 简洁  |
 
+<a id="production-mode" />
+
 ## 生产模式
 
 热重载和 `development: true` 有助于快速迭代，但在生产环境中，你的服务器应尽可能快速，并尽量减少外部依赖。
+
+<a id="ahead-of-time-bundling-recommended" />
 
 ### 预构建打包（推荐）
 
@@ -269,11 +345,13 @@ serve({
 });
 ```
 
+<a id="runtime-bundling" />
+
 ### 运行时打包
 
-如果你不想添加构建步骤，可以在 `Bun.serve()` 中设置 `development: false`。
+如果不想增加构建步骤，可在生产模式运行服务器，这也是默认模式。
 
-使用此设置时，Bun 会：
+在生产模式下，Bun 执行以下操作：
 
 - 启用打包资源的内存缓存。Bun 会在首次请求 `.html` 文件时延迟打包资源，并将结果缓存到内存中，直到服务器重启。
 - 启用 `Cache-Control` 和 `ETag` 响应头
@@ -293,7 +371,11 @@ serve({
 });
 ```
 
+<a id="api-routes" />
+
 ## API 路由
+
+<a id="http-method-handlers" />
 
 ### HTTP 方法处理器
 
@@ -306,34 +388,37 @@ serve({
   routes: {
     "/api/users": {
       async GET(req) {
-        // 处理 GET 请求
+        // Handle GET requests
         const users = await getUsers();
         return Response.json(users);
       },
 
       async POST(req) {
-        // 处理 POST 请求
+        // Handle POST requests
         const userData = await req.json();
         const user = await createUser(userData);
         return Response.json(user, { status: 201 });
       },
 
       async PUT(req) {
-        // 处理 PUT 请求
+        // Handle PUT requests
         const userData = await req.json();
         const user = await updateUser(userData);
         return Response.json(user);
       },
 
       async DELETE(req) {
-        // 处理 DELETE 请求
-        await deleteUser(req.params.id);
+        // Handle DELETE requests
+        const { id } = await req.json();
+        await deleteUser(id);
         return new Response(null, { status: 204 });
       },
     },
   },
 });
 ```
+
+<a id="dynamic-routes" />
 
 ### 动态路由
 
@@ -342,23 +427,23 @@ serve({
 ```ts title="src/backend.ts" icon="/icons/typescript.svg"
 serve({
   routes: {
-    // 单参数
+    // Single parameter
     "/api/users/:id": async req => {
       const { id } = req.params;
       const user = await getUserById(id);
       return Response.json(user);
     },
 
-    // 多参数
+    // Multiple parameters
     "/api/users/:userId/posts/:postId": async req => {
       const { userId, postId } = req.params;
       const post = await getPostByUser(userId, postId);
       return Response.json(post);
     },
 
-    // 通配符路由
+    // Wildcard routes
     "/api/files/*": async req => {
-      const filePath = req.params["*"];
+      const filePath = new URL(req.url).pathname.slice("/api/files/".length);
       const file = await getFile(filePath);
       return new Response(file);
     },
@@ -366,29 +451,31 @@ serve({
 });
 ```
 
+<a id="request-handling" />
+
 ### 请求处理
 
 ```ts title="src/backend.ts" icon="/icons/typescript.svg"
 serve({
   routes: {
-    "/api/data": {
+    "/api/data/:id": {
       async POST(req) {
-        // 解析 JSON 请求体
+        // Parse JSON body
         const body = await req.json();
 
-        // 访问请求头
+        // Access headers
         const auth = req.headers.get("Authorization");
 
-        // 访问 URL 参数
+        // Access URL parameters
         const { id } = req.params;
 
-        // 访问查询参数
+        // Access query parameters
         const url = new URL(req.url);
         const page = url.searchParams.get("page") || "1";
 
-        // 返回响应
+        // Return response
         return Response.json({
-          message: "数据已处理",
+          message: "Data processed",
           page: parseInt(page),
           authenticated: !!auth,
         });
@@ -398,11 +485,15 @@ serve({
 });
 ```
 
+<a id="plugins" />
+
 ## 插件
 
 Bun 还支持在打包静态路由时使用打包器插件。
 
 要为 `Bun.serve` 配置插件，在 `bunfig.toml` 的 `[serve.static]` 部分添加 `plugins` 数组。
+
+<a id="tailwindcss-plugin" />
 
 ### TailwindCSS 插件
 
@@ -451,6 +542,8 @@ plugins = ["bun-plugin-tailwind"]
 </html>
 ```
 
+<a id="custom-plugins" />
+
 ### 自定义插件
 
 `plugins` 数组接受任何导出有效打包器插件对象的 JS 文件或模块（包含 `name` 和 `setup` 字段的对象）：
@@ -487,9 +580,11 @@ Bun 会延迟解析并加载每个插件，并使用它们来打包你的路由�
   这些插件可在 `Bun.build()` 的 JS API 中使用，但目前还不能在 CLI 中使用。
 </Note>
 
+<a id="inline-environment-variables" />
+
 ## 内联环境变量
 
-Bun 可以在构建时将前端 JavaScript 和 TypeScript 中的 `process.env.*` 引用替换为其值。在 `bunfig.toml` 中配置 `env` 选项：
+Bun 可在构建时用实际值替换前端 JavaScript 和 TypeScript 中的 `process.env.*` 和 `import.meta.env.*` 引用。在 `bunfig.toml` 里设置 `env` 选项：
 
 ```toml title="bunfig.toml" icon="settings"
 [serve.static]
@@ -499,18 +594,23 @@ env = "PUBLIC_*"  # 仅内联以 PUBLIC_ 开头的环境变量（推荐）
 ```
 
 <Note>
-  Bun 只会替换字面的 `process.env.FOO` 引用，不会替换 `import.meta.env` 或 `const env =
-  process.env; env.FOO` 这类间接访问。
+  Bun 只替换直接写出的 `process.env.FOO` 和 `import.meta.env.FOO` 引用，不替换 `const env = process.env; env.FOO` 等间接访问。
 
-如果环境变量未设置，浏览器可能会报错，如 `ReferenceError: process is not defined`。
+如果环境变量未设置，`import.meta.env.FOO` 为 `undefined`，而 `process.env.FOO` 可能在浏览器中抛出 `ReferenceError: process is not defined` 等错误。
+
+`define` 对 `import.meta.env` 的设置会覆盖 `env`。对 `process.env.FOO` 使用 `define`，也会阻止 `import.meta.env.FOO` 取得该变量。对整个 `process.env` 使用该选项，会阻止 `import.meta.env` 取得所有变量。
 
 </Note>
 
+页面使用服务器进程启动时可用的值。要读取 `.env.production`，请用 `NODE_ENV=production` 启动服务器。
+
 有关构建时配置和示例，请参阅 [HTML 和静态网站](/bundler/html-static#inline-environment-variables)。
+
+<a id="sourcemaps" />
 
 ## 源映射
 
-在开发环境中，Bun 会为打包后的路由生成关联的源映射，并与 JavaScript 和 CSS 分块一起提供。在生产环境中（`development: false`），默认禁用源映射，以免服务器暴露原始源代码。
+开发时，Bun 为打包路由生成链接式源映射，并与 JavaScript 代码块一起提供。只有设置 `sourcemap` 且关闭热模块重载时，才会为 CSS 代码块生成源映射。生产模式默认关闭源映射，以防服务器公开原始源码。
 
 要覆盖默认设置，请在 `bunfig.toml` 中设置 `sourcemap` 选项：
 
@@ -522,9 +622,26 @@ sourcemap = "linked" # serve sourcemaps in production too
 # sourcemap = false      # never generate sourcemaps
 ```
 
+<a id="css-targets" />
+
+## CSS 目标浏览器
+
+若要为[默认浏览器](/bundler/css#browser-compatibility)之外的浏览器编译 CSS，请在 `bunfig.toml` 中设置 [`cssTarget`](/bundler#csstarget)。此设置同时适用于开发和生产。
+
+```toml title="bunfig.toml" icon="settings"
+[serve.static]
+cssTarget = ["chrome80", "firefox78", "safari14"]
+```
+
+若通过 `bun build` 提前打包服务器，请传入 `--css-target`。
+
+<a id="how-it-works" />
+
 ## 工作原理
 
 Bun 使用 `HTMLRewriter` 扫描 HTML 文件中的 `<script>` 和 `<link>` 标签，并将它们作为 Bun 打包器的入口点。然后，Bun 为 JavaScript/TypeScript/TSX/JSX 和 CSS 文件生成优化后的打包结果，并提供该结果。
+
+<a id="processing-pipeline" />
 
 ### 处理流程
 
@@ -533,7 +650,7 @@ Bun 使用 `HTMLRewriter` 扫描 HTML 文件中的 `<script>` 和 `<link>` 标�
 - 转译 `<script>` 标签中的 TypeScript、JSX 和 TSX
 - 打包导入的依赖
 - 在开发环境中生成用于调试的 sourcemaps
-- 当 `Bun.serve()` 中的 `development` 不为 `true` 时进行压缩
+- 在生产环境中压缩
 
 ```html title="index.html" icon="file-code"
 <script type="module" src="./counter.tsx"></script>
@@ -565,6 +682,8 @@ Bun 使用 `HTMLRewriter` 扫描 HTML 文件中的 `<script>` 和 `<link>` 标�
 </Step>
 </Steps>
 
+<a id="complete-example" />
+
 ## 完整示例
 
 ```ts title="server.ts" icon="/icons/typescript.svg"
@@ -573,9 +692,12 @@ import { Database } from "bun:sqlite";
 import homepage from "./public/index.html";
 import dashboard from "./public/dashboard.html";
 
-// 初始化数据库
+const isDevelopment =
+  process.env.NODE_ENV !== "production" && process.execArgv.some(flag => flag === "--hot" || flag === "--watch");
+
+// Initialize database
 const db = new Database("app.db");
-db.exec(`
+db.run(`
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -586,11 +708,11 @@ db.exec(`
 
 const server = serve({
   routes: {
-    // 前端路由
+    // Frontend routes
     "/": homepage,
     "/dashboard": dashboard,
 
-    // API 路由
+    // API routes
     "/api/users": {
       async GET() {
         const users = db.query("SELECT * FROM users").all();
@@ -605,7 +727,7 @@ const server = serve({
 
           return Response.json(result, { status: 201 });
         } catch (error) {
-          return Response.json({ error: "邮箱已存在" }, { status: 400 });
+          return Response.json({ error: "Email already exists" }, { status: 400 });
         }
       },
     },
@@ -616,7 +738,7 @@ const server = serve({
         const user = db.query("SELECT * FROM users WHERE id = ?").get(id);
 
         if (!user) {
-          return Response.json({ error: "用户未找到" }, { status: 404 });
+          return Response.json({ error: "User not found" }, { status: 404 });
         }
 
         return Response.json(user);
@@ -627,14 +749,14 @@ const server = serve({
         const result = db.query("DELETE FROM users WHERE id = ?").run(id);
 
         if (result.changes === 0) {
-          return Response.json({ error: "用户未找到" }, { status: 404 });
+          return Response.json({ error: "User not found" }, { status: 404 });
         }
 
         return new Response(null, { status: 204 });
       },
     },
 
-    // 健康检查端点
+    // Health check endpoint
     "/api/health": {
       GET() {
         return Response.json({
@@ -645,15 +767,14 @@ const server = serve({
     },
   },
 
-  // 启用开发模式
-  development: {
+  development: isDevelopment && {
     hmr: true,
     console: true,
   },
 
-  // 未匹配路由时回退
+  // Fallback for unmatched routes
   fetch(req) {
-    return new Response("未找到", { status: 404 });
+    return new Response("Not Found", { status: 404 });
   },
 });
 
@@ -879,7 +1000,11 @@ h1 {
 }
 ```
 
+<a id="best-practices" />
+
 ## 最佳实践
+
+<a id="project-structure" />
 
 ### 项目结构
 
@@ -911,11 +1036,12 @@ my-app/
 └── package.json
 ```
 
+<a id="environment-based-configuration" />
+
 ### 基于环境的配置
 
 ```ts title="server/config.ts" icon="/icons/typescript.svg"
 export const config = {
-  development: process.env.NODE_ENV !== "production",
   port: process.env.PORT || 3000,
   database: {
     url: process.env.DATABASE_URL || "./dev.db",
@@ -926,25 +1052,18 @@ export const config = {
 };
 ```
 
+<a id="error-handling" />
+
 ### 错误处理
 
 ```ts title="server/middleware.ts" icon="/icons/typescript.svg"
-export function errorHandler(error: Error, req: Request) {
+export function errorHandler(error: Error) {
   console.error("Server error:", error);
-
-  if (process.env.NODE_ENV === "production") {
-    return Response.json({ error: "Internal server error" }, { status: 500 });
-  }
-
-  return Response.json(
-    {
-      error: error.message,
-      stack: error.stack,
-    },
-    { status: 500 },
-  );
+  return Response.json({ error: "Internal server error" }, { status: 500 });
 }
 ```
+
+<a id="api-response-helpers" />
 
 ### API 响应辅助函数
 
@@ -965,6 +1084,8 @@ export function unauthorized(message = "Unauthorized") {
   return error(message, 401);
 }
 ```
+
+<a id="type-safety" />
 
 ### 类型安全
 
@@ -987,7 +1108,11 @@ export interface ApiResponse<T> {
 }
 ```
 
+<a id="deployment" />
+
 ## 部署
+
+<a id="production-build" />
 
 ### 生产构建
 
@@ -998,6 +1123,8 @@ bun build --target=bun --production --outdir=dist ./server/index.ts
 # 运行生产服务器
 NODE_ENV=production bun dist/index.js
 ```
+
+<a id="docker-deployment" />
 
 ### Docker 部署
 
@@ -1025,6 +1152,8 @@ EXPOSE 3000
 CMD ["bun", "index.js"]
 ```
 
+<a id="environment-variables" />
+
 ### 环境变量
 
 ```ini title=".env.production" icon="file-code"
@@ -1034,7 +1163,11 @@ DATABASE_URL=postgresql://user:pass@localhost:5432/myapp
 CORS_ORIGIN=https://myapp.com
 ```
 
+<a id="migration-from-other-frameworks" />
+
 ## 从其他框架迁移
+
+<a id="from-express-+-webpack" />
 
 ### 从 Express + Webpack
 
@@ -1058,6 +1191,8 @@ serve({
 });
 ```
 
+<a id="from-next-js-api-routes" />
+
 ### 从 Next.js API 路由
 
 ```ts title="server.ts" icon="/icons/typescript.svg"
@@ -1074,12 +1209,18 @@ export default function handler(req, res) {
 }
 ```
 
+<a id="limitations-and-future-plans" />
+
 ## 限制与未来计划
+
+<a id="current-limitations" />
 
 ### 当前限制
 
 - 尚未实现 API 路由的自动发现
 - 未内置服务端渲染（SSR）
+
+<a id="planned-features" />
 
 ### 规划功能
 

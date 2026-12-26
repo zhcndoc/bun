@@ -1,0 +1,45 @@
+---
+title: "编译器"
+description: "将 TypeScript 或 JavaScript 程序转换为单个可执行文件"
+---
+
+Bun 可将 TypeScript 或 JavaScript 程序转为单个可执行文件。没有预装 Bun 的机器也可运行。
+
+```ts cli.ts icon="/icons/typescript.svg"
+console.log("Hello world!");
+```
+
+```bash terminal icon="terminal"
+bun build --compile ./cli.ts --outfile mycli
+./mycli
+```
+
+```txt
+Hello world!
+```
+
+<a id="two-ways-to-compile" />
+
+## 两种编译方式
+
+|                         | `bun build --compile`         | `bun compile`             |
+| ----------------------- | ----------------------------- | ------------------------- |
+| 可执行文件所含内容 | 打包后的 JavaScript | 机器码 |
+| 运行方式 | 使用 JIT，类似 `bun run` | 不使用 JIT |
+| TypeScript 类型 | 移除，不检查 | 先检查，再使用 |
+| 构建目标 | 用 `--target` 指定任意受支持平台 | 当前构建平台 |
+| 状态 | 稳定 | 实验性 |
+
+`bun build --compile` 几乎可以运行 `bun run` 能运行的任何程序。`bun compile` 是 `bun build --compile --aot` 的简写。它可加快程序启动并减少大型应用的内存占用，但与 [`bun run` 的一些行为存在差异](/compiler/compatibility)。
+
+<a id="read-next" />
+
+## 阅读后续文档
+
+- [单文件可执行程序](/compiler/executables)：跨平台编译、嵌入文件和签名。
+- [字节码缓存](/compiler/bytecode)：缩短 `bun build --compile` 生成的可执行文件的启动时间。
+- [独立 HTML](/bundler/standalone-html)：`--compile --target=browser` 输出单个 `.html` 文件。
+- [提前编译](/compiler/aot)：`bun compile` 的用途和适合继续使用 JIT 的情形。
+- [类型](/compiler/types)及[慢速代码](/compiler/explain)：加快已编译代码。
+- [兼容性](/compiler/compatibility)和[库](/compiler/libraries)：与 `bun run` 的区别。
+- [调试](/compiler/debugging)、[体积](/compiler/size)和[故障排查](/compiler/troubleshooting)。

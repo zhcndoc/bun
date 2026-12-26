@@ -1,0 +1,141 @@
+---
+title: "库"
+description: "了解 bun compile 不支持的 npm 包及替代用法、框架需要的标志，以及如何发布保有类型的包"
+---
+
+<Warning>提前编译是实验性功能。</Warning>
+
+几乎所有 npm 包都能直接用 [`bun compile`](/compiler/aot) 编译。本页列出了例外。
+
+<a id="packages-that-dont-work" />
+
+## 不兼容的包
+
+以下包会[更改内置对象](/compiler/compatibility#built-in-objects-are-read-only)，因此大多数会抛出 `TypeError: Cannot assign to ...`。
+
+| 包 | 处理方式 |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `core-js` 2                                                                                           | `core-js` 3                                                               |
+| `es5-shim`、`es6-shim`、`harmony-reflect` | Bun 已内置这些包添加的功能。 |
+| `array.prototype.map/auto`、`set.prototype.union/auto`、`string.prototype.matchall/auto` 等 | 使用包的导出函数，例如 `map(list, f)`。 |
+| `zone.js` | 使用 Angular 的无 Zone 变更检测。 |
+| `chai.should()` | 使用 `expect` 或 `assert`。 |
+| `should`, `must`                                                                                      | `should/as-function`, `must/must`                                         |
+| `timezone-mock` | 设置 `process.env.TZ`。 |
+| `nock` | 用 `Bun.serve()` 运行自己的服务器。 |
+| `sugar` | 使用 `Sugar.Array.sum(list)`，避开 `Sugar.extend()`。 |
+| `ses` | 用 `Object.freeze()` 冻结原型。 |
+| `asciidoctor` 2 和 3 | 使用 `asciidoctor` 4。 |
+| `private` | 使用 `recast` 0.20.4，或已去掉此依赖的 Babel 7。 |
+| `@js-temporal/polyfill` | 省略其 README 中的 `Date.prototype.toTemporalInstant = ...` 那一行。 |
+| `tar` 6, `minizlib` 2                                                                                 | `tar` 7                                                                   |
+| `collections`、`prototype` | 暂无替代方式。 |
+
+仍可向内置对象添加成员。`core-js` 3、`reflect-metadata`、`regenerator-runtime`、`colors`、`mockdate` 和使用伪定时器的 `sinon` 均可用。`next` 也可用，但启动时会输出一行以 `Failed to install` 开头的日志。
+
+以上适用于默认编译到可执行文件里的包。若通过 `--external` 将 `core-js` 3 或 `graceful-fs` 留在磁盘，加载时会替换内置方法并抛出异常。通过 `graceful-fs` 携带此类依赖的 `fs-extra`、`playwright-core` 等包也一样。
+
+可将该包编译到可执行文件中。如果 `graceful-fs` 必须在磁盘上，请在你的代码中加入 `process.cwd = process.cwd`。构建识别到该行后会允许 `graceful-fs` 替换其方法。
+
+以下包会[拦截模块加载器](/compiler/compatibility#loader-hooks-and-the-module-cache)。无论是否传入 `--no-aot`，构建都会提前解析导入，钩子无法看到这些导入。
+
+| 包 | 处理方式 |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `module-alias`、`tsconfig-paths` | 使用 `tsconfig.json` 中的 `paths`。 |
+| `pirates`、`@babel/register`、`sucrase/register` | 构建已支持编译 TypeScript 和 JSX。 |
+| `require-in-the-middle`、`@opentelemetry/instrumentation` | 无直接替代，无法插桩。使用 `--no-aot` 时，可修改经 `require()` 加载的内置模块。 |
+| `clear-module` | 无直接替代，模块只运行一次。 |
+
+`express`、`pino` 和 `require-directory` 可以使用，但[需要配置以找到它们的文件](/compiler/compatibility#files-that-packages-read)。
+
+<a id="frameworks" />
+
+## 框架
+
+用 [`--asset`](/compiler/executables#embed-directories) 嵌入服务器需从磁盘读取的文件。Next.js 和 Angular 会按运行时构造的路径加载页面，因此需将页面文件作为入口传入。
+
+```bash terminal icon="terminal"
+# Next.js with output: "standalone", in .next/standalone
+bun compile ./server.js ".next/server/**/*.js" --asset .next --asset public
+# Nuxt
+bun compile ./.output/server/index.mjs --asset .output/public
+# Astro
+bun compile ./dist/server/entry.mjs --asset dist/client
+# SvelteKit
+bun compile ./build/index.js --asset build/client --asset build/prerendered
+```
+
+对 Angular，页面是 `server.mjs` 旁的 `.mjs` 文件。使用 `next/image` 时，请加上 `--asset node_modules/@img`，其目录包含 `sharp`。
+
+<a id="publish-a-package-with-its-types" />
+
+## 发布带类型的包
+
+大多数包随 JavaScript 分发 `.d.ts` 文件，所以函数内部的类型会丢失。`bun build --library` 还会写入你的 TypeScript 文件，并在 `package.json` 中生成 `exports`，引导 `bun compile` 使用该文件。
+
+```ts src/index.ts icon="/icons/typescript.svg"
+export function greet(name: string): string {
+  return "hello " + name;
+}
+```
+
+```json package.json icon="file-json"
+{ "name": "greeter", "version": "1.0.0" }
+```
+
+```bash terminal icon="terminal"
+bun build --library
+```
+
+```txt
+  index.js      87 bytes   (entry point)
+  index.d.ts    53 bytes   (declaration)
+  index.aot.ts  103 bytes  (aot source)
+  package.json  430 bytes  (asset)
+```
+
+```json title="dist/package.json" icon="file-json"
+{
+  "exports": {
+    ".": {
+      "aot": "./index.aot.ts",
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  }
+}
+```
+
+`bun compile` 会加载 `index.aot.ts`。`bun run`、`bun test` 和 `bun check` 使用 `--aot` 时也会加载它。其余情况加载 `index.js`。
+
+如果要保留现有的 `package.json`，可运行 [`bun build --dts`](/bundler#dts) 并自行添加 `"aot"` 条件。条件按顺序选用第一个匹配项，因此请把它放到最前面。
+
+构建程序不会报告其依赖包中的类型错误。发布前先运行 `bun check`，再在应用中尝试该包。在该应用中运行 `bun check --aot --all ./main.ts` 也会列出这些错误。
+
+```bash terminal icon="terminal"
+cd dist && bun pm pack            # greeter-1.0.0.tgz
+cd ../../app && bun add ../greeter/dist/greeter-1.0.0.tgz
+bun compile ./main.ts --explain   # shows where types are missing
+```
+
+<a id="publish-commonjs" />
+
+### 发布 CommonJS 包
+
+传入 `--format=cjs` 可发布 CommonJS 包，或用于入口给 `module.exports` 赋值的情况。生成的包没有 `"aot"` 条件。Node.js 中，`require("greeter")` 和 `import { greet } from "greeter"` 都可使用。
+
+```bash terminal icon="terminal"
+bun build --library --format=cjs
+```
+
+<a id="check-the-published-types" />
+
+### 检查已发布的类型
+
+[Are the Types Wrong?](https://arethetypeswrong.github.io) 检查 TypeScript 能否找到包中正确的类型。请在包的 tarball 上运行它。
+
+```bash terminal icon="terminal"
+bunx @arethetypeswrong/cli dist/greeter-1.0.0.tgz --profile esm-only
+```
+
+`--profile esm-only` 会跳过 `require()` 的检查。对于 CommonJS 包应省略此项。

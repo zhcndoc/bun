@@ -5,6 +5,8 @@ description: "使用 bunfig.toml 和命令行选项配置 bun test 行为"
 
 使用 `bunfig.toml` 和命令行选项配置 `bun test`。
 
+<a id="configuration-file" />
+
 ## 配置文件
 
 要在 `bunfig.toml` 中配置 `bun test`，请添加一个 `[test]` 部分：
@@ -13,6 +15,8 @@ description: "使用 bunfig.toml 和命令行选项配置 bun test 行为"
 [test]
 # 选项写在这里
 ```
+
+<a id="test-discovery" />
 
 ## 测试发现
 
@@ -24,6 +28,8 @@ description: "使用 bunfig.toml 和命令行选项配置 bun test 行为"
 [test]
 root = "src"  # 只在 src 目录内扫描测试
 ```
+
+<a id="examples" />
 
 #### 示例
 
@@ -39,6 +45,8 @@ root = "tests"
 # root = ["src", "lib"]  # 此语法不被支持
 ```
 
+<a id="preload-scripts" />
+
 ### 预加载脚本
 
 `preload` 选项会在测试运行前加载脚本：
@@ -53,6 +61,8 @@ preload = ["./test-setup.ts", "./global-mocks.ts"]
 ```bash terminal icon="terminal"
 bun test --preload ./test-setup.ts --preload ./global-mocks.ts
 ```
+
+<a id="common-preload-use-cases" />
 
 #### 常见预加载用例
 
@@ -85,6 +95,89 @@ mock.module("./external-api", () => ({
 }));
 ```
 
+<a id="environment" />
+
+### 环境
+
+`environment` 设置测试文件所用的 DOM。可设为 `"happy-dom"`、`"jsdom"` 或 `"node"`，最后一个是无 DOM 的默认值。对应的包必须已在项目中安装。请参阅 [DOM 测试](/test/dom#test-environments)。
+
+```toml title="bunfig.toml" icon="settings"
+[test]
+environment = "happy-dom"
+```
+
+`--environment` 标志可设置相同的选项，并覆盖 `bunfig.toml`：
+
+```bash terminal icon="terminal"
+bun test --environment=happy-dom
+```
+
+测试文件中的 `// @vitest-environment <name>` 注释可覆盖二者。在文件最顶部放置 `/** @jest-environment <name> */` 注释也有相同的效果。
+
+<a id="globals" />
+
+### 全局变量
+
+`test`、`expect` 和其他全局变量默认来自 `"bun:test"`。如果某个文件从 `"vitest"` 导入任何内容，它会从 `"vitest"` 获取这些变量。如果它是测试文件或预加载脚本，它加载的模块也会这样获取。
+
+设置 `globals = "vitest"` 后，每个文件都从 `"vitest"` 获取全局变量，类似 Vitest 项目中的 `globals: true`。请参阅[行为差异](/test/writing-tests#importing-from-vitest)。
+
+```toml title="bunfig.toml" icon="settings"
+[test]
+globals = "vitest" # default "bun"
+```
+
+`--globals` 标志会覆盖 `bunfig.toml`。请用 `=` 指定其值，例如 `--globals=vitest`。
+
+- 使用 `globals = "vitest"` 时，这些名称也会像 Vitest 中那样成为 `globalThis` 的属性。一些包会在那里查找 `globalThis.afterEach`。
+- 从 `"bun:test"` 和 `"@jest/globals"` 导入的代码仍遵循这些模块各自的行为。
+- `true` 和 `false` 是 Vitest 接受的值，Bun 也接受但不会改变行为。不提供值的 `--globals` 同样不会改变行为。
+- 如果预加载脚本自行设置了某个全局变量（`globalThis.expect = chai.expect`），则从 `"bun:test"`、`"@jest/globals"` 或 `"vitest"` 导入的文件会保留预加载脚本设置的值。
+- 与 Vitest 一样，`"vitest"` 全局变量不包括 `jest`、`xit`、`xtest` 和 `xdescribe`。
+- Vitest 还将 `assert` 和 `chai` 定义为全局变量。在 Bun 中，请从 `"vitest"` 导入 `assert`。
+- 对应类型可参阅 [`bun-types/vitest-globals`](/test/writing-tests#types)。
+- 模块会保留首次加载时使用的全局变量。使用 `--isolate` 时，它会将这些变量保持到运行下一个文件之前。因此，由预加载脚本加载的库会看到 `jest`，除非该脚本从 `"vitest"` 导入内容或设置了 `globals = "vitest"`。
+
+`@testing-library/dom` 等库会查找全局 `jest`，并在等待时用它推进模拟计时器。找不到时它们不会推进计时器。要让这些库自动推进，请使用 `vi.useFakeTimers({ shouldAdvanceTime: true })` 或设置 `globalThis.jest = { advanceTimersByTime: ms => vi.advanceTimersByTime(ms) }`。
+
+### React Compiler
+
+`bun test` 可以使用 Bun 内置的 [React Compiler](https://react.dev/learn/react-compiler) 编译你的组件和 Hook，使测试运行与你构建时发布的代码一致。编译后的代码会导入 React 19 中的 `react/compiler-runtime`。此选项处于实验阶段。
+
+```toml title="bunfig.toml" icon="settings"
+[test]
+reactCompiler = true # default false
+```
+
+Bun 编译测试文件、预加载脚本和 `node_modules` 之外的所有 JavaScript 和 TypeScript 文件。带有 `"use no memo"` 指令的文件或函数，以及违反 [React 规则](https://react.dev/reference/rules)的函数，都会保持原样。
+
+若只编译项目的部分内容，请列出目录或 glob 模式。它们都相对于运行 `bun test` 的目录。
+
+```toml title="bunfig.toml" icon="settings"
+[test]
+reactCompiler = ["src", "packages/ui"]
+```
+
+可使用表格排除其中的部分文件：
+
+```toml title="bunfig.toml" icon="settings"
+[test.reactCompiler]
+include = ["src", "packages/ui"]
+exclude = ["**/*.stories.*", "**/__mocks__/**"]
+```
+
+- 目录包括其内的所有内容。`"."` 表示运行 `bun test` 的目录，`"../../packages/ui"` 指向该目录之外的目录。
+- glob 模式匹配文件相对于该目录的路径。`**` 也匹配 `..`，因此 `**/*.stories.*` 也适用于当前目录之外的目录。
+- 链接到 `node_modules` 的工作区包也会被编译。请使用包的真实路径，例如 `"../../packages/ui"`。
+
+`--react-compiler` 标志只在本次运行时启用编译器。它会编译 `bunfig.toml` 中列出的内容，如果 `bunfig.toml` 未配置，则编译所有文件。
+
+- `importOriginal()` 和 `vi.importActual()` 所加载的内容遵循该文件的常规导入编译流程。
+- 不属于文件的模块会跳过编译，例如 `data:` URL。
+- 要检查函数是否已编译，可在源码中查找它的缓存：`/\$\d*\[\d+\]/.test(String(Component))`。
+
+<a id="path-ignore-patterns" />
+
 ### 路径忽略模式
 
 `pathIgnorePatterns` 使用 glob 模式，将文件和目录完全排除在测试发现范围之外。与仅影响覆盖率报告的 `coveragePathIgnorePatterns` 不同，`pathIgnorePatterns` 会阻止 Bun 发现匹配的路径，并将其作为测试运行。
@@ -112,6 +205,8 @@ bun test --path-ignore-patterns 'vendor/**' --path-ignore-patterns 'fixtures/**'
 
 Bun 会在扫描期间清理匹配模式的目录，并且不会遍历其内容，因此忽略大型目录树的开销很低。
 
+<a id="common-use-cases" />
+
 #### 常见用例
 
 ```toml title="bunfig.toml" icon="settings"
@@ -138,7 +233,11 @@ pathIgnorePatterns = [
   命令行 `--path-ignore-patterns` 标志会完全覆盖 `bunfig.toml` 中的值。Bun 不会合并两者。
 </Note>
 
+<a id="reporters" />
+
 ## 报告器
+
+<a id="junit-reporter" />
 
 ### JUnit 报告器
 
@@ -155,6 +254,8 @@ junit = "path/to/junit.xml"  # JUnit XML 报告的输出路径
 # 等效的命令行用法
 bun test --reporter=junit --reporter-outfile=./junit.xml
 ```
+
+<a id="multiple-reporters" />
 
 #### 多重报告器
 
@@ -177,7 +278,11 @@ coverage = true
 coverageReporter = ["text", "lcov"]
 ```
 
+<a id="memory-usage" />
+
 ## 内存使用
+
+<a id="smol-mode" />
 
 ### smol 模式
 
@@ -201,6 +306,8 @@ bun test --smol
 - 尽可能减少缓冲区大小
 
 在内存受限的环境中使用它，例如 CI 运行器，或用于大型测试套件。
+
+<a id="test-execution" />
 
 ## 测试执行
 
@@ -256,7 +363,26 @@ retry = 3
 rerunEach = 3
 ```
 
+#### clearMocks, mockReset, restoreMocks, unstubEnvs, unstubGlobals
+
+清理上一个测试的模拟对象和桩。每个测试及其每次重试运行前，都会先于 `beforeEach` 钩子执行清理。选项名和执行顺序与 Vitest 一致：
+
+```toml title="bunfig.toml" icon="settings"
+[test]
+restoreMocks = true   # mock.restore() / vi.restoreAllMocks()
+mockReset = true      # vi.resetAllMocks()
+clearMocks = true     # mock.clearAllMocks()
+unstubEnvs = true     # vi.unstubAllEnvs()
+unstubGlobals = true  # vi.unstubAllGlobals()
+```
+
+默认情况下这些选项都处于关闭状态，但从 `"vitest"` 导入 `test` 的测试会像 Vitest 5 一样默认开启 `clearMocks`。可设置 `clearMocks = false` 关闭该行为。`vi.setConfig({ clearMocks: true })` 会更改该选项在测试文件后续测试中的值。
+
+<a id="coverage-options" />
+
 ## 覆盖率选项
+
+<a id="basic-coverage-settings" />
 
 ### 基础覆盖率设置
 
@@ -272,6 +398,8 @@ coverageReporter = ["text", "lcov"]
 coverageDir = "./coverage"
 ```
 
+<a id="skip-test-files-from-coverage" />
+
 ### 避免测试文件计入覆盖率
 
 从覆盖率报告中排除匹配测试模式的文件（例如 `*.test.ts`）：
@@ -280,6 +408,8 @@ coverageDir = "./coverage"
 [test]
 coverageSkipTestFiles = true  # 从覆盖率报告中排除测试文件
 ```
+
+<a id="coverage-thresholds" />
 
 ### 覆盖率阈值
 
@@ -296,6 +426,8 @@ coverageThreshold = { lines = 0.9, functions = 0.8 }
 
 设置阈值后，当启用了覆盖率且任何文件的行覆盖率或函数覆盖率低于该阈值时，`bun test` 会以代码 1 退出。Bun 接受 `statements` 键，但目前不会强制执行该阈值。此检查适用于任何覆盖率报告器。
 
+<a id="threshold-examples" />
+
 #### 阈值示例
 
 ```toml title="bunfig.toml" icon="settings"
@@ -309,6 +441,8 @@ coverageThreshold = {
   functions = 0.90   # 90% function coverage
 }
 ```
+
+<a id="coverage-path-ignore-patterns" />
 
 ### 忽略路径模式
 
@@ -331,6 +465,8 @@ coveragePathIgnorePatterns = [
 ```
 
 Bun 会将匹配任一模式的文件排除在覆盖率计算和报告之外。请参阅[代码覆盖率](/test/code-coverage)。
+
+<a id="common-ignore-patterns" />
 
 #### 常见忽略模式
 
@@ -367,6 +503,8 @@ coveragePathIgnorePatterns = [
 ]
 ```
 
+<a id="sourcemap-handling" />
+
 ### Source Map 处理
 
 Bun 会转译每个文件，因此覆盖率结果会在报告前经过 sourcemap 处理。`coverageIgnoreSourcemaps` 会选择退出此处理，但这会导致结果难以理解：在转译期间，Bun 可能会移动代码并重命名变量。此选项主要用于调试覆盖率问题。
@@ -379,6 +517,8 @@ coverageIgnoreSourcemaps = true  # 不使用 source map 进行覆盖率分析
 <Warning>
   使用此选项时，建议在源代码文件顶部添加 `// @bun` 注释，来避免转译过程。
 </Warning>
+
+<a id="install-settings-inheritance" />
 
 ## 安装设置继承
 
@@ -396,6 +536,8 @@ prefer = "offline"
 coverage = true
 ```
 
+<a id="environment-variables" />
+
 ## 环境变量
 
 使用 `.env` 文件为测试设置环境变量，Bun 会自动从项目根目录加载这些文件。对于特定于测试的变量，创建一个 `.env.test` 文件，`bun test` 会自动加载该文件：
@@ -405,6 +547,8 @@ NODE_ENV=test
 DATABASE_URL=postgresql://localhost:5432/test_db
 LOG_LEVEL=error
 ```
+
+<a id="complete-configuration-example" />
 
 ## 完整配置示例
 
@@ -445,6 +589,8 @@ coverageIgnoreSourcemaps = false
 [test.reporter]
 junit = "./reports/junit.xml"
 ```
+
+<a id="cli-override-behavior" />
 
 ## 命令行覆盖行为
 

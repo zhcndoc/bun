@@ -5,6 +5,8 @@ description: "使用 Bun 兼容 Jest 的 API 编写测试，包括异步测试�
 
 使用从内置 `bun:test` 模块导入的类 Jest API 定义测试。从长远来看，Bun 的目标是完全兼容 Jest。
 
+<a id="basic-usage" />
+
 ## 基本用法
 
 定义测试：
@@ -16,6 +18,8 @@ test("2 + 2", () => {
   expect(2 + 2).toBe(4);
 });
 ```
+
+<a id="grouping-tests" />
 
 ### 测试分组
 
@@ -34,6 +38,8 @@ describe("算术", () => {
   });
 });
 ```
+
+<a id="async-tests" />
 
 ### 异步测试
 
@@ -61,6 +67,8 @@ test("2 * 2", done => {
 });
 ```
 
+<a id="timeouts" />
+
 ## 超时
 
 可通过给 `test` 传入第三个参数数字来指定单个测试的超时时间（毫秒）。
@@ -77,6 +85,8 @@ test("wat", async () => {
 在 `bun:test` 中，超时会抛出无法捕获的异常，以强制测试停止运行并失败。Bun 还会终止测试中生成的所有子进程，因此它们不会作为僵尸进程残留。
 
 除非使用此超时选项或 `jest.setTimeout()` 覆盖，否则每个测试的默认超时时间为 5000ms（5 秒）。
+
+<a id="retries-and-repeats" />
 
 ## 重试和重复执行
 
@@ -115,9 +125,13 @@ test(
 
 <Note>同一个测试不能同时使用 `retry` 和 `repeats`。</Note>
 
+<a id="-zombie-process-killer" />
+
 ### 🧟 僵尸进程清理器
 
 当测试超时时，Bun 会终止测试使用 `Bun.spawn`、`Bun.spawnSync` 或 `node:child_process` 生成的所有仍在运行的进程，并在控制台中记录一条消息。这可以防止超时测试结束后留下僵尸进程。
+
+<a id="test-modifiers" />
 
 ## 测试修饰符
 
@@ -206,6 +220,8 @@ test.if(macOS)("仅在 macOS 运行", () => {
 });
 ```
 
+`test.runIf()` 是 `test.if()` 的别名，用于兼容 Vitest。
+
 ### test.skipIf
 
 条件跳过测试，使用 `test.skipIf()` 或 `describe.skipIf()`。
@@ -252,6 +268,25 @@ test.failing("修复了 bug", () => {
 
 可以使用它跟踪计划稍后修复的已知 bug，或用于测试驱动开发。
 
+`test.fails()` 是 Vitest 的版本。测试回调、`beforeEach` 或 `afterEach` 钩子、超时或 `expect.assertions()` 中任一环节失败都算通过。`test.failing()` 仅将测试回调中的错误计为失败。
+
+两个版本均不计入未捕获异常或未处理拒绝，因为它可能来自更早的测试。Bun 会将其报告为测试之间的未处理错误。
+
+<a id="combining-modifiers" />
+
+### 组合修饰符
+
+可以按任意顺序链式使用修饰符。重复使用同一个修饰符不会产生额外效果，例如 `test.skip.skip`。`skip` 的优先级高于 `todo`，而 `todo` 的优先级高于 `failing`。
+
+```ts title="example.test.ts" icon="/icons/typescript.svg"
+test.skipIf(isWindows).skipIf(isCI)("skipped on Windows and in CI", () => {});
+test.skipIf(isWindows).failing("skipped on Windows, expected to fail elsewhere", () => {
+  expect(0.1 + 0.2).toBe(0.3);
+});
+```
+
+<a id="conditional-tests-for-describe-blocks" />
+
 ## describe 块中的条件测试
 
 条件修饰符 `.if()`、`.skipIf()` 和 `.todoIf()` 同样适用于 `describe` 块，会影响套件中的所有测试：
@@ -285,7 +320,11 @@ describe.todoIf(process.platform === "linux")("即将支持 Linux", () => {
 });
 ```
 
+<a id="parametrized-tests" />
+
 ## 参数化测试
+
+<a id="test-each-and-describe-each" />
 
 ### `test.each` 和 `describe.each`
 
@@ -320,6 +359,8 @@ describe.each([
 });
 ```
 
+<a id="argument-passing" />
+
 ### 参数传递
 
 Bun 如何向测试函数传递参数，取决于测试用例的结构：
@@ -345,49 +386,273 @@ test.each([
 });
 ```
 
+也可以用标签模板编写表格。第一行定义列名，其余每行作为对象传入：
+
+```ts title="example.test.ts" icon="/icons/typescript.svg"
+test.each`
+  a    | b    | expected
+  ${1} | ${2} | ${3}
+  ${4} | ${5} | ${9}
+`("add($a, $b) = $expected", ({ a, b, expected }) => {
+  expect(a + b).toBe(expected);
+});
+```
+
+<a id="test-for-and-describe-for" />
+
+### `test.for` 和 `describe.for`
+
+`test.for` 的用法与 `test.each` 类似，但会将数组形式的行整体传递。第一参数始终是一行，第二参数是[测试上下文](#test-context)。
+
+```ts title="example.test.ts" icon="/icons/typescript.svg"
+test.for([
+  [1, 2, 3],
+  [4, 5, 9],
+])("add(%i, %i) = %i", ([a, b, expected], { expect }) => {
+  expect(a + b).toBe(expected);
+});
+```
+
+<a id="format-specifiers" />
+
 ### 格式化占位符
 
 使用以下格式说明符来格式化测试标题：
 
 | 占位符  | 描述                   |
-| ------- | ---------------------- |
+| ---------- | ----------------------------------- |
 | `%p`    | pretty-format 美化输出 |
 | `%s`    | 字符串                 |
 | `%d`    | 数字                   |
-| `%i`    | 整数                   |
-| `%f`    | 浮点数                 |
-| `%j`    | JSON                   |
-| `%o`    | 对象                   |
+| `%i` | 整数（`parseInt`） |
+| `%f` | 浮点数（`parseFloat`） |
+| `%j`       | JSON                                |
+| `%o`、`%O` | 对象 |
 | `%#`    | 测试用例索引           |
+| `%$` | 测试用例的编号（索引 + 1） |
 | `%%`    | 单个百分号 (%)         |
+
+各格式说明符接受任意值，并按 `util.format` 的方式转换。例如，`%s` 会将 `1` 输出为 `1`，将 `null` 输出为 `null`。对象和数组会在同一行输出。
+
+如果一行是对象，`$name` 和 `$user.name` 输出它的属性，`$#` 输出测试用例的索引。如果行中没有 `name` 属性，`$name` 会按原样保留。
+
+<a id="examples" />
 
 #### 示例
 
 ```ts title="example.test.ts" icon="/icons/typescript.svg"
-// 基本占位符
+// Basic specifiers
 test.each([
   ["hello", 123],
   ["world", 456],
-])("字符串: %s, 数字: %i", (str, num) => {
-  // "字符串: hello, 数字: 123"
-  // "字符串: world, 数字: 456"
+])("string: %s, number: %i", (str, num) => {
+  // "string: hello, number: 123"
+  // "string: world, number: 456"
 });
 
-// %p 用于 pretty-format 输出
+// %p for pretty-format output
 test.each([
   [{ name: "Alice" }, { a: 1, b: 2 }],
   [{ name: "Bob" }, { x: 5, y: 10 }],
-])("用户 %p，数据 %p", (user, data) => {
-  // "用户 { name: 'Alice' }，数据 { a: 1, b: 2 }"
-  // "用户 { name: 'Bob' }，数据 { x: 5, y: 10 }"
+])("user %p with data %p", (user, data) => {
+  // 'user { name: "Alice" } with data { a: 1, b: 2 }'
+  // 'user { name: "Bob" } with data { x: 5, y: 10 }'
 });
 
-// %# 用于索引
-test.each(["apple", "banana"])("水果 #%# 是 %s", fruit => {
-  // "水果 #0 是 apple"
-  // "水果 #1 是 banana"
+// %# for index
+test.each(["apple", "banana"])("fruit #%# is %s", fruit => {
+  // "fruit #0 is apple"
+  // "fruit #1 is banana"
 });
 ```
+
+<a id="fixtures" />
+
+## 测试夹具
+
+`test.extend()` 返回带有测试夹具的新 `test` 函数。测试夹具是测试前创建、测试后清理的值。测试通过解构回调的第一个参数获取测试夹具。
+
+```ts title="server.test.ts" icon="/icons/typescript.svg"
+import { test as base, expect } from "bun:test";
+
+const test = base.extend<{ server: Bun.Server<undefined>; url: string }>({
+  server: async ({}, use) => {
+    const server = Bun.serve({ port: 0, fetch: () => new Response("ok") }); // setup
+    await use(server); // the test runs here
+    await server.stop(); // teardown
+  },
+  url: async ({ server }, use) => {
+    await use(server.url.href);
+  },
+});
+
+test("responds", async ({ url }) => {
+  expect(await (await fetch(url)).text()).toBe("ok");
+});
+```
+
+- 默认只为解构某个测试夹具的测试创建该测试夹具，所以第一个参数必须是对象解构模式。测试夹具也以同样方式声明所依赖的测试夹具。
+- 扩展后的 `test` 上的 `test.beforeEach()` 和 `test.afterEach()` 与测试函数一样会收到测试夹具。从 `"bun:test"` 导入的 `beforeEach` 和 `afterEach` 则使用 `done` 回调作为参数。
+- [`aroundEach`](/test/lifecycle#wrapping-tests) 钩子会在第二个参数中接收测试夹具：`aroundEach(async (runTest, { server }) => {})`。
+- 测试夹具在 `afterEach` 钩子之后按设置的逆序清理。由 `aroundEach` 钩子解构的测试夹具则在该钩子结束后清理。
+- 不是函数的测试夹具会原样传入。
+- 可以对已扩展的 `test` 再次调用 `test.extend()`。替换同名测试夹具时，新测试夹具可以解构被替换的测试夹具。
+
+| 选项        | 描述                                                                                                                                                                                                                     |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `[fixture, { auto: true }]` | 为各测试设置测试夹具，包括未解构它的测试 |
+| `[fixture, { scope: "file" }]` | 首个需要它的测试运行时设置一次测试夹具，并在文件的最后一个测试结束后清理 |
+| `test.override({ name: fixture })` | 在调用它的 `describe` 块中替换测试夹具 |
+| `test.beforeAll(({ name }) => {})` | 接收 `scope: "file"` 测试夹具的 `beforeAll`、`afterAll` 和 `aroundAll` 钩子 |
+
+<a id="test-context" />
+
+### 测试上下文
+
+测试上下文是用于解构测试夹具的对象。各测试都有自己的上下文，且其钩子接收同一对象。
+
+| 属性                   | 描述                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `task` | 正在运行的测试，包含 `name`、`fullName`、`suite`、`file.filepath`、`meta`、`result.state`、`result.errors` 等 |
+| `expect` | 其断言数量和快照归本测试所有的 `expect`，即使在[并发](/test#concurrent-test-execution)测试中亦然 |
+| `skip(note?)`、`skip(condition, note?)` | 停止测试并报告为已跳过 |
+| `onTestFinished(fn)`、`onTestFailed(fn)` | 本测试的 `afterEach` 钩子和测试夹具清理完成后运行 `fn`。`onTestFailed` 仅在测试失败时运行回调 |
+| `signal` | 测试超时会中止的 `AbortSignal` |
+| `annotate(message, type?, attachment?)` | 在 `task.annotations` 中添加一个条目 |
+
+与 Vitest 一样，上下文不同于 `done` 回调，对它执行函数调用会抛出错误。
+
+<a id="importing-from-vitest" />
+
+## 从 `vitest` 导入
+
+在 `bun test` 中，`"vitest"` 和 `"bun:test"`、`"@jest/globals"` 一样是内置模块。各模块的行为与同名测试运行器一致，因此测试文件或辅助模块会沿用编写时依据的行为：
+
+|                                                           | `"bun:test"`, `"@jest/globals"`      | `"vitest"`                                                           |
+| --------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------- |
+| 测试或钩子回调的参数 | Bun 会等待的 `done` 回调 | [测试上下文](#test-context) |
+| `test.each` 回调的额外参数 | `done` 回调 | `undefined` |
+| `test.each` 标题中的值 | 完整输出，例如 `{ a: "x" }` | 与 Vitest 一样输出，例如 `{ a: 'x' }`、`[ 0, 1, …(118) ]` |
+| `beforeAll` 和 `afterAll` 的回调参数 | `(done)` | `({}, suite)` |
+| 同一作用域中的 `afterEach` 和 `afterAll` 钩子 | 按注册顺序运行 | 按注册的逆序运行 |
+| `beforeEach` 或 `beforeAll` 返回的函数 | 忽略 | 在对应的 `afterEach` 或 `afterAll` 钩子之后运行 |
+| `test(name, { skip, only, todo, fails, concurrent }, fn)` | 忽略这些选项 | 这些选项和修饰符的行为一致 |
+| `describe(name, options, fn)` | 忽略选项 | 选项作为块内测试的默认值 |
+| 无回调的 `test(name)` | 报错 | 作为待办测试 |
+| 每个测试之前的模拟函数 | 保持原样 | 清除（[`clearMocks`](/test/configuration#test-execution)） |
+| 钩子的默认超时 | 与测试相同 | 10 秒，`--timeout` 更长时采用其值 |
+| 作用域中的所有测试均跳过时的 `beforeAll` 钩子 | 执行 | 跳过 |
+| 测试运行期间注册的钩子 | 报错，或在该测试之后运行 | 跳过 |
+| 对非对象值调用 `.not.toMatchObject()` | 报错 | 通过 |
+| 对 `{ "a.b": 1 }` 调用 `toHaveProperty("a.b")` | 不通过，`"a.b"` 始终被视为路径 | 通过，同名自有键优先于路径 |
+| 对 `undefined` 或 `null` 调用 `toHaveProperty()` | 不通过，与 `.not` 配合则通过 | 抛出 `TypeError`，与 `.not` 配合时也一样 |
+| 在字符串上调用 `toContain()` 并传入非字符串值 | 报错 | 将值转换为字符串 |
+| 对兑现为错误的 Promise 调用 `.resolves.toThrow()` | 通过 | 不通过 |
+| `.not.not` | 两次取反相抵 | 仍然取反 |
+| `vi.useFakeTimers()` | `setImmediate` 使用真实时间 | 模拟 `setImmediate`（参阅[列表](/test/dates-times#choose-what-to-fake)） |
+| 启用模拟计时器时的 `performance` | 同一个对象，使用模拟时钟 | 使用新对象，被替换的对象仍读取真实时钟 |
+
+`"vitest"` 也导出 `suite`、`vitest`、`onTestFailed`、`assertType` 以及 `TestRunner.getCurrentTest()`，后者返回正在运行的测试的 [`task`](#test-context)。它也导出 `inject`，该函数始终返回 `undefined`，因为 `bun test` 没有能提供值的 `provide` 选项或全局设置文件。
+
+`import { assert, should } from "vitest"` 会从 `node_modules` 中的 `chai` 包导入它们，后者是 Vitest 的依赖。在 pnpm 等情况下，`chai` 不在该位置，Bun 会在已安装的 `vitest` 旁查找它。无法通过 `import * as`、`import()` 或重新导出 `"vitest"` 获得这些函数。
+
+对于从 `"vitest"` 导入的文件，`test`、`describe`、`beforeEach` 等全局变量也来自 `"vitest"`。若要让所有文件都如此，请在 `bunfig.toml` 中设置 [`globals = "vitest"`](/test/configuration#globals)。
+
+<a id="types" />
+
+### 类型
+
+TypeScript 从 `vitest` 包读取 `"vitest"` 的类型。卸载该包后，可使用 `bun-types` 提供的类型：
+
+```json tsconfig.json icon="file-json"
+{
+  "compilerOptions": {
+    "types": ["bun-types/vitest"]
+  }
+}
+```
+
+| `types` 条目 | 声明内容 |
+| -------------------------- | ---------------------------------------------------------------- |
+| `bun-types/vitest` | `"vitest"` 模块 |
+| `bun-types/vitest-globals` | 模块和它的全局变量。可代替 `vitest/globals`。 |
+
+在项目的某个文件中使用指令，效果与 `types` 条目相同：
+
+```ts title="global.d.ts" icon="/icons/typescript.svg"
+/// <reference types="bun-types/vitest" />
+```
+
+- 这两个条目只加载对应的类型，因此不会声明 `Bun` 或更改 `fetch` 的类型。若还需要这些类型，请将 `"bun"` 加入 `types`。
+- 请先卸载 `vitest`，再加载其中一个条目。条目和包会声明同一个模块，导致声明冲突。
+- 类型遵循 Vitest 5，其中 `Matchers` 和 `Assertion` 有 `R` 和 `T` 两个类型参数。在 `declare module "vitest"` 块中使用 Vitest 4 的 `<T = any>` 来声明它们，会被 TypeScript 拒绝。
+- 这些类型只声明 `bun test` 所实现的内容。Bun 不提供 `vitest/node` 和 `vitest/config` 等 Vitest 的其他入口模块，因此没有对应的类型。
+- `assert` 和 `should` 使用 `@types/chai` 提供的类型。如果没有安装它，这些值的类型为 `any`。TypeScript 接受各种导入方式，但运行时只有命名导入有效。
+- `inject()` 的类型是 `ProvidedContext[key] | undefined`，因为它返回 `undefined`。
+
+## Promise
+
+`.resolves` 和 `.rejects` 将匹配器应用于 Promise 兑现或拒绝的值。也接受 thenable 或返回 Promise 的函数。匹配器会返回 Promise，因此请用 `await` 等待它：
+
+```ts title="example.test.ts" icon="/icons/typescript.svg"
+test("promises", async () => {
+  await expect(Promise.resolve(42)).resolves.toBe(42);
+  await expect(fetchUser("invalid-id")).rejects.toThrow("User not found");
+  await expect(() => fetchUser("invalid-id")).rejects.toThrow("User not found");
+});
+```
+
+即使未用 `await` 等待匹配器，测试仍会等它结束，匹配失败也会使测试失败。在测试之外，文件会等待匹配器，失败则作为测试间的错误报告。匹配器之后的代码不会主动等待它，因此如果这些代码会关闭 Promise 所需的资源，请用 `await` 等待匹配器。
+
+在 `"bun:test"` 测试中，已结束的 Promise 会立即接受检查，匹配失败时会直接抛出异常。在 `"vitest"` 测试中，匹配器始终返回 Promise。
+
+以下匹配器也返回 Promise：
+
+- 对返回待处理 Promise 的函数使用 `toThrow()`
+- 返回 Promise 的自定义匹配器
+- 对待处理的 Promise 使用 `expect.resolvesTo` 或 `expect.rejectsTo` 进行比较的匹配器
+
+这些匹配器等待期间应保持待比较的值不变，否则匹配会失败。
+
+<a id="soft-assertions" />
+
+## 软断言
+
+`expect.soft()` 在匹配失败时不会抛出异常。测试继续运行，并在结束时标为失败：
+
+```ts title="example.test.ts" icon="/icons/typescript.svg"
+test("response", async () => {
+  const response = await fetch(url);
+  expect.soft(response.status).toBe(200);
+  expect.soft(response.headers.get("content-type")).toBe("text/html"); // checked even if the status is wrong
+});
+```
+
+`expect.soft()` 可与 `.not`、`.resolves`、`.rejects` 和自定义匹配器配合使用。在测试之外，或并发测试执行过第一个 `await` 以后，匹配失败仍会正常抛出异常。
+
+<a id="polling" />
+
+## 轮询
+
+`expect.poll()` 调用函数、等待结果并应用匹配器。它会重试直到匹配通过。匹配器会返回 Promise：
+
+```ts title="example.test.ts" icon="/icons/typescript.svg"
+test("the queue drains", async () => {
+  await expect.poll(() => queue.length).toBe(0);
+  await expect.poll(() => fetchStatus(), { interval: 10, timeout: 500, message: "status" }).toBe("ready");
+});
+```
+
+| 选项               | 默认值  | 描述                                                                                                         |
+| ---------- | ------- | ----------------------------------------------------------------- |
+| `interval` | `50` | 尝试之间的间隔（毫秒） |
+| `timeout` | `1000` | Promise 以最后一次失败原因拒绝前等待的毫秒数 |
+| `message` | | 匹配失败时显示的自定义消息，类似 `expect(x, msg)` |
+
+- `interval` 和 `timeout` 根据真实时间计算，即使启用了[模拟计时器](/test/dates-times)。每次尝试还会将模拟时钟推进 `interval`。
+- `expect.poll()` 不支持 `.resolves`、`.rejects`、`toThrow()` 以及快照匹配器。可以用 `vi.waitFor()` 处理这些匹配器。
+
+<a id="assertion-counting" />
 
 ## 断言计数
 
@@ -423,18 +688,70 @@ test("恰好两个断言", () => {
 
 `expect.assertions(count)` 有助于确保所有断言都运行，尤其是在包含多个代码路径的复杂异步代码中。
 
+<a id="custom-equality" />
+
+## 自定义相等性比较
+
+使用 `expect.addEqualityTesters()` 来为 `toEqual()`、`toStrictEqual()`、`toMatchObject()`、`toHaveBeenCalledWith()` 等深度相等匹配器注册自定义类型的比较器。如果比较器不能处理两个值，则返回 `undefined`，否则返回 `true` 或 `false`。
+
+```ts title="example.test.ts" icon="/icons/typescript.svg"
+function areVolumesEqual(a: unknown, b: unknown) {
+  if (a instanceof Volume && b instanceof Volume) return a.equals(b);
+  return undefined;
+}
+
+expect.addEqualityTesters([areVolumesEqual]);
+
+test("1 L is 1000 mL", () => {
+  expect({ size: new Volume(1, "L") }).toEqual({ size: new Volume(1000, "mL") });
+});
+```
+
+在测试文件中注册的比较器会一直有效到该文件结束。在[预加载脚本](/test/lifecycle#global-setup-and-teardown)或测试文件导入的模块中注册的比较器适用于之后的所有文件。
+
+要在比较器内比较嵌套值，请调用 `this.equals(a, b, customTesters)`。`customTesters` 是比较器收到的第三个参数。
+
+<a id="test-state" />
+
+## 测试状态
+
+`expect.getState()` 返回正在运行的测试信息。自定义匹配器可以从 `this` 读取下列属性。
+
+```ts title="example.test.ts" icon="/icons/typescript.svg"
+describe("math", () => {
+  test("adds", () => {
+    const { currentTestName, testPath, assertionCalls } = expect.getState();
+    console.log(currentTestName); // "math adds"
+  });
+});
+```
+
+| 属性                   | 描述                                                                                                                                                                                                                                                                                                                   |
+| -------------------------- | ----------------------------------------------------------------------------------------- |
+| `currentTestName` | 将 `describe` 块的名称与测试名用空格连接。在 `"vitest"` 测试中用 `>` 连接 |
+| `testPath` | 测试文件的绝对路径 |
+| `assertionCalls` | 测试已执行的断言数 |
+| `expectedAssertionsNumber` | 传给 `expect.assertions()` 的计数，或 `null` |
+| `isExpectingAssertions` | 调用 `expect.hasAssertions()` 后为 `true`，除非测试也调用了 `expect.assertions()` |
+
+`expect.setState(state)` 将自定义属性合并到 `expect.getState()` 返回的对象。它也可以设置上面的三个断言属性。自定义匹配器的 `this` 上无法读取自定义属性。
+
+<a id="type-testing" />
+
 ## 类型测试
 
 Bun 包含用于测试 TypeScript 类型的 `expectTypeOf`，兼容 Vitest。
 
 ### expectTypeOf
 
-<Warning>这些函数在运行时不会执行任何操作。请单独运行 TypeScript 以验证类型检查。</Warning>
+<Warning>
+  这些函数在运行时不执行任何操作。可运行 [`bun check`](/runtime/check) 或 `bun test --check` 来验证类型断言。
+</Warning>
 
 `expectTypeOf` 函数提供类型级断言，由 TypeScript 类型检查器验证。要测试类型：
 
 1. 使用 `expectTypeOf` 编写类型断言
-2. 运行 `bunx tsc --noEmit` 检查类型是否正确
+2. 运行 `bun check`，检查类型是否正确
 
 ```ts title="example.test.ts" icon="/icons/typescript.svg"
 import { expectTypeOf } from "bun:test";
@@ -465,116 +782,171 @@ expectTypeOf(Promise.resolve(42)).resolves.toBeNumber();
 
 有关 `expectTypeOf` 匹配器的完整文档，请参阅 [API 参考](https://bun.com/reference/bun/test/expectTypeOf)。
 
+<a id="matchers" />
+
 ## 匹配器
 
 Bun 实现了以下匹配器。计划实现完整的 Jest 兼容性；请参阅[跟踪 issue](https://github.com/oven-sh/bun/issues/1825)。
 
+<a id="basic-matchers" />
+
 ### 基本匹配器
 
 | 状态 | 匹配器              |
-| ---- | ------------------- |
-| ✅   | `.not`              |
-| ✅   | `.toBe()`           |
-| ✅   | `.toEqual()`        |
-| ✅   | `.toBeNull()`       |
-| ✅   | `.toBeUndefined()`  |
-| ✅   | `.toBeNaN()`        |
-| ✅   | `.toBeDefined()`    |
-| ✅   | `.toBeFalsy()`      |
-| ✅   | `.toBeTruthy()`     |
-| ✅   | `.toStrictEqual()`  |
+| ------ | ------------------ |
+| ✅     | `.not`             |
+| ✅     | `.toBe()`          |
+| ✅     | `.toEqual()`       |
+| ✅     | `.toBeNull()`      |
+| ✅     | `.toBeUndefined()` |
+| ✅     | `.toBeNaN()`       |
+| ✅     | `.toBeDefined()`   |
+| ✅     | `.toBeFalsy()`     |
+| ✅     | `.toBeTruthy()`    |
+| ✅     | `.toStrictEqual()` |
+
+<a id="string-and-array-matchers" />
 
 ### 字符串和数组匹配器
 
 | 状态 | 匹配器                  |
-| ---- | ----------------------- |
-| ✅   | `.toContain()`           |
-| ✅   | `.toHaveLength()`        |
-| ✅   | `.toMatch()`             |
-| ✅   | `.toContainEqual()`      |
-| ✅   | `.stringContaining()`    |
-| ✅   | `.stringMatching()`      |
-| ✅   | `.arrayContaining()`     |
+| ------ | --------------------- |
+| ✅     | `.toContain()`        |
+| ✅     | `.toHaveLength()`     |
+| ✅     | `.toMatch()`          |
+| ✅     | `.toContainEqual()`   |
+| ✅     | `.stringContaining()` |
+| ✅     | `.stringMatching()`   |
+| ✅     | `.arrayContaining()`  |
+
+`expect.stringMatching()` 接受正则表达式。传入字符串时，会像 `new RegExp(string)` 一样将其作为正则表达式的源码。要查找字面字符串，请用 `expect.stringContaining()`。
+
+<a id="object-matchers" />
 
 ### 对象匹配器
 
 | 状态 | 匹配器                   |
-| ---- | ------------------------ |
-| ✅   | `.toHaveProperty()`      |
-| ✅   | `.toMatchObject()`       |
-| ✅   | `.toContainAllKeys()`    |
-| ✅   | `.toContainValue()`      |
-| ✅   | `.toContainValues()`     |
-| ✅   | `.toContainAllValues()`  |
-| ✅   | `.toContainAnyValues()`  |
-| ✅   | `.objectContaining()`    |
+| ------ | ----------------------- |
+| ✅     | `.toHaveProperty()`     |
+| ✅     | `.toMatchObject()`      |
+| ✅     | `.toContainAllKeys()`   |
+| ✅     | `.toContainValue()`     |
+| ✅     | `.toContainValues()`    |
+| ✅     | `.toContainAllValues()` |
+| ✅     | `.toContainAnyValues()` |
+| ✅     | `.objectContaining()`   |
+
+<a id="number-matchers" />
 
 ### 数字匹配器
 
 | 状态 | 匹配器                    |
-| ---- | ------------------------- |
-| ✅   | `.toBeCloseTo()`           |
-| ✅   | `.closeTo()`               |
-| ✅   | `.toBeGreaterThan()`       |
-| ✅   | `.toBeGreaterThanOrEqual()`|
-| ✅   | `.toBeLessThan()`          |
-| ✅   | `.toBeLessThanOrEqual()`   |
+| ------ | --------------------------- |
+| ✅     | `.toBeCloseTo()`            |
+| ✅     | `.closeTo()`                |
+| ✅     | `.toBeGreaterThan()`        |
+| ✅     | `.toBeGreaterThanOrEqual()` |
+| ✅     | `.toBeLessThan()`           |
+| ✅     | `.toBeLessThanOrEqual()`    |
+
+<a id="function-and-class-matchers" />
 
 ### 函数和类匹配器
 
 | 状态 | 匹配器              |
-| ---- | ------------------- |
-| ✅   | `.toThrow()`        |
-| ✅   | `.toBeInstanceOf()` |
+| ------ | ------------------- |
+| ✅     | `.toThrow()`        |
+| ✅     | `.toBeInstanceOf()` |
+
+<a id="promise-matchers" />
 
 ### Promise 匹配器
 
 | 状态 | 匹配器          |
-| ---- | -------------- |
-| ✅   | `.resolves()`   |
-| ✅   | `.rejects()`    |
+| ------ | ------------- |
+| ✅     | `.resolves()` |
+| ✅     | `.rejects()`  |
+
+<a id="mock-function-matchers" />
 
 ### 模拟函数匹配器
 
 | 状态 | 匹配器                       |
-| ---- | ----------------------------|
-| ✅   | `.toHaveBeenCalled()`        |
-| ✅   | `.toHaveBeenCalledTimes()`   |
-| ✅   | `.toHaveBeenCalledWith()`    |
-| ✅   | `.toHaveBeenLastCalledWith()`|
-| ✅   | `.toHaveBeenNthCalledWith()` |
-| ✅   | `.toHaveReturned()`          |
-| ✅   | `.toHaveReturnedTimes()`     |
-| ✅   | `.toHaveReturnedWith()`      |
-| ✅   | `.toHaveLastReturnedWith()`  |
-| ✅   | `.toHaveNthReturnedWith()`   |
+| ------ | ------------------------------------ |
+| ✅     | `.toHaveBeenCalled()`                |
+| ✅     | `.toHaveBeenCalledTimes()`           |
+| ✅     | `.toHaveBeenCalledWith()`            |
+| ✅     | `.toHaveBeenLastCalledWith()`        |
+| ✅     | `.toHaveBeenNthCalledWith()`         |
+| ✅     | `.toHaveBeenCalledExactlyOnceWith()` |
+| ✅     | `.toHaveBeenCalledBefore()`          |
+| ✅     | `.toHaveBeenCalledAfter()`           |
+| ✅     | `.toHaveReturned()`                  |
+| ✅     | `.toHaveReturnedTimes()`             |
+| ✅     | `.toHaveReturnedWith()`              |
+| ✅     | `.toHaveLastReturnedWith()`          |
+| ✅     | `.toHaveNthReturnedWith()`           |
+| ✅     | `.toHaveResolved()`                  |
+| ✅     | `.toHaveResolvedTimes()`             |
+| ✅     | `.toHaveResolvedWith()`              |
+| ✅     | `.toHaveLastResolvedWith()`          |
+| ✅     | `.toHaveNthResolvedWith()`           |
+
+<a id="snapshot-matchers" />
 
 ### 快照匹配器
 
 | 状态 | 匹配器                              |
-| ---- | ---------------------------------- |
-| ✅   | `.toMatchSnapshot()`               |
-| ✅   | `.toMatchInlineSnapshot()`         |
-| ✅   | `.toThrowErrorMatchingSnapshot()`  |
-| ✅   | `.toThrowErrorMatchingInlineSnapshot()` |
+| ------ | --------------------------------------- |
+| ✅     | `.toMatchSnapshot()`                    |
+| ✅     | `.toMatchInlineSnapshot()`              |
+| ✅     | `.toThrowErrorMatchingSnapshot()`       |
+| ✅     | `.toThrowErrorMatchingInlineSnapshot()` |
+| ✅     | `.toMatchFileSnapshot()`                |
+
+<a id="utility-matchers" />
 
 ### 工具匹配器
 
 | 状态 | 匹配器            |
-| ---- | ----------------- |
-| ✅   | `.extend`         |
-| ✅   | `.anything()`     |
-| ✅   | `.any()`          |
-| ✅   | `.assertions()`   |
-| ✅   | `.hasAssertions()`|
+| ------ | -------------------------- |
+| ✅     | `.extend`                  |
+| ✅     | `.anything()`              |
+| ✅     | `.any()`                   |
+| ✅     | `.toSatisfy()`             |
+| ✅     | `.assertions()`            |
+| ✅     | `.hasAssertions()`         |
+| ✅     | `.addEqualityTesters()`    |
+| ✅     | `.getState()`              |
+| ✅     | `.setState()`              |
+| ✅     | `.addSnapshotSerializer()` |
 
-### 未实现
+`expect.toSatisfy(predicate)` 可以像 `expect.any()` 一样代表一个值。它可以匹配使 `predicate` 返回真值的任何值：
 
-| 状态 | 匹配器                     |
-| ---- | -------------------------- |
-| ❌   | `.addSnapshotSerializer()` |
+```ts title="example.test.ts" icon="/icons/typescript.svg"
+const isOdd = (n: number) => n % 2 === 1;
+
+test("the count is odd", () => {
+  expect({ count: 3 }).toEqual({ count: expect.toSatisfy(isOdd) });
+  expect({ count: 2 }).toEqual({ count: expect.not.toSatisfy(isOdd) });
+});
+```
+
+与 Jest 和 Vitest 一样，也可将任何具有 `asymmetricMatch(value)` 方法的对象用作匹配器：
+
+```ts title="example.test.ts" icon="/icons/typescript.svg"
+const anyFunction = { asymmetricMatch: (value: unknown) => typeof value === "function" };
+
+test("the callback is a function", () => {
+  expect({ callback: () => {} }).toEqual({ callback: anyFunction });
+});
+```
+
+<a id="best-practices" />
 
 ## 最佳实践
+
+<a id="use-descriptive-test-names" />
 
 ### 使用描述性的测试名称
 
@@ -589,6 +961,8 @@ test("价格计算", () => {
   // 测试实现
 });
 ```
+
+<a id="group-related-tests" />
 
 ### 分组相关测试
 
@@ -612,6 +986,8 @@ describe("用户认证", () => {
 });
 ```
 
+<a id="use-appropriate-matchers" />
+
 ### 使用合适的匹配器
 
 ```ts title="auth.test.ts" icon="/icons/typescript.svg"
@@ -625,6 +1001,8 @@ expect(users.length === 3).toBe(true);
 expect(user.email.includes("@")).toBe(true);
 expect(response.status >= 200).toBe(true);
 ```
+
+<a id="test-error-conditions" />
 
 ### 测试错误情况
 
@@ -641,6 +1019,8 @@ test("应处理异步错误", async () => {
   }).rejects.toThrow("未找到用户");
 });
 ```
+
+<a id="use-setup-and-teardown" />
 
 ### 使用初始化和清理
 

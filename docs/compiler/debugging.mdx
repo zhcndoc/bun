@@ -1,0 +1,307 @@
+---
+title: "测试和调试已编译程序"
+sidebarTitle: "测试与调试"
+description: "查看可执行文件的堆栈跟踪、源映射、崩溃报告和性能分析结果，以及如何编译运行测试"
+---
+
+<Warning>提前编译是实验性功能。</Warning>
+
+用 [`bun compile`](/compiler/aot) 构建的可执行文件支持堆栈跟踪、崩溃报告和性能分析器。它不支持断点，可用 `bun --inspect-brk ./app.ts` 调试源码。若问题仅出现在可执行文件中，请查看[兼容性](/compiler/compatibility)。
+
+<a id="stack-traces" />
+
+## 堆栈跟踪
+
+```ts repo.ts icon="/icons/typescript.svg"
+class Repo {
+  find(id: number): string {
+    if (id < 0) throw new RangeError("bad id " + id);
+    return "x";
+  }
+}
+new Repo().find(-1);
+```
+
+```bash terminal icon="terminal"
+bun compile ./repo.ts && ./repo
+```
+
+```txt
+RangeError: bad id -1
+      at find (./repo.ts:3:27)
+      at ./repo.ts:7:12
+```
+
+堆栈跟踪不用源映射也能指向源码文件及其中的行列。路径相对于构建所在目录，例如 `./node_modules/pkg/index.js` 或 `../shared/log.ts`。错误信息不附带源码片段。
+
+<a id="minified-executables-and-external-source-maps" />
+
+### 压缩后的可执行文件与外部源映射
+
+```bash terminal icon="terminal"
+bun compile --minify --sourcemap=external ./repo.ts && ./repo
+```
+
+```txt
+RangeError: bad id -1
+      at <anonymous> (./compiled.js:4:2)
+      at ./compiled.js:1:4
+```
+
+`--sourcemap=external` 将函数名、路径、行和列从可执行文件移入 `repo.map`。代码对应的堆栈帧会指向实际上不存在的 `compiled.js`。任意源映射库都可将这些位置映射回源码中的名称、文件和行。请保留各次部署构建的映射文件，但不要随应用分发。
+
+内置模块的堆栈帧会保留原名，例如 `at emit (node:events:3869:6)`。
+
+此标志和 [`--no-compile-function-source`](/compiler/size#make-it-smaller) 一样会移除函数的源码文本，因此 `handler.toString()` 返回 `function handler() { [native code] }`。`handler.name` 仍可使用，`--minify` 会缩短该名称。
+
+<a id="keep-every-name-out-of-the-executable" />
+
+### 在可执行文件中隐藏名称
+
+```bash terminal icon="terminal"
+bun compile --obfuscate ./repo.ts
+```
+
+`--obfuscate` 包含 `--sourcemap=external` 的全部行为，并将各个函数和类的 `name` 设为 `""`。请检查读取名称的代码，例如以 `constructor.name` 作键的表会把所有类放在同一键下。`__dirname` 和 `__filename` 是[可执行文件中的路径](/compiler/compatibility#paths)。属性名和字符串仍保留以供程序运行。`#count` 等私有名称不会保留，因此装饰器取得的私有成员 `context.name` 会是简短名称。
+
+<a id="list-the-strings-in-the-executable" />
+
+### 列出可执行文件中的字符串
+
+若要确认可执行文件中是否包含某个词，请列出其中的字符串。Bun 在文件中会合并重叠的字符串、压缩字符串，并将一些字符串转为机器码，所以直接搜索原始字节并不可靠。
+
+```bash terminal icon="terminal"
+bun compile ./repo.ts
+bun build --aot-stored-strings ./repo > strings.bin
+bun build --aot-stored-strings-json ./repo > strings.jsonl
+```
+
+- `--aot-stored-strings` 以 UTF-8 输出每个字符串，末尾加一个零字节。
+- `--aot-stored-strings-json` 每行输出一个 JSON 对象，记录各字符串在文件中的位置。
+
+两个列表也包含仅存在于机器码中的字符串，例如 `case` 标签或 `===` 另一侧的字符串。
+
+JSON 输出如下：
+
+```json
+{"type":"section","image":0,"section":"Text","offset":141190064,"length":88033}
+{"type":"string","image":0,"section":"Text","offset":141190065,"length":6,"encoding":"latin1","text":"bad id"}
+{"type":"uncovered","image":0,"section":"Text","offset":141190064,"length":1,"isZero":true}
+```
+
+| `type` | 含义 |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `image` | 已编译程序。 |
+| `section` | 程序中包含字符串的段。 |
+| `string` | 字符串。编码为 `latin1`、`utf16le` 或 `utf8` 时，字符串是偏移 `offset` 处的 `length` 个字节。若使用 `coded` 或 `compressed`，这些字节是一个可与其他字符串共享的压缩块。 |
+| `uncovered` | 段中不属于任何字符串的字节。 |
+
+如果有非零字节不属于任何字符串，两个命令均以 `1` 退出。无法读取文件时以 `2` 退出。
+
+列表省略 Bun 自身的字符串、嵌入的文件，以及程序以数字比较的单个字符。
+
+<a id="use-with-sentry" />
+
+### 配合 Sentry 使用
+
+```bash terminal icon="terminal"
+bun compile --minify --sourcemap=external ./src/index.ts --outfile dist/app
+sentry-cli sourcemaps upload --org my-org --project my-project dist
+```
+
+`@sentry/bun` 和 `@sentry/node` 的用法一致。Sentry 以调试 ID 将事件匹配到源映射，因此无需创建 release、设置 URL 前缀或运行 `sentry-cli sourcemaps inject`。部署 `dist/app` 时无需其 `app.map` 和 `app.map.js`。
+
+<a id="crash-reports" />
+
+## 崩溃报告
+
+进程崩溃时，Bun 向 stderr 输出报告，末尾是代码的堆栈跟踪。`Build ID:` 行对应 `bun compile` 打印的 `build id`。请附上报告[提交问题](https://github.com/oven-sh/bun/issues)。
+
+<a id="run-your-tests-compiled" />
+
+## 编译运行测试
+
+```ts math.test.ts icon="/icons/typescript.svg"
+import { expect, test } from "bun:test";
+
+test("add", () => {
+  expect(1 + 2).toBe(3);
+});
+```
+
+```bash terminal icon="terminal"
+bun test --aot
+```
+
+```txt
+math.test.ts:
+(pass) add
+```
+
+`bun test --aot` 按 `bun compile` 的方式编译测试文件、预加载项及其导入的所有内容，再运行编译后的代码。相对于 `bun run` 的大部分[行为差异](/compiler/compatibility)都会在测试中复现，与可执行文件一致。
+
+`--isolate`、`--parallel`、`--rerun-each`、`--coverage` 和快照的行为与 `bun test` 相同。`--isolate=modules` 与 `--isolate` 行为一致。`--watch`、`--hot` 和 `--inspect` 会报错退出。
+
+`--shard=i/n` 会把导入相同代码的测试文件分组，因而可能与 `bun test` 的拆分不同。每台机器都需要检出相同版本。如传入 `--timings` 文件，也要使用同一份。
+
+<a id="what-differs-from-an-executable" />
+
+### 与可执行文件的差异
+
+测试运行会放宽部分规则，以便测试执行。
+
+| | 测试运行中 | 在可执行文件中 |
+| ---------------------------------------------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| 类型错误 | 警告，测试仍会运行 | 构建终止 |
+| 语法错误或无法解析的导入 | 加载该文件的测试文件失败 | 构建终止 |
+| 替换导出项和内置对象成员 | 测试代码可替换，有[部分限制](#what-a-test-cant-replace) | [内置对象的方法为只读](/compiler/compatibility#built-in-objects-are-read-only) |
+| 加载未编译的文件 | 测试代码可以加载，文件从源代码运行 | 未指定 `--aot-allow-code-from-disk` 时抛出异常 |
+| `delete require.cache[path]`、`resetModules()` | 从源码重新加载该文件 | 每个模块运行一次 |
+| `import.meta.dir` | 磁盘上的目录，不嵌入文件 | `/$bunfs/root` 下的目录 |
+| `process.env.NODE_ENV`、`process.platform`、`process.arch` | 运行时读取，测试可修改 | 常量 |
+| `process.versions`、`process.release`、`process.isBun` | 测试可修改 | 只读 |
+| 错误 | 输出源代码片段 | [无源代码片段](#stack-traces) |
+| 未使用的代码 | 编译并以 `--coverage` 统计覆盖率 | 移除 |
+
+部分构建错误（比如宏调用 `TS100053`）会在第一个测试前终止整次运行。
+
+测试不涵盖嵌入文件，因此也要运行可执行文件本身。如果构建时使用 `--aot-allow-code-from-disk`，也请将其传给 `bun test --aot`。
+
+运行结束时，Bun 会列出拒绝的内置对象写入、拒绝的加载操作和从源码运行的已编译文件，即使错误已被代码捕获。
+
+<a id="what-a-test-cant-replace" />
+
+### 测试无法替换的内容
+
+只有测试代码可替换内置方法，包括测试文件、预加载项和仅由测试导入的辅助文件。程序本身的文件会像在可执行文件中一样抛出 `TypeError`。
+
+文件符合以下任一条件时属于程序本身：
+
+- `package.json` 将它指定为入口。
+- 本次测试运行中的另一个程序文件导入它。
+- 测试运行外的文件用相对路径导入它。`@/patch` 等别名不算。
+
+Bun 将其他文件视为测试代码。如果传入 `--aot-allow-code-from-disk`，则将所有文件视为测试代码。要主动将辅助文件标记为测试代码，可以在其中添加 `import "bun:test"`，或通过预加载方式载入。
+
+构建还需要识别测试替换、监视或模拟的内置对象成员和导出。如果无法识别，调用将抛出 `TypeError` 并说明改法。运行时计算名称（如 `Object.prototype[name] = 1`）或使用未编译的辅助文件时，可能发生此情况。
+
+有些会被语言自动查找的成员无法替换：
+
+```ts iterator.test.ts icon="/icons/typescript.svg"
+import { test } from "bun:test";
+
+test("patched iterator", () => {
+  Array.prototype[Symbol.iterator] = Array.prototype.keys;
+});
+```
+
+```bash terminal icon="terminal"
+bun test --aot ./iterator.test.ts
+```
+
+```txt
+(fail) patched iterator
+1 write to read-only built-ins failed during this run, even where the error was caught. Code that continued after one may have left its work half done:
+  Cannot assign to Array.prototype[Symbol(Symbol.iterator)], at iterator.test.ts:4:9, while iterator.test.ts ran
+```
+
+| 抛出 `TypeError` | 像在 `bun test` 中一样可用 |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 数组、字符串和类型化数组的 `Symbol.iterator`，生成器及内置对象迭代器的 `next`。 | `Map` 和 `Set` 的 `Symbol.iterator`，以及 `values`、`keys` 和 `entries`。 |
+| 内置对象的 `constructor` 和 `Symbol.species`。 | `map`、`slice`、`Array.from` 和 `then`。 |
+| `RegExp.prototype` 的 `Symbol.match`、`Symbol.replace` 和 `Symbol.split`。 | `exec` 和 `test`，以及 `String.prototype` 的 `match`、`replace` 和 `split`。 |
+| `Symbol.toPrimitive`、`Symbol.hasInstance` 和已存在的 `Symbol.toStringTag`。 | `toString`、`valueOf` 和 `toJSON`。 |
+| 内置原型上的索引，例如 `Array.prototype[0]`。`Object.prototype` 上的符号键或 `then`。 | `Object.prototype` 上用名称标识的属性。 |
+| 内置对象的原型，例如 `Object.setPrototypeOf(Array.prototype, other)`。 | 子类，例如 `class List extends Array {}`。 |
+
+需要这些操作的测试，请直接使用 `bun test` 运行。
+
+<a id="module-mocks" />
+
+### 模块模拟
+
+`mock.module()`、`vi.mock()`、`jest.mock()` 和用于模块导出的 `spyOn()` 的行为与 [`bun test`](/test/mocks) 一致。区别在于文件的运行时机：
+
+- 模拟开始或结束后，`bun test` 可重新运行导入被模拟模块的文件。采用 `--aot` 时，其中部分文件不能运行两次，因此会保留已经计算的值。
+- 模拟工厂不能加载自身会导入被模拟模块或包的文件。可参见[保留原模块的部分内容](/test/mocks#keeping-part-of-the-original-module)。
+- 被模拟的文件可能比在 `bun test` 下运行次数更多。
+- `vi.importActual()` 取得的模拟前原模块通常运行已编译代码。调用 `resetModules()` 之后，可能从源码运行。
+- CommonJS 文件的模拟会随其测试文件结束。如果预加载项用 `require()` 加载了该文件，`bun test` 可能将模拟沿用到后续测试文件。
+
+运行结束时，Bun 会列出它已知受影响的文件。
+
+## 按编译器规则运行源码
+
+```ts patch.ts icon="/icons/typescript.svg"
+Array.prototype.push = () => 0;
+```
+
+```bash terminal icon="terminal"
+bun run --aot ./patch.ts
+```
+
+```txt
+error: TS100014: this assignment always throws: built-in objects are read-only in a compiled executable
+```
+
+`bun run --aot` 执行与 `bun compile` 相同的检查。如果构建会失败，则以 `1` 退出。否则使用[只读的内置对象](/compiler/compatibility#built-in-objects-are-read-only)运行源文件。`--watch` 和 `--inspect` 均可用。
+
+此模式不编译代码，因此不会出现相对于 [`bun run`](/compiler/compatibility) 的其他差异。若要检查这些差异，请用 `bun test --aot` 或构建可执行文件。
+
+<a id="find-the-guards-that-fail" />
+
+## 查找未通过的守卫检查
+
+```ts total.ts icon="/icons/typescript.svg"
+function total(rows: { id: number }[]): number {
+  let sum = 0;
+  for (const row of rows) sum += row.id;
+  return sum;
+}
+console.log(total(JSON.parse(process.argv[2] ?? "[]")));
+```
+
+```bash terminal icon="terminal"
+bun check --aot --explain=guards ./total.ts
+```
+
+```txt
+3 type guards can fail at run time. A guard checks the type of a value. If it fails, the result is the same, only slower.
+
+3 |   for (const row of rows) sum += row.id;
+                 ^
+note: If this isn't of the expected type, only this one operation runs slower
+   at total.ts:3:14
+
+Only a guard that fails in code that runs a lot is worth a fix. --explain shows where a value loses its type, and what to change.
+```
+
+[守卫检查](/compiler/types#when-a-value-doesnt-match-its-type)失败不会改变程序行为，只会让单次操作变慢，或让调用的其余部分转入较慢的函数版本。若热点函数运行比预期慢，可查看此报告。
+
+<a id="profiles" />
+
+## 性能分析
+
+```bash terminal icon="terminal"
+BUN_OPTIONS="--cpu-prof" ./app    # a .cpuprofile for Chrome DevTools or VS Code
+BUN_OPTIONS="--heap-prof" ./app   # a heap profile
+```
+
+两种性能分析均按名称显示函数、类和文件。对于编译后的代码，`perf`、`gdb` 和 Instruments 只显示地址。Linux 上可加 `--aot-symbols` 构建，使这些工具也显示函数名。
+
+堆快照中的对象可能少于 `bun run`，因为编译器会移除从未读取的变量。
+
+<a id="the-inspector" />
+
+## 检查器
+
+```bash terminal icon="terminal"
+bun compile --compile-inspector ./app.ts
+BUN_INSPECT="ws://127.0.0.1:6499/app" ./app
+```
+
+支持控制台、堆快照和 CPU 性能分析。断点、单步执行和 `debugger` 语句不可用。
+
+`node:inspector` 的 `inspector.open()` 也需要该标志。未启用时调用不会有任何效果，`inspector.url()` 将保持为 `undefined`。
+
+控制台中运行的代码可更改全局对象及 `node:http` 等模块，已编译代码能看到更改。编译器为支持此行为，会生成更大且更慢的可执行文件。请勿在生产构建中启用。

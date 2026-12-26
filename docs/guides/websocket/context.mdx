@@ -37,7 +37,7 @@ Bun.serve({
 
 ---
 
-通常会从传入请求中读取 cookies/headers 以识别连接的客户端。
+通常从传入请求的 cookie 或标头识别客户端。如使用 cookie 做身份验证，请先[检查 `Origin` 标头](/runtime/http/websockets#contextual-data)，再调用 `server.upgrade()`。
 
 ```ts server.ts icon="/icons/typescript.svg"
 type WebSocketData = {

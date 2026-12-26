@@ -1,0 +1,908 @@
+---
+title: "类型检查"
+description: "使用 bun check 检查 TypeScript 项目中的类型"
+---
+
+`bun check` 对 TypeScript 项目进行类型检查。它会读取 `tsconfig.json`，给出与 TypeScript 7.1 的 `tsc` 相同的错误，并使用所有 CPU 核心。
+
+```bash terminal icon="terminal"
+bun check
+```
+
+```txt
+src/index.ts(3,25): error TS2322: Type 'string' is not assignable to type 'number'.
+Found 1 error in 1 file, checked 2 files [14.00ms]
+```
+
+`bun check` 找到错误时以退出码 `1` 退出，无错误则以 `0` 退出。除[增量检查](#incremental-checks)保存的结果外，它不写入文件。
+
+```txt
+✓ No type errors in 2 files [14.00ms]
+```
+
+要在同一条命令中先检查类型，再运行、构建或测试，可使用 [`--check` 标志](#check-before-you-run-build-or-test)。
+
+```bash terminal icon="terminal"
+bun --check src/index.ts
+```
+
+<a id="set-up-a-project" />
+
+## 设置项目
+
+[`bun init`](/runtime/templating/init) 会自动完成以下设置。已有项目可以按下面的步骤操作。
+
+<Steps>
+  <Step title="Install Bun's type declarations">
+
+    ```bash terminal icon="terminal"
+    bun add -d @types/bun
+    ```
+
+    [`@types/bun`](/typescript) 声明 Bun 提供的内容：`console`、`fetch`、`Bun` 和 `bun:test` 等模块。
+
+  </Step>
+  <Step title="List them in tsconfig.json">
+
+    ```json tsconfig.json icon="file-json"
+    {
+      "compilerOptions": {
+        "types": ["bun"]
+      }
+    }
+    ```
+
+    从 TypeScript 6.0 开始，只有 `types` 列出的 `node_modules/@types` 下的软件包才会被纳入。请列出代码所依赖的所有软件包，例如 `["bun", "react"]`。
+
+  </Step>
+  <Step title="Add a script">
+
+    ```json package.json icon="file-json"
+    {
+      "scripts": {
+        "typecheck": "bun check"
+      }
+    }
+    ```
+
+  </Step>
+</Steps>
+
+不一定需要 `tsconfig.json`。未配置时，`bun check` 使用[默认编译选项](#without-a-tsconfigjson)，并纳入已安装的 `@types/bun`。
+
+同样不必安装 `typescript` 软件包。`Array`、`Promise`、DOM 以及 TypeScript 的其他 `lib.*.d.ts` 文件中的声明均内置于 Bun。
+
+编辑器不使用 `bun check`，而是运行自己的 TypeScript。若要使两者的结果一致，请[安装与 `bun check` 匹配的 TypeScript 版本](#bun-check-and-my-editor-disagree)。
+
+<a id="replace-tsc" />
+
+## 替换 `tsc`
+
+`bun check` 与 `tsc` 一样读取 `tsconfig.json` 并检查相同的文件，因此大多数项目只需替换命令。
+
+| 原命令 | 可用命令 |
+| ------------------------------------ | ------------------------------ |
+| `tsc --noEmit`                       | `bun check`                    |
+| `tsc --noEmit -p packages/server`    | `bun check -p packages/server` |
+| `tsc -b`                             | `bun check -b`                 |
+| `tsc --noEmit && bun src/index.ts`   | `bun --check src/index.ts`     |
+| `tsc --noEmit && bun test`           | `bun test --check`             |
+| `tsc --noEmit && bun build ./app.ts` | `bun build --check ./app.ts`   |
+
+生成 `.d.ts` 文件时请保留 `tsc`。`bun check` 仅检查类型。
+
+<a id="coming-from-typescript-5" />
+
+### 从 TypeScript 5 迁移
+
+无论安装何种版本的 `typescript`，`bun check` 的行为均与 TypeScript 7.1 一致。TypeScript 6 和 7 修改了部分默认值，并移除了一些编译选项。
+
+三项默认值发生变化：
+
+| 默认值 | 可能看到的变化 | 处理方式 |
+| ------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| 开启 `strict` | 出现 `TS7006: Parameter 'x' implicitly has an 'any' type` 等新错误 | 修复错误，或设置 `"strict": false` |
+| `types` 为空 | `Cannot find name 'process'`，以及 `'describe'`、`'Bun'` 找不到 | 列出所需的软件包，例如 `"types": ["node"]` |
+| 检查副作用导入 | 对 `import "./index.css"` 报告 `TS2882` | [声明文件类型](#cannot-find-module-logosvg-or-indexcss) |
+
+如果 `tsconfig.json` 中有已移除的选项，`bun check` 会报告该选项，并在修复前不检查任何文件。`tsc` 的行为相同。
+
+| `tsconfig.json` 中的设置 | 处理方式 |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `"moduleResolution": "node"`、`"node10"`、`"classic"` | 使用 `"bundler"`。对于由 Node.js 直接执行的未打包代码，请使用 `"nodenext"` |
+| `"baseUrl": "."` | 移除它，并让 `paths` 中的每项以 `./` 开头 |
+| `"target": "es5"` | 使用 `"es2015"` 或更高版本 |
+| `"module": "amd"`、`"umd"`、`"system"` | 使用 `"preserve"`、`"nodenext"` 或 `"commonjs"` |
+| `"downlevelIteration"`、`"outFile"` | 移除对应选项 |
+| `"esModuleInterop": false`、`"alwaysStrict": false` | 移除对应选项，两者始终开启 |
+
+```json tsconfig.json icon="file-json"
+{
+  "compilerOptions": {
+    "target": "es5", // [!code --]
+    "target": "es2022", // [!code ++]
+    "moduleResolution": "node", // [!code --]
+    "moduleResolution": "bundler", // [!code ++]
+    "baseUrl": ".", // [!code --]
+    "paths": { "@/*": ["src/*"] }, // [!code --]
+    "paths": { "@/*": ["./src/*"] } // [!code ++]
+  }
+}
+```
+
+请参阅 [TypeScript 6 和 7](/typescript-6)，查看 Bun 推荐的 `tsconfig.json`。
+
+<a id="run-in-ci" />
+
+## 在 CI 中运行
+
+安装依赖，然后运行 `bun check`。如果出现类型错误，作业会失败。
+
+如果项目通过 `references` 连接，可运行 [`bun check -b`](#every-project) 检查全部项目。
+
+### GitHub Actions
+
+```yaml .github/workflows/typecheck.yml icon="file-code"
+name: Type check
+on: [push, pull_request]
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun check
+```
+
+在 GitHub Actions 中，`bun check` 还会为每个错误打印工作流命令。GitHub 会将错误作为注解显示在拉取请求差异的相应行上，无需配置 problem matcher。
+
+```txt
+::error file=src/index.ts,line=3,col=25,endLine=3,endColumn=27,title=TS2322::Type 'string' is not assignable to type 'number'.
+```
+
+<a id="gitlab-ci-and-other-providers" />
+
+### GitLab CI 和其他服务
+
+使用 [`oven/bun`](https://hub.docker.com/r/oven/bun) 镜像，或在更早的步骤安装 Bun。
+
+```yaml .gitlab-ci.yml icon="file-code"
+typecheck:
+  image: oven/bun:latest
+  script:
+    - bun install --frozen-lockfile
+    - bun check
+```
+
+<a id="what-to-expect-in-ci" />
+
+### CI 中的行为
+
+- **每条错误占一行。** 当输出目标不是终端时，`bun check` 会按 `tsc --pretty false` 的格式输出错误。为 `tsc` 编写的问题匹配器与脚本可以继续使用。
+- **错误发送到标准输出。** 汇总行发送到标准错误。
+- **缓存可选。** 若要在下一个作业中复用[增量检查](#incremental-checks)，请将 `*.bun-check.tsbuildinfo` 恢复到位于相同路径的检出目录中。
+- **不能空跑。** 没有可检查的内容时，`bun check` 会以退出码 `1` 结束。作业在错误目录运行时会失败，避免误判为通过。
+- **共享运行器。** `bun check` 每个 CPU 核心启动一个线程。使用 `--threads 4` 可以减少线程数。
+
+要一步检查类型并运行测试，请使用 `bun test --check`。只有测试文件及其全部导入项均没有类型错误时，Bun 才会运行测试。
+
+```yaml .github/workflows/test.yml icon="file-code"
+- run: bun test --check
+```
+
+<a id="check-before-you-commit" />
+
+## 提交前检查
+
+在 Git 钩子中运行 `bun check` 可在类型错误进入 CI 前发现它们。
+
+```bash .git/hooks/pre-commit icon="terminal"
+#!/bin/sh
+bun check
+```
+
+```bash terminal icon="terminal"
+chmod +x .git/hooks/pre-commit
+```
+
+使用 [lint-staged](https://github.com/lint-staged/lint-staged) 时，可只检查已暂存的文件及其导入的文件：
+
+```json package.json icon="file-json"
+{
+  "lint-staged": {
+    "*.{ts,tsx}": "bun check"
+  }
+}
+```
+
+lint-staged 会把已暂存文件的名称加到命令中，例如 `bun check src/a.ts src/b.ts`。`bun check` 仍会为这些文件加载你的 `tsconfig.json`。而 `tsc` 在接收文件名时不会加载 `tsconfig.json`。
+
+<Note>
+  修改一个文件可能使导入它的另一个文件发生错误。只检查暂存文件会漏掉这样的错误，因此也要在 CI 中对整个项目运行 `bun check`。
+</Note>
+
+<a id="choose-what-to-check" />
+
+## 选择检查范围
+
+<a id="the-whole-project" />
+
+### 整个项目
+
+未提供参数时，`bun check` 会在当前目录查找 `tsconfig.json`，再逐级搜索父目录。它会检查 `files`、`include` 和 `exclude` 选中的文件。
+
+```bash terminal icon="terminal"
+bun check
+```
+
+<a id="another-project" />
+
+### 其他项目
+
+将 `-p` 与 `tsconfig.json` 或包含该文件的目录一起使用。
+
+```bash terminal icon="terminal"
+bun check -p packages/server
+bun check -p tsconfig.test.json
+```
+
+<a id="some-files-or-directories" />
+
+### 部分文件或目录
+
+传入文件或目录，可只检查这些文件及其导入的内容。
+
+```bash terminal icon="terminal"
+bun check src/index.ts
+bun check packages/server packages/shared
+```
+
+Bun 为每个文件使用与编辑器相同的 `tsconfig.json` 进行检查：
+
+- Bun 使用最近的 `tsconfig.json`。
+- 如果该 `tsconfig.json` 未包含当前文件，但有 `references`，Bun 会使用包含该文件的被引用项目。由 `tsconfig.json` 生成的 `create vite` 采用此方式。
+- 如果没有项目包含此文件，Bun 仍会使用最近的 `tsconfig.json` 的选项来检查该文件。
+
+若只需报告明确指定的文件的错误，无需报告它们导入的其他文件的错误，可加上 `--no-follow-imports`。Bun 仍会加载整个项目，因此各文件的报错与检查完整项目时一致。
+
+```bash terminal icon="terminal"
+bun check --no-follow-imports src/index.ts src/server.ts
+bun check -p tsconfig.json --no-follow-imports @changed-files.txt
+```
+
+每个路径都必须指向项目包含或导入的文件。`tsconfig.json` 中的错误和影响整个程序的错误（例如缺失全局类型）始终会报告。
+
+指定目录会包含该目录中的项目文件。如果项目在该目录中没有文件，Bun 就会检查该目录中未被 `exclude` 排除的所有文件。例如 `include` 为 `["src"]` 时执行 `bun check scripts`。
+
+<a id="without-a-tsconfig-json" />
+
+<a id="without-a-tsconfigjson" />
+
+### 没有 `tsconfig.json` 时
+
+Bun 使用 [`bun init`](/runtime/templating/init) 写出的编译器选项，除三个可选的严格性规则 `noUncheckedIndexedAccess`、`noImplicitOverride` 和 `noFallthroughCasesInSwitch` 之外。
+
+```json
+{
+  "lib": ["ESNext"],
+  "target": "ESNext",
+  "module": "Preserve",
+  "moduleDetection": "force",
+  "jsx": "react-jsx",
+  "allowJs": true,
+  "moduleResolution": "bundler",
+  "allowImportingTsExtensions": true,
+  "verbatimModuleSyntax": true,
+  "noEmit": true,
+  "strict": true,
+  "skipLibCheck": true
+}
+```
+
+<a id="incremental-checks" />
+
+## 增量检查
+
+使用 `--incremental` 时，`bun check` 会保存检查结果。下次运行只检查本次改动可能影响的文件，并报告其他文件先前保存的错误。
+
+```bash terminal icon="terminal"
+bun check --incremental
+```
+
+只有此标志或 `-i` 能启用增量检查。没有它时，Bun 会检查每个文件，即使 `tsconfig.json` 设置了 `incremental` 或 `composite`，或命令传入了 `-b`。
+
+| 变更内容 | Bun 会再次检查 |
+| ------------------------------------------------------------------------ | -------------------------------------------------- |
+| 无 | 无 |
+| 带返回类型或返回 JSX 元素的函数体 | 该文件 |
+| 导出或其引用的声明 | 该文件及依赖此导出的文件 |
+| 改变文件加载顺序的导入 | 每个文件 |
+| 全局声明、模块扩充、选项或 Bun 版本 | 每个文件 |
+
+使用 `--timing` 可查看 Bun 检查了多少个文件。使用 `--force` 检查所有文件。
+
+某些递归类型的检查结果取决于哪个文件先使用它。未标注类型的数组（例如 `const list = []`）也可能如此。因此，增量检查的报错可能与完整检查不同，`tsc --incremental` 也会发生这种情况。要取得完整检查的结果，请传入 `--force`。
+
+Bun 将检查结果保存在 `tsconfig.bun-check.tsbuildinfo`，位于 `tsc` 写入 `tsconfig.tsbuildinfo` 的同一位置。`outDir` 和 `tsBuildInfoFile` 会同时更改两个文件的位置。如果 Bun 无法写入该文件，会像 `tsc` 一样报告 TS5033。文件包含绝对路径，请把 `*.tsbuildinfo` 加入 `.gitignore`，并避免将它包含在发布的软件包中。
+
+指定文件或目录、传入 `--runExternalCode` 或 `--aot`、将 `--check` 与其他命令结合，或项目自身或所引用的项目有 `contentMappers` 时，检查不能采用增量模式。Bun 会忽略 `assumeChangesOnlyAffectDirectDependencies`，并报告该选项导致 `tsc` 漏掉的错误。
+
+<a id="reuse-results-in-another-checkout" />
+
+### 在另一份检出中复用检查结果
+
+将 `tsconfig.bun-check.tsbuildinfo` 复制到另一份检出中的相同相对位置，例如从 CI 缓存恢复。检出目录本身可以位于任意路径。在新位置首次运行时会加载每个文件，检查受差异影响及此前有错误的文件。
+
+如果 Bun 版本、编译器选项、`--threads`、检出目录中的工作位置或文件系统的大小写敏感性不一致，Bun 会检查每个文件。
+
+Bun 会信任保存的检查结果，因此伪造的结果文件可以掩盖错误。检查不可信代码时，请使用 `--force`。
+
+<a id="monorepos" />
+
+## Monorepo
+
+`bun check` 与 `tsc` 检查同一目录下的同一个项目，即拥有最近 `tsconfig.json` 的项目。
+
+<a id="one-package" />
+
+### 单个软件包
+
+可以在软件包目录运行 `bun check`，也可以在任意位置指定它。
+
+```bash terminal icon="terminal"
+bun check -p packages/web
+```
+
+如果软件包含有 `references`，Bun 会直接读取所引用项目的源文件。无需先构建这些项目，Bun 也不会写入 `.d.ts` 文件。需要[内容映射器](#vue-svelte-astro-and-other-file-types)的项目还要传入 `--runExternalCode`。除了映射器无法运行的问题，Bun 只报告选定软件包的错误。命令行中指定的编译器选项也只适用于这个软件包。
+
+<a id="every-project" />
+
+### 所有项目
+
+使用 `-b` 来跟踪 `references`，与 `tsc -b` 的方式相同。
+
+```bash terminal icon="terminal"
+bun check -b
+```
+
+Bun 使用每个项目自己的选项进行检查，并按构建顺序逐个输出项目错误。如果两个项目包含同一个文件，会分别检查该文件，并为两个项目报告其错误，与 `tsc -b` 的行为相同。
+
+```txt
+packages/web/src/index.ts(1,14): error TS2322: Type 'number' is not assignable to type 'string'.
+Found 1 error in 1 file, checked 2 files across 2 projects [21.00ms]
+```
+
+<a id="a-tsconfig-json-with-nothing-but-references" />
+
+<a id="a-tsconfigjson-with-nothing-but-references" />
+
+### 只含 `references` 的 `tsconfig.json`
+
+通过 `create vite` 创建的 `tsconfig.json` 包含 `"files": []` 和 `references`。未使用 `-b` 时，`tsc` 不会检查任何内容，并会报告成功。`bun check` 会跟踪引用，并输出相关说明：
+
+```txt
+note: tsconfig.json has no files of its own. Checked the projects it references, like tsc -b.
+```
+
+<a id="no-tsconfig-json-at-the-root" />
+
+### 根目录没有 `tsconfig.json`
+
+如果当前目录及上级目录没有 `tsconfig.json`，但子目录包含该文件，`bun check` 不会猜测要使用哪一个，会将可用文件列出后停止。
+
+```txt
+error: No tsconfig.json in '/home/me/app' or above it. Below it:
+  packages/server/tsconfig.json
+  packages/web/tsconfig.json
+To check one: bun check -p packages/server/tsconfig.json
+To check everything below this directory: bun check .
+```
+
+`bun check .` 检查当前目录下的每个 TypeScript 文件。每个文件只检查一次，使用其最近的 `tsconfig.json`。没有 `tsconfig.json` 的文件使用[默认编译选项](#without-a-tsconfigjson)。
+
+要运行每个工作区软件包的 `typecheck` 脚本，可使用 [`--filter`](/pm/filter)：
+
+```bash terminal icon="terminal"
+bun --filter '*' typecheck
+```
+
+<a id="check-before-you-run-build-or-test" />
+
+## 在运行、构建或测试前检查
+
+`--check` 标志会先进行类型检查。如有类型错误，Bun 会输出错误，并以 `1` 退出，不会运行后续操作。
+
+```bash terminal icon="terminal"
+bun --check src/index.ts
+bun build --check src/index.ts --outdir out
+bun test --check
+```
+
+```txt
+src/index.ts(3,21): error TS2322: Type 'string' is not assignable to type 'number'.
+Found 1 error in 1 file, checked 2 files [14.00ms]
+```
+
+<a id="what-check-covers" />
+
+### `--check` 的检查范围
+
+Bun 的检查范围取决于实际运行的内容。
+
+| 运行的内容 | Bun 检查的内容 |
+| ----------------------------------------------------- | ----------------------------------------------------- |
+| TypeScript 或 JavaScript 文件 | 文件及其全部导入项 |
+| 无扩展名的文件、`-e`、`-p` 或标准输入 | 代码及其全部导入项 |
+| `bun test` | 测试文件及其全部导入项 |
+| `bun build` | 入口及其全部导入项 |
+| HTML 文件 | `<script src>` 中的本地脚本及其导入项 |
+| 导入 HTML 文件的文件 | 还会检查该页面的本地脚本 |
+| `package.json` 脚本 | 整个项目，与 `bun check` 相同 |
+| 来自 `node_modules/.bin` 或你的 `PATH` 的可执行文件 | 整个项目 |
+| Shell 脚本 | 整个项目 |
+
+```bash terminal icon="terminal"
+bun run --check dev
+bun --check vite build
+bun --check ./scripts/deploy.sh
+bun --check index.html about.html
+```
+
+`--check` 会跟踪静态导入，以下其他加载方式涉及的文件不在检查范围内：
+
+- Worker，例如 `new Worker("./worker.ts")`
+- 名称通过计算得出的 `import(name)`
+- TypeScript 文件中的 `require()`
+- 由代码创建的进程
+- `--preload` 或 [`bunfig.toml`](/runtime/bunfig) 中的 `preload` 在入口之前加载的文件
+
+只要你的 `tsconfig.json` 包含这些文件，`bun check` 就会检查它们。
+
+`bun --check index.html` 会在开发服务器启动前检查一次。编辑文件时，服务器不会重新检查。
+
+其他细节：
+
+- `--filter`、`--parallel` 和 `--sequential` 会在启动第一个脚本之前检查整个项目。
+- 无论是否启用 `allowJs`，Bun 都会读取 JavaScript 入口以找出其导入项。只有开启 `checkJs` 时，才会报告该 JavaScript 文件本身的错误。
+- Bun 会将无扩展名的文件作为 TSX 运行，例如以 `#!/usr/bin/env bun` 开头的脚本。`-e`、`-p` 和标准输入中的代码同样如此。`--check` 也按 TSX 检查对应代码，其中的错误将显示为 `[eval]` 或 `[stdin]`。
+- 页面可以有自己的 `tsconfig.json`，例如位于 `web/`。Bun 会使用该配置检查页面的脚本。
+- 如果使用 `--tsconfig-override` 或在 `Bun.build()` 中指定 `tsconfig`，检查会使用对应的 `tsconfig.json`。
+- 使用 `--conditions` 时，检查也会采用这些条件进行软件包解析。
+- 使用 `--loader` 时，检查会按 Bun 的运行方式读取文件。例如，`--loader .js:ts` 会把项目中的每个 `.js` 文件当作 TypeScript。`node_modules` 中的文件仍按其原有扩展名处理。
+
+<a id="watch-mode" />
+
+### 监听模式
+
+使用 [`--watch`](/runtime/watch-mode) 时，Bun 会在每次重启之前重新检查。出现类型错误后，Bun 会等待程序的任意文件再次变动，包括只包含类型的文件。
+
+```bash terminal icon="terminal"
+bun --watch --check src/index.ts
+bun test --watch --check
+```
+
+`--hot --check` 会像 `--watch` 一样重启进程，使 Bun 在运行前重新检查代码。
+
+如果检查期间保存了某个文件，Bun 会停止本次检查，并以新内容重新开始。
+
+### `bun build`
+
+`bun build --check` 会在打包器已读取所有文件、但还未写出任何产物时进行检查。类型检查器从打包器获得文件，因此 Bun 对每个文件只读盘一次。Bun 会像其他构建错误一样输出类型错误：
+
+```txt
+3 | console.log(greet({ age: "36" }));
+                        ^
+error: TS2322: Type 'string' is not assignable to type 'number'.
+    at /app/src/index.ts:3:21
+
+1 | export function greet(user: { name?: string; age: number }) {
+                                                 ^
+note: TS6500: The expected type comes from property 'age' which is declared here on type '{ name?: string | undefined; age: number; }'
+   at /app/src/greet.ts:1:46
+```
+
+### `Bun.build`
+
+将 `check: true` 传给 [`Bun.build`](/bundler)。类型错误与其他构建错误一样会导致构建失败。每个错误都是一个 `BuildMessage`，其消息以 TypeScript 错误码开头。
+
+检查会使用构建的 `conditions` 和 `loader` 选项。
+
+```ts build.ts icon="/icons/typescript.svg"
+const result = await Bun.build({
+  entrypoints: ["./src/index.ts"],
+  outdir: "./out",
+  check: true,
+  throw: false,
+});
+
+for (const log of result.logs) {
+  console.error(`${log.position?.file}:${log.position?.line}: ${log.message}`);
+}
+```
+
+```txt
+/app/src/index.ts:3: TS2322: Type 'string' is not assignable to type 'number'.
+```
+
+### `bun compile`
+
+[`bun compile`](/compiler/aot) 始终会执行类型检查，因为它使用你的类型生成机器码。`bun check --aot ./server.ts` 会报告与构建相同的所有错误，但不会生成任何产物。和构建一样，它接受入口文件。也会报告可执行文件未包含的代码中的类型错误，例如从未调用的函数。`bun compile --check` 遇到这些错误也会停止。
+
+软件包里的 TypeScript 代码有类型错误时，构建仍会进行：
+
+- `bun check --aot` 会为每个有类型错误的软件包打印一条警告，并以 0 退出。`bun check --aot --all` 会逐条列出错误。
+- 只有当软件包的 `strict` 选项及 `lib` 与你的 `tsconfig.json` 兼容时，Bun 才能检查它。Bun 从软件包 `package.json` 的 `compilerOptions` 读取选项，默认开启严格模式，除非其中另有设置，不使用软件包的 `tsconfig.json`。
+- 普通 `bun check` 会列出软件包 `.d.ts` 文件中的错误。`--aot` 不会列出。
+
+两个命令都要传入相同的 `--define` 和 `--development` 标志。构建不会报告被这些标志移除的代码中的错误。
+
+```bash terminal icon="terminal"
+bun check --aot --development ./server.ts
+bun compile --development ./server.ts
+```
+
+检查会对各文件使用构建时采用的 `tsconfig.json`，所以既不接受 `-b`，也不接受[把编译器选项作为标志](#compiler-options-as-flags)。`-p` 对应构建的 `--tsconfig-override`。
+
+使用 `--explain` 时，也会列出[编译到慢路径的代码](/compiler/explain)。`--explain=guards` 列出[运行时可能失败的所有类型保护](/compiler/debugging)。
+
+<a id="if-package-json-has-a-check-script" />
+
+<a id="if-packagejson-has-a-check-script" />
+
+## `package.json` 中有 `check` 脚本时
+
+项目脚本优先。`bun check` 和 `bun run check` 一样会运行脚本，并将你的标志传递给它。若要在该项目中直接运行类型检查器，请传入 `--no-script`。
+
+```json package.json icon="file-json"
+{
+  "scripts": {
+    "check": "biome check"
+  }
+}
+```
+
+```bash terminal icon="terminal"
+bun check                # runs "biome check"
+bun check --no-script    # type checks the project
+bun check --no-script -b # with any other flag or path
+bun --check              # type checks the project too
+```
+
+如果工具或 CI 步骤需要在你无法控制的项目中运行，`bun check --no-script` 始终指向类型检查器。
+
+在 `check` 脚本及其启动的所有脚本中，`bun check` 指向类型检查器，因此可以在配置中写 `"check": "bun check"`。
+
+<Warning>
+  尚未提供类型检查器的 Bun 版本会无限重复执行 `"check": "bun check"`。也包括放在 `bun` 内且会被脚本优先找到的旧版 `node_modules/.bin`。如果团队成员尚未全部升级，可以将脚本命名为 `typecheck`。
+</Warning>
+
+使用 `--filter` 或 `--workspaces` 时，`check` 表示每个软件包自己的 `check` 脚本。
+
+```bash terminal icon="terminal"
+bun --filter '*' check # runs the "check" script of every package
+```
+
+<a id="output" />
+
+## 输出
+
+<a id="in-a-terminal" />
+
+### 在终端中
+
+`bun check` 会显示各个错误周围的源码及错误涉及的声明。
+
+```txt
+1 | import { greet } from "./user";
+2 |
+3 | const message = greet({ id: "1", name: "Ada" });
+                            ^
+error: TS2322: Type 'string' is not assignable to type 'number'.
+    at src/index.ts:3:25
+
+2 |   id: number;
+      ^
+note: The expected type comes from property 'id' which is declared here on type 'User'
+   at src/user.ts:2:3
+
+Found 1 error in 1 file, checked 2 files [14.00ms]
+```
+
+<a id="piped-or-redirected" />
+
+### 通过管道或重定向输出
+
+`bun check` 按 `tsc --pretty false` 的格式，每个错误打印一行。可通过 `--pretty` 或 `--no-pretty` 自行选择格式。
+
+```txt
+src/index.ts(3,25): error TS2322: Type 'string' is not assignable to type 'number'.
+```
+
+<a id="more-than-50-errors" />
+
+### 超过 50 个错误时
+
+在终端中，`bun check` 为每种不同的错误显示一次。之后，`bun check` 会输出该错误出现的次数及所在文件。出现次数最多的错误排在最前面。
+
+```txt
+1 | export const v0: number = "0";
+                 ^
+error: TS2322: Type 'string' is not assignable to type 'number'.
+    at m1.ts:1:14
+    60 times in 2 files
+      30  m1.ts:1
+      30  m2.ts:1
+```
+
+用 `--all` 显示每个错误。每错一行的格式始终会输出所有错误。
+
+<a id="ai-agents" />
+
+### AI 代理
+
+设置 `AGENT=1`、`CLAUDECODE=1` 或 `REPL_ID=1` 时，`bun check` 会将各个错误打印成带标记的文本块，附上源代码行且无颜色。
+
+```txt
+<error file="src/index.ts" line="3" column="25" code="TS2322">
+Type 'string' is not assignable to type 'number'.
+<source>
+1 | import { greet } from "./user";
+2 |
+3 | const message = greet({ id: "1", name: "Ada" });
+                            ^^
+4 | export default message;
+</source>
+<related file="src/user.ts" line="2" column="3">The expected type comes from property 'id' which is declared here on type 'User'</related>
+</error>
+```
+
+<a id="troubleshooting" />
+
+## 故障排查
+
+### 找不到名称 'console'、'Bun' 或模块 'bun:test'
+
+缺少 Bun 的类型声明。安装后，将 `"bun"` 加入 `tsconfig.json` 的 `types`。
+
+```bash terminal icon="terminal"
+bun add -d @types/bun
+```
+
+```json tsconfig.json icon="file-json"
+{
+  "compilerOptions": {
+    "types": ["bun"]
+  }
+}
+```
+
+### 找不到名称 'process'、'describe' 或 'expect'
+
+声明名称的软件包虽已安装，但 `types` 中未将其列出。TypeScript 5 会包含 `node_modules/@types` 中的所有软件包。TypeScript 6 和 7 只包含你明确列出的软件包。
+
+```json tsconfig.json icon="file-json"
+{
+  "compilerOptions": {
+    "types": ["node", "jest"]
+  }
+}
+```
+
+### 选项 'baseUrl' 已移除
+
+TypeScript 7 已移除此选项。请参阅[从 TypeScript 5 迁移](#coming-from-typescript-5)了解替代设置。
+
+<a id="stopped-before-type-checking" />
+
+### 在类型检查前停止
+
+```txt
+tsconfig.json(7,5): error TS5102: Option 'baseUrl' has been removed. Please remove it from your configuration.
+  Use '"paths": {"*": ["./*"]}' instead.
+note: Stopped before type checking 2 files. Fix the errors above to see the rest.
+Found 1 error in 1 file, checked 0 files [14.00ms]
+```
+
+与 `bun check` 相同，语法错误、无效的编译器选项或缺失的全局类型，会让 `tsc` 在检查任何类型之前停止。此时打印的并非项目的全部错误。修复后再运行 `bun check`。
+
+使用[项目引用](#monorepos)时，每个项目会各自停止，其他项目仍会检查。
+
+<a id="cannot-find-module-logosvg-or-indexcss" />
+
+### 找不到模块 './logo.svg' 或 './index.css'
+
+Bun 可以导入这些文件，但 TypeScript 需要为每种文件类型提供声明。请在项目中添加 `.d.ts` 文件。`bun init` 的 React 模板已包含以下声明：
+
+```ts bun-env.d.ts icon="/icons/typescript.svg"
+declare module "*.svg" {
+  const path: `${string}.svg`;
+  export = path;
+}
+
+declare module "*.css" {}
+
+declare module "*.module.css" {
+  const classes: { readonly [key: string]: string };
+  export = classes;
+}
+```
+
+`@types/bun` 已声明 `.txt`、`.toml` 和 `.html` 导入。
+
+<a id="bun-check-runs-a-script-instead-of-the-type-checker" />
+
+### `bun check` 运行了项目脚本
+
+你的 `package.json` 中定义了 `check` 脚本。请使用 `bun check --no-script`。参阅 [`package.json` 中有 `check` 脚本时](#if-packagejson-has-a-check-script)。
+
+<a id="bun-check-and-my-editor-disagree" />
+
+### `bun check` 与编辑器的结果不同
+
+编辑器运行自己的 TypeScript 版本，可能是项目中的 `typescript`，也可能随编辑器安装。无论你安装了哪个版本，`bun check` 都对应一个确切的 TypeScript 版本，并使用该版本的 `lib.*.d.ts` 文件。可通过 `process.versions.typescript` 查看该版本号。
+
+安装相同的版本，使两者采用相同的规则：
+
+```bash terminal icon="terminal"
+bun add -d typescript@$(bun -p process.versions.typescript)
+```
+
+然后让编辑器使用项目中的版本。在 VS Code 中，从命令面板运行 **TypeScript: Select TypeScript Version**，再选择 **Use Workspace Version**。
+
+升级 Bun 后请再运行此命令，因为新版 Bun 可能对应更新的 TypeScript。
+
+如果 `bun check` 与 TypeScript 7.1 的 `tsc` 报告不同的错误，则是 Bun 中的缺陷。请[在 GitHub 上创建 issue](https://github.com/oven-sh/bun/issues)并附上能体现差异的代码。
+
+<a id="compiler-options-as-flags" />
+
+## 通过标志设置编译器选项
+
+与 `tsc` 一样，每个编译器选项均可作为标志。标志会覆盖 `tsconfig.json`。可先通过标志试用更严格的选项，再决定是否写入配置。
+
+```bash terminal icon="terminal"
+bun check --noUncheckedIndexedAccess
+bun check --strict false
+bun check --target es2022
+```
+
+选项名称不区分大小写。`--target=es2022` 与 `--target es2022` 等效。
+
+标志适用于 `bun check` 报告的各个项目。使用 [`-b`](#every-project) 时，包括每个被引用的项目。
+
+```bash terminal icon="terminal"
+bun check -b --strict
+```
+
+<a id="vue-svelte-astro-and-other-file-types" />
+
+## Vue、Svelte、Astro 和其他文件类型
+
+TypeScript 7.1 增加了内容映射器。内容映射器是 `node_modules` 中某个软件包提供的程序，会把 TypeScript 无法读取的文件（例如 `.vue`）转成 TypeScript。`bun check` 检查转换结果，并在原文件对应的行和列报告错误。
+
+在 `tsconfig.json` 中列出内容映射器：
+
+```json tsconfig.json icon="file-json"
+{
+  "contentMappers": [{ "package": "my-vue-mapper", "extensions": [".vue"] }],
+  "include": ["src/**/*.ts", "src/**/*.vue"]
+}
+```
+
+然后传入 `--runExternalCode`：
+
+```bash terminal icon="terminal"
+bun check --runExternalCode
+```
+
+```txt
+src/App.vue(12,7): error TS2322: Type 'string' is not assignable to type 'number'.
+```
+
+<Warning>
+  `--runExternalCode` 允许项目选择可以用你的权限在本机运行的程序。`tsconfig.json` 指定使用的软件包，而各软件包的 `package.json` 指定运行的命令。请仅在信任其 `tsconfig.json` 和 `node_modules` 的项目中使用该标志。
+</Warning>
+
+只有在命令行的 `check` 后手动传入此标志才会生效。在 `bunfig.toml` 或 `BUN_OPTIONS` 中设置无效，在 `tsconfig.json` 或响应文件（`@file`）中设置会报错。未传入标志时，`bun check` 不会启动映射器。如果项目包含需要映射器的文件，会报告 TS18068：
+
+```txt
+tsconfig.json(2,3): error TS18068: Content mappers require the '--runExternalCode' command line flag to be enabled.
+```
+
+每个内容映射器在检查期间只运行一次，在其软件包目录中运行，并在检查结束时停止。如果某个映射器的命令为 `node`，但未安装 `node`，则会用 Bun 运行。映射器写到标准错误的内容会显示在终端。`bun check` 不会信任映射器的结果。如果返回格式不正确，或位置超出文件范围，就会在该文件上报告错误。连续发现五个这样的文件后，不再使用该映射器。
+
+项目无需自行声明映射器，也能导入 `references` 所引用项目的 `.vue` 文件。未传入 `--runExternalCode` 时，Bun 无法构建引用项目，会读取它上次构建生成的声明文件。没有声明文件时会报告 TS18068。引用项目的映射器软件包缺失或无效时，Bun 也会报告。
+
+<a id="with-check" />
+
+### 与 `--check` 一起使用
+
+如果你同时允许运行内容映射器，[`--check`](#check-before-you-run-build-or-test) 会调用它们：
+
+| 运行的命令 | 允许的方式 |
+| -------------------------------- | --------------------------------------------------------------- |
+| `bun --check`, `bun run --check` | `bun --check --runExternalCode src/index.ts`                    |
+| `bun test --check`               | `bun test --check --runExternalCode`                            |
+| `bun build --check`              | `bun build --check --runExternalCode src/index.ts --outdir out` |
+| `Bun.build`                      | `check: { runExternalCode: true }`                              |
+
+与 `bun check` 一样，只有在命令行中手动传入标志才会生效。将它放在 Bun 要运行的文件或脚本之前。位于文件或脚本之后的实参属于程序，由程序从 `process.argv` 读取。不使用 `--check` 时，此标志没有效果。
+
+```ts build.ts icon="/icons/typescript.svg"
+await Bun.build({
+  entrypoints: ["./src/index.ts"],
+  outdir: "./out",
+  check: { runExternalCode: true },
+});
+```
+
+`Bun.build` 只从你传入的对象读取 `runExternalCode`。启用 `check: true` 后，如果文件需要映射器且没有允许运行外部代码，就不会启动映射器，并会报告 TS18068。Promise 状态确定时，映射器已经停止。如果调用 `Bun.build` 的 Worker 或进程在检查期间退出，Bun 会停止映射器并结束检查。
+
+使用 [`--watch`](#watch-mode) 时，每次检查都会重新启动映射器。
+
+内容映射器只用于类型检查。要运行或打包 `.vue` 文件，Bun 需要能加载该文件的[插件](/runtime/plugins)。
+
+`bun lint` 始终不会运行内容映射器。
+
+<a id="differences-from-tsc" />
+
+## 与 `tsc` 的差异
+
+`bun check` 的目标是报告与 TypeScript 7.1 的 `tsc` 完全相同的问题。`process.versions.typescript` 可查看确切版本。
+
+```bash terminal icon="terminal"
+bun -p process.versions.typescript
+```
+
+以下是设计上的差异：
+
+- **`bun check` 只做检查。** 即使启用了 `declaration`，也不写入 JavaScript、`.d.ts` 或源码映射文件。[增量检查](#incremental-checks)会写入自己的 `.tsbuildinfo` 文件，不会读写 `tsc` 的对应文件。可用 [`bun build`](/bundler) 生成 JavaScript，用 `tsc` 生成声明文件。与 `tsc --noEmit` 一样，TS4025 或 `isolatedDeclarations` 的 TS90xx 等声明文件错误，在无其他错误时才会报告。默认情况下，`bun check -b` 与 `tsc -b` 一样，会将这些错误与其他错误一起报告。项目启用 `noEmit` 时除外。
+- **只有 `--incremental` 会启用增量检查。** `tsc` 在 `tsconfig.json` 中设置了 `incremental` 或 `composite`，或者传入 `-b` 时，也会[保存检查结果](#incremental-checks)。
+- **引用的项目不必先构建。** 未提供 `-b` 的 `tsc` 会读取已有构建输出的 `.d.ts`，如果没有则报告 TS6305。`bun check` 会直接读取源文件，因此也可报告引用项目的[内容映射器](#vue-svelte-astro-and-other-file-types)无法运行的问题。
+- **`-b` 可以搭配编译器选项。** `tsc -b --strict` 会报告 TS5094。`bun check -b --strict` 会将该选项应用到每个项目。
+- **会跟踪只含 `references` 的 `tsconfig.json`。** 未使用 `-b` 的 `tsc` 在这种情况下[不检查任何内容](#a-tsconfigjson-with-nothing-but-references)。
+- **`tsconfig.json` 附近可以直接指定文件路径。** 如果存在 `tsconfig.json`，`tsc src/index.ts` 会报告 TS5112。`bun check src/index.ts` 会[用该配置检查文件](#some-files-or-directories)。
+- **不提供 `bun check --watch`。** 要在文件每次变动时再次检查，请使用 [`bun --watch --check`](#watch-mode)。
+- **推导可以继续穿过嵌套自身的类型。** 将 `string[][]` 传给 `Iterable<Iterable<T>>` 时，如果 `tsc` 之前检查的内容已经迭代过 `string[]`，它会推导为 `string`，否则为 `unknown`。`bun check` 并行检查各文件，因此绝大多数情况下都会推导出 `string`。
+- **过长的文件不影响其他文件。** 在一个文件出现 TS2563 后，`tsc` 在接下来检查的文件里可能漏报或误报。`bun check` 会独立开始检查每个文件。
+- **配置文件循环继承时**，两个工具都会报告 TS18000。`bun check -b` 会为每个项目提供单独检查该项目时的选项及 TS18000 消息。`tsc -b` 中两者都取决于先读取哪个项目，而且 `tsc -b` 可能会在此处挂起。
+- **检查网络共享上的项目。** `tsc` 会针对每个网络路径报告 TS5116，所以会拒绝检查 `\\server\share` 中项目的每个文件。`bun check` 会检查该项目。只能使用 `\\server` 上的网络路径，其他任何服务器的路径仍会报告 TS5116。
+- **内置 `lib.*.d.ts` 文件。** 其中的错误或声明会显示 `bundled:///libs/lib.dom.d.ts` 等路径，磁盘上没有对应文件。
+- **缺少依赖时会打印提示。** 如果导入失败是因为尚未安装 `package.json` 中的某个软件包，`bun check` 会额外注明相关的 `package.json`，并说明如何为它运行 `bun install`。
+- **未运行类型检查时会打印提示。** 如果语法错误或无效的选项阻止检查，`bun check` 会添加一行，指出[未检查的文件数量](#stopped-before-type-checking)。启用 `noCheck` 时也会打印该提示。
+- **不加载语言服务插件。** `bun check` 会忽略编译器选项 `plugins`。
+- **一些信息选项没有效果。** 支持 `listFiles`、`listFilesOnly`、`explainFiles` 和 `traceResolution`，其他选项（例如 `diagnostics`）不会起作用。
+
+与 `tsc` 一样，`bun check` 在 `node_modules` 中查找软件包。它不支持 Yarn Plug'n'Play。在 Yarn 项目中，请在 `.yarnrc.yml` 中设置 `nodeLinker: node-modules`。
+
+<a id="cli-usage" />
+
+## CLI 用法
+
+```bash
+bun check [flags] [...files or directories]
+```
+
+| 标志 | 描述 |
+| ------------------------ | ------------------------------------------------------------------- |
+| `-p`、`--project <path>` | `tsconfig.json` 或其所在目录的路径 |
+| `-b`、`--build` | 也检查 `references` 中的项目，与 `tsc -b` 一样 |
+| `--pretty` | 在每个错误旁显示相关源码。在终端中默认启用 |
+| `--no-pretty` | 每条错误一行，与 `tsc --pretty false` 一样。通过管道输出时默认启用 |
+| `--all` | 显示每条错误。未提供此标志时，超过 50 条后会将相同错误分组 |
+| `--threads <n>` | 线程数。默认每个 CPU 核心一个线程 |
+| `--runExternalCode` | 运行 `tsconfig.json` 的 `contentMappers` 中列出的程序 |
+| `-i`、`--incremental` | 保存结果，下次只检查改动可能影响的内容 |
+| `-f`、`--force` | 检查每个文件，忽略增量检查保存的结果 |
+| `--no-follow-imports` | 只报告指定文件的错误 |
+| `--timing` | 打印加载及检查时间，并列出最耗时的文件 |
+| `--cwd <path>` | 设置工作目录 |
+| `--no-script` | 即使项目定义了 `check` 脚本，也运行类型检查器 |
+| `--aot` | 按 [`bun compile`](/compiler/aot) 的方式检查入口 |
+| `--explain` | 与 `--aot` 搭配：列出编译为慢路径的代码 |
+| `--aot --all` | 也列出软件包 TypeScript 中的各条类型错误 |
+| `--define <k=v>` | 与 `--aot` 搭配：用 `v` 替换 `k`，与 `bun compile --define` 一样 |
+| `--development` | 与 `--aot` 搭配：检查启用了 `--development` 的构建 |
+| `--strict`、`--target`… | 与 `tsc` 一样支持任意编译器选项。覆盖 `tsconfig.json` |
+| `-h`、`--help` | 打印帮助菜单 |

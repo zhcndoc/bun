@@ -13,10 +13,12 @@ import Patch from "/snippets/cli/patch.mdx";
 
 - 生成 `.patch` 文件，Bun 会在安装时将其应用于 `node_modules` 中的依赖项
 - 你可以将 `.patch` 文件提交到仓库，并在不同的安装、项目和机器之间重复使用
-- `package.json` 中的 `"patchedDependencies"` 会跟踪已修补的包
+- `package.json` 内的 `"patchedDependencies"` 用于记录带补丁的软件包。Bun 只从根 `package.json` 读取它，如果工作区中的软件包声明此字段，`bun install` 会警告。
 - 修补 `node_modules/` 中的包，同时保留 Bun [Global Cache](/pm/global-cache) 的完整性
 - 使用 `bun patch --commit <pkg>` 提交修改前，可在本地测试修改
 - 为了节省磁盘空间并加快 `bun install`，Bun 会将修补后的包提交到 Global Cache，并尽可能在多个项目之间共享
+
+<a id="step-1-prepare-the-package-for-patching" />
 
 #### 第 1 步. 准备包进行补丁
 
@@ -40,9 +42,13 @@ bun patch node_modules/react
 
 </Note>
 
+<a id="step-2-test-your-changes-locally" />
+
 #### 第 2 步. 本地测试你的修改
 
 `bun patch <pkg>` 让你可以直接安全地编辑 `node_modules/` 中的 `<pkg>`，同时保留 Bun [Global Cache](/pm/global-cache) 的完整性。它会在 `node_modules/` 中重新创建一个没有链接的包副本。随后，`bun patch --commit <pkg>` 会将该副本与 Global Cache 中的原始包进行差异比较。
+
+<a id="step-3-commit-your-changes" />
 
 #### 第 3 步. 提交修改
 
@@ -63,6 +69,32 @@ bun patch --commit react --patches-dir=mypatches
 # 为兼容 pnpm，可使用 patch-commit
 bun patch-commit react
 ```
+
+如果 `bun install` 无法应用生成的补丁，或安装被拒绝（例如被[安全扫描器](/pm/security-scanner-api)拒绝），提交补丁操作会失败，原有编辑、`package.json`、锁文件以及先前的补丁文件都保持不变。
+
+要执行相同的检查而不写入文件，请传入 `--dry-run`。它会打印原本要写入的补丁文件路径。
+
+<a id="removing-a-patch" />
+
+#### 移除补丁
+
+撤销改动并再次提交补丁：
+
+```bash terminal icon="terminal"
+bun patch react
+# restore the files you changed in node_modules/react
+bun patch --commit react
+```
+
+如果软件包没有任何改动，Bun 会从 `package.json` 和锁文件中的 `"patchedDependencies"` 移除该包，删除补丁文件（若还有其他条目使用则保留），并重新安装原始软件包。
+
+也可以自行从 `"patchedDependencies"` 移除条目并删除补丁文件，然后运行 `bun install`。
+
+<a id="a-missing-patch-file" />
+
+#### 补丁文件缺失
+
+当 `"patchedDependencies"` 中的补丁文件不存在时，`bun install` 和 `bun patch <pkg>` 会失败，并保留 `node_modules` 中的现状。如果带补丁的软件包仍在 `node_modules` 内，`bun patch --commit <pkg>` 会重新写出文件。要重新开始，请从 `"patchedDependencies"` 删除条目，然后运行 `bun install`。
 
 ---
 

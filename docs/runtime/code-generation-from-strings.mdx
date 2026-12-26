@@ -1,0 +1,271 @@
+---
+title: 从字符串生成代码
+description: 使用 --disallow-code-generation-from-strings，可以让整个进程内的 eval()、new Function() 和其他把字符串变成代码的操作抛出异常。
+---
+
+`--disallow-code-generation-from-strings` 会阻止程序将字符串转换成代码。该标志有两个级别：
+
+| 标志 | 拒绝的操作 |
+| ------------------------------------------------ | --------------------------------------------------------------------- |
+| `--disallow-code-generation-from-strings` | `eval()` 和 `Function` 构造函数。与 Node.js 的标志相同。 |
+| `--disallow-code-generation-from-strings=strict` | 进程中所有将字符串转换成代码的方式。仅 Bun 支持。 |
+
+```bash icon="terminal" terminal
+bun --disallow-code-generation-from-strings=strict server.ts
+```
+
+```ts server.ts icon="/icons/typescript.svg"
+new Function("return 1 + 1"); // EvalError: Code generation from strings disallowed for this context
+```
+
+操作被拒绝时会同步抛出可捕获的 `EvalError`。`import()` 加载被拒绝的 URL 时会以同一错误拒绝。使用 `try { new Function("") } catch {}` 探测的库将进入其备用分支。
+
+两种拒绝会以其他方式通知调用方。`ShadowRealm.prototype.importValue()` 加载被拒绝的 URL 时会以 `TypeError` 拒绝，消息中包含 `EvalError`。Worker 的 `preload` 选项遇到被拒绝的 URL 时，会通过 Worker 的 `error` 事件报告。
+
+<a id="how-strict-decides" />
+
+## `=strict` 如何判定
+
+使用 `=strict` 时，引擎只运行静态代码。静态代码包括：
+
+- Bun 自带的内置模块和函数。
+- Bun 加载器从程序存放处读取的模块，例如磁盘文件，或[编译后可执行文件](#in-a-compiled-executable)本身包含的模块。
+- 传给 `bun -e` 或通过标准输入传入的程序。
+
+其他内容都属于运行时生成的代码，`=strict` 会拒绝。引擎在编译代码的位置检查来源，而无需由各个 API 单独检查，因此也覆盖下表没有列出的方式。
+
+有些 API 会更早拒绝，使错误指向提供字符串的位置。即使还未运行脚本，`new vm.Script()` 也会抛出异常。
+
+<a id="the-flag-applies-to-the-whole-process" />
+
+## 标志适用于整个进程
+
+Bun 会在启动时读取该标志，之后一直生效：
+
+- 没有可重新启用代码生成的 API。
+- 无论为 `Worker` 提供怎样的 `execArgv`，每个 `Worker` 都与进程采用相同的级别。
+- 程序之后创建的每个 realm 和上下文也采用此级别，包括 `ShadowRealm`、`=strict` 下的 `node:vm` 上下文，以及所有 [`Bun.ModuleGraph`](/runtime/module-graph)。
+- [编译后可执行文件](#in-a-compiled-executable)在构建时指定的级别是最低级别。`BUN_OPTIONS` 可以提高级别，不能降低。
+
+如果同一个标志在命令行中出现多次，则与其他选项一样，以最后一个为准。Bun 先读取 `BUN_OPTIONS`，再解析命令行，因此命令行优先。
+
+与 Node.js 一样，若 `Worker` 自身的 `execArgv` 含有该标志，就会抛出 `ERR_WORKER_INVALID_EXEC_ARGV`，无论进程是否启用标志。请将标志交给进程。进程已带有这一标志时，`new Worker(file, { execArgv: process.execArgv })` 会抛出异常，因此不要在转发给 Worker 的列表中重复传入该标志。
+
+<a id="workers-whose-code-is-a-string" />
+
+### 代码以字符串提供的 Worker
+
+`node:worker_threads` 的 `new Worker(code, { eval: true })` 接收字符串作为 Worker 源代码。通过 `data:` 或 `blob:` URL 启动的 `Worker` 也一样。
+
+- 只传入标志、不带值时，`Worker` 会像 Node.js 一样启动，但内部的 `eval()` 和 `new Function()` 都会抛出异常。
+- 使用 `=strict` 时，`Worker` 构造函数会抛出 `EvalError`。请将 Worker 代码放在文件里，再传入文件路径或 URL。
+
+<a id="what-each-level-refuses" />
+
+## 各级别拒绝的操作
+
+| 将字符串转成代码的方式 | 标志 | `=strict` |
+| ----------------------------------------------------------------------------------------------------- | ------- | --------- |
+| 直接或间接调用 `eval()` | 拒绝 | 拒绝 |
+| `new Function()`，以及任何方式调用的异步函数、生成器函数和异步生成器函数构造函数 | 拒绝 | 拒绝 |
+| `ShadowRealm.prototype.evaluate()` 和 `ShadowRealm` 内的 `eval()` | 拒绝 | 拒绝 |
+| `new vm.Script()`、`vm.runInThisContext()`、`vm.runInContext()`、`vm.runInNewContext()` | 允许 | 拒绝 |
+| `vm.compileFunction()`、`new vm.SourceTextModule()` | 允许 | 拒绝 |
+| `node:vm` 上下文中的 `eval()`，包括使用 `codeGeneration: { strings: true }` 创建的上下文 | 允许 | 拒绝 |
+| `module._compile()`，以及调用它的 `require.extensions` 处理器 | 允许 | 拒绝 |
+| 为 `Module.wrapper` 赋新值 | 允许 | 拒绝 |
+| 对包含代码的 `data:` 或 `blob:` URL 使用 `import`、`import()` 或 `require()` | 允许 | 拒绝 |
+| 从 `Worker` 或 `data:` URL 以及通过 `blob:` 启动的 `eval: true` | 允许 | 拒绝 |
+| 返回 `contents` 的[插件](/runtime/plugins) | 允许 | 拒绝 |
+| [宏](/bundler/macros) | 允许 | 拒绝 |
+| 带实验性 `app` 选项的 `Bun.serve()` | 允许 | 拒绝 |
+| `node:inspector` 中的 `inspector.open()`、`bun:jsc` 中的 `startRemoteDebugger()` | 允许 | 拒绝 |
+| 原生扩展中的 `napi_run_script()` | 允许 | 拒绝 |
+
+只传入标志而不设值时，Bun 的行为与 Node.js 一致：`node:vm` 不受影响，`node:vm` 上下文通过自身的 `codeGeneration` 选项决定。
+
+以下操作在两个级别下都可继续使用：
+
+- 导入模块文件（无论是字面量还是计算出的说明符），也可以导入嵌入[编译后可执行文件](/compiler/executables)的模块。
+- 用文件启动 `new Worker()`。
+- 对文件和内置模块使用 `require()` 和 `createRequire()`。
+- `Bun.ModuleGraph`.
+- `JSON.parse()`、`RegExp`，以及对非字符串的值使用 `eval()`。
+- WebAssembly。
+- 原生扩展和 `bun:ffi`。参阅[标志不涵盖的行为](#what-the-flag-does-not-cover)。
+- 返回 `exports` 对象的插件。
+- 对含 JSON 等数据的 `data:` 或 `blob:` URL 使用 `import()`，以及导入通过 `Bun.file()` 生成的 `blob:` URL。Bun 会从对应文件读取内容。
+- `vm.createContext()` 和 `new vm.SyntheticModule()`。两者均不会编译字符串。
+
+使用 `=strict` 时，如果对 `vm.SyntheticModule` 的 `module.evaluate()` 操作设置了 `timeout` 或 `breakOnSigint: true`，则会以 `ERR_INVALID_ARG_VALUE` 错误拒绝，且不会运行该模块，因为 `node:vm` 无法在运行途中停止它。
+
+使用 `=strict` 的编译后可执行文件只会从可执行文件内加载模块、Worker 及通过 `require()` 加载的文件。参阅[磁盘文件不属于程序](#files-on-disk-are-not-part-of-the-program)。
+
+<a id="the-inspector" />
+
+## 检查器
+
+调试器会计算客户端发来的代码，因此 `=strict` 会阻止使用调试器。如果同时使用 `--inspect`、`--inspect-wait` 或 `--inspect-brk`，或设置了 `BUN_INSPECT`，Bun 会在启动时以错误退出：
+
+```txt
+error: BUN_INSPECT cannot be used with --disallow-code-generation-from-strings=strict: the inspector evaluates code from strings
+```
+
+编辑器可能为从其终端启动的每个进程设置 `BUN_INSPECT_CONNECT_TO`，Bun 的 VS Code 扩展默认会这样做。这项变量不是对调试当前程序的明确请求，因此 Bun 只打印警告，随后不连接调试器并继续运行：
+
+```txt
+warn: BUN_INSPECT_CONNECT_TO is ignored with --disallow-code-generation-from-strings=strict: the inspector evaluates code from strings
+```
+
+各种调试器入口及 `=strict` 下的处理方式：
+
+| 入口 | 启用 `=strict` 时 |
+| ---------------------------------------------------------------------- | -------------------------------------------- |
+| `--inspect`、`--inspect-wait`、`--inspect-brk`、`BUN_INSPECT` | Bun 在启动时以错误退出 |
+| `BUN_INSPECT_CONNECT_TO` | Bun 打印警告，不发起连接 |
+| `node:inspector` 中的 `inspector.open()` | 抛出异常 |
+| `bun:jsc` 中的 `startRemoteDebugger()` | 抛出异常 |
+| `node:inspector` 中的 `new inspector.Session()`，无需启动服务器 | 无论是否设置标志，都不会计算代码 |
+| `$vm`，JavaScriptCore 的全局调试对象（`BUN_JSC_useDollarVM=1`） | 未定义 |
+
+进程内的 `Session` 没有实现 `Runtime.evaluate`、`Runtime.compileScript`、`Runtime.runScript`、`Runtime.callFunctionOn` 或 `Debugger.evaluateOnCallFrame`。其他 `Debugger` 方法需要先调用 `inspector.open()`。
+
+正式版 Bun 不包含 `$vm`，所以 `BUN_JSC_useDollarVM` 对它没有作用。Bun 的调试构建带有该对象，在该标志的两个级别下都会省略它。
+
+<a id="parts-of-bun-that-stop-working" />
+
+## 受影响的 Bun 功能
+
+Bun 自身会调用 `new Function()` 的部分是开发服务器。下表其余每一行都是会编译你传入的字符串的 API。
+
+| Bun 功能 | 标志 | `=strict` |
+| ---------------------------------------------------------------------------------------- | ------ | --------- |
+| 开发服务器：用 `import()` 带导入属性加载产物外的模块 | 抛出异常 | 抛出异常 |
+| `node:repl`：`repl.start()`、`REPLServer` | 可用 | 抛出异常 |
+| `node:worker_threads`：`new Worker(code, { eval: true })` | 可用 | 抛出异常 |
+| `node:inspector`：`inspector.open()` | 可用 | 抛出异常 |
+| `bun:jsc`：`startRemoteDebugger()` | 可用 | 抛出异常 |
+| `node:vm`：所有接收源码文本的功能 | 可用 | 抛出异常 |
+| `node:module`：`module._compile()`、为 `Module.wrapper` 赋值 | 可用 | 抛出异常 |
+| `Bun.plugin()`：返回 `contents` 的 `onLoad` 和 `build.module()` | 可用 | 抛出异常 |
+| [宏](/bundler/macros) | 可用 | 失败 |
+| 带实验性 `app` 选项的 `Bun.serve()` | 可用 | 抛出异常 |
+
+在 `=strict` 下，所有内置模块仍可加载。唯一失败的导入是 `import { REPLServer } from "node:repl"`，因为它会读取 `REPLServer`。
+
+在 `=strict` 下，`ts-node` 和 `@babel/register` 等通过 `require.extensions` 做转译的工具不可用。Bun 会自行转译 TypeScript 和 JSX，因此 Bun 程序无需这些工具。
+
+<a id="in-a-compiled-executable" />
+
+## 编译后可执行文件
+
+在编译时传入该标志。之后，每次运行可执行文件都会应用此标志，无需传实参：
+
+```bash icon="terminal" terminal
+bun build --compile --disallow-code-generation-from-strings=strict ./server.ts --outfile server
+```
+
+```ts build.ts icon="/icons/typescript.svg"
+await Bun.build({
+  entrypoints: ["./server.ts"],
+  compile: {
+    disallowCodeGenerationFromStrings: "strict", // or true, for the level of Node.js's flag
+    outfile: "./server",
+  },
+});
+```
+
+将该标志放在 `--compile-exec-argv` 的第一项（`Bun.build` 中的 `execArgv`）同样有效。
+
+请使用 `=` 来设置值。如果写成带空格的 `--compile-exec-argv="--disallow-code-generation-from-strings strict"`，`strict` 会成为单独的实参，被编译后的可执行文件忽略。该文件运行时仅应用标志本身，不带值，也不会报告错误。[检查标志是否已开启](#checking-that-the-flag-is-on)中的方法可以发现这种情况。
+
+`BUN_OPTIONS` 可以提高编译后可执行文件的级别，不能降低。
+
+编译后可执行文件不会将自己的命令行作为 Bun 标志读取。`./server --preload ./x.js` 会通过 `process.argv` 将两个实参都交给应用程序。
+
+<a id="with-trim" />
+
+### 与 `--trim` 一起使用
+
+`bun compile --trim` 不会开启该标志。`eval` 和 `new Function` 在裁剪后的可执行文件中仍可照常使用。
+
+同时传入两个标志时，`--trim` 可以移除更多内容。参阅[缩小可执行文件体积](/compiler/size)。
+
+<a id="files-on-disk-are-not-part-of-the-program" />
+
+### 磁盘文件不属于程序
+
+编译后可执行文件存放在自身内部。使用 `=strict` 时，从磁盘加载的代码不属于[静态代码](#how-strict-decides)，因此引擎会拒绝。
+
+| 运行时操作 | 编译后可执行文件中的 `=strict` |
+| --------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| 使用 `import()`、`require()` 或 `new Worker()` 加载可执行文件内的文件 | 可用 |
+| 使用 `import()`、`require()` 或 `new Worker()` 加载磁盘上的 JavaScript 或 TypeScript 文件 | 拒绝，包括程序刚刚写入的文件 |
+| `BUN_OPTIONS` 中的 `--preload`、`--import` 或 `--require` | 拒绝。Bun 会打印错误并退出 |
+| 使用 `import()` 或 `require()` 加载磁盘上的 `.json`、`.jsonc`、`.json5`、`.toml`、`.yaml` 或 `.xml` 文件 | 可用。Bun 无需生成代码即可生成值 |
+| 用 `import()` 搭配 `{ type: "sqlite" }` 导入磁盘上的数据库 | 可用 |
+| 使用 `import()` 或 `require()` 加载磁盘上的 `.txt` 或 `.md` 文件，或用 `{ type: "text" }` 加载任意文件 | 拒绝。请改用 `Bun.file()` 读取文件 |
+
+<a id="data-urls-written-in-the-source" />
+
+### 源码中写出的 `data:` URL
+
+打包工具在构建期间会解析写成字面量的 `data:` URL。该模块与程序导入的任何其他文件一样属于可执行文件，因此在两个级别下都能加载。如果程序在运行时拼出 `data:` URL，则会将字符串变为代码，`=strict` 会拒绝：
+
+```ts server.ts icon="/icons/typescript.svg"
+await import("data:text/javascript,export default 1"); // bundled at build time: loads
+
+const url = ["data:text/javascript", "export default 1"].join(",");
+await import(url); // made at run time: EvalError
+```
+
+没有 `--compile` 就不会执行构建步骤，所以 `=strict` 会拒绝两种情况。
+
+<a id="checking-that-the-flag-is-on" />
+
+## 检查标志是否已开启
+
+`process.execArgv` 包含该标志：
+
+```ts server.ts icon="/icons/typescript.svg"
+if (!process.execArgv.includes("--disallow-code-generation-from-strings=strict")) {
+  throw new Error("refusing to start without --disallow-code-generation-from-strings=strict");
+}
+```
+
+`Worker` 会继承 `process.execArgv`，因此在 Worker 中也可执行相同检查。如果为 `Worker` 指定自己的 `execArgv`：
+
+- 使用 `=strict` 时，Bun 会把该标志添加到 `Worker` 看到的列表。
+- 只传入标志且不设值时，`Worker` 会像 Node.js 一样看到你提供的列表。`Worker` 仍会拒绝 `eval()` 和 `new Function()`。
+
+## 始终启用 `=strict` 的 Bun 构建
+
+从源码构建 Bun 时，关闭 `codeGenerationFromStrings` 构建选项，会将 `=strict` 设为编译时常量：
+
+```bash icon="terminal" terminal
+bun scripts/build.ts --profile=release --codeGenerationFromStrings=off
+```
+
+即使不传入标志，此二进制文件也会拒绝 `--disallow-code-generation-from-strings=strict` 所拒绝的操作：
+
+- 它既不读取标志，也不读取环境变量来设置级别。因此，`BUN_BE_BUN=1` 和缺少 `--compile-exec-argv` 都不会改变此行为。
+- 该标志仍然可解析，无论是否带 `=strict`，都不会改变级别。
+- 与其他构建一样，`process.execArgv` 仅列出你实际传入的标志。要确认是不是这种构建，可检查未传标志时 `new vm.Script("")` 是否抛出 `EvalError`。
+- Bun 内用于编译字符串的代码，例如 `node:vm` 和 `module._compile()` 的部分实现，位于必然会发生的拒绝之后，因此优化构建可以将这些实现移除。
+
+JavaScriptCore 自己实现的 `eval()` 和 `Function` 代码仍位于二进制文件中。所有全局对象都禁用了这些实现，Bun 不再包含可启用它们的代码。
+
+我们发布的 Bun 构建默认开启此构建选项。
+
+<a id="what-the-flag-does-not-cover" />
+
+## 标志不涵盖的行为
+
+- **文件。** 在编译后可执行文件以外，程序可以按正常的模块加载规则导入磁盘上的文件。请通过文件系统权限限制进程可写入的位置，或[编译程序](#files-on-disk-are-not-part-of-the-program)。
+- **启动。** 入口文件、传给 `--preload`、`--import` 或 `--require` 的文件，以及 `bun -e` 的输入均属于程序本身。输入到 `bun repl` 的内容同样属于程序。标志作用于程序启动之后的行为。传给 `--preload`、`--import` 或 `--require` 的 `data:` URL 不属于文件，因此 `=strict` 会与处理其他 `data:` URL 一样拒绝它。
+- **`BUN_OPTIONS`。** Bun 在编译后可执行文件中也读取 `BUN_OPTIONS`，它不能降低限制级别。只传标志而不带值时，`BUN_OPTIONS` 中的 `--preload` 会在入口之前加载文件。
+- **可执行文件。** 有权限替换或编辑编译后可执行文件的一方，可以决定程序中嵌入的内容。
+- **`BUN_BE_BUN`。** 使用 `BUN_BE_BUN=1` 时，编译后可执行文件作为 `bun` CLI 运行。它不会启动嵌入的程序，相应的内嵌标志也不会应用。
+- **进程自身的内存。** 该标志限制从字符串编译 JavaScript 的行为，不限制进程自身的内存访问。需要限制原生扩展或隔离不可信程序时，请使用操作系统的进程隔离机制。
+- **原生代码。** 原生扩展或经 `bun:ffi` 加载的库可以执行原生代码可执行的操作。`--no-addons` 会拒绝 `process.dlopen()` 及 `bun:ffi` 中的 `cc()`，`--no-ffi-cc` 会拒绝 `cc()`。两种标志的覆盖范围均不包含 `bun:ffi` 中的 `dlopen()`、`linkSymbols()` 或 `CFunction()`。
+- **子进程。** 程序启动的子进程使用它自己的标志。

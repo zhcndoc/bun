@@ -17,9 +17,15 @@ function Component(props: {message: string}) {
 console.log(<Component message="Hello world!" />);
 ```
 
+<a id="configuration" />
+
 ## 配置
 
 Bun 会读取你的 `tsconfig.json` 或 `jsconfig.json`，以确定如何在内部执行 JSX 转换。如果你不想使用其中任何一个，也可以在 [`bunfig.toml`](/runtime/bunfig) 中设置相同的选项。
+
+在 `bunfig.toml` 中、通过 `--jsx-*` 标志，或通过 [`Bun.build`](/bundler#jsx) 的 `jsx` 选项指定的设置，优先于项目 `tsconfig.json`（距工作目录最近的文件）以及它所继承的配置中的同名选项。位于子目录或依赖中的 `tsconfig.json` 保留自行设置的选项，通过 `--tsconfig-override` 等方式显式传入的配置也一样。
+
+`bunfig.toml` 或命令行标志中的运行时、工厂、片段及导入来源设置，同样适用于 `Bun.serve()` 的 HTML 路由，除非传入 `--tsconfig-override`。此时服务器模式决定采用开发或生产运行时。
 
 Bun 支持以下编译器选项。
 
@@ -36,7 +42,9 @@ Bun 在内部如何将 JSX 结构转换为原生 JavaScript。下表列出了 `j
 | `json<br/>{<br/>  "jsx": "react"<br/>}<br/>`        | `tsx<br/>React.createElement(Box, { width: 5 }, "Hello");<br/>`                                                                                                                                                                                                                                                                                                                                                       |
 | `json<br/>{<br/>  "jsx": "react-jsx"<br/>}<br/>`    | `tsx<br/>import { jsx } from "react/jsx-runtime";<br/>jsx(Box, { width: 5, children: "Hello" });<br/>`                                                                                                                                                                                                                                                                                                                |
 | `json<br/>{<br/>  "jsx": "react-jsxdev"<br/>}<br/>` | `tsx<br/>import { jsxDEV } from "react/jsx-dev-runtime";<br/>jsxDEV(<br/>  Box,<br/>  { width: 5, children: "Hello" },<br/>  undefined,<br/>  false,<br/>  undefined,<br/>  this,<br/>);<br/>`<br/><br/>变量名 `jsxDEV` 是 React 的惯例。后缀 `DEV` 表示代码用于开发。React 的开发版本速度较慢，并包含额外的有效性检查和调试工具。 |
-| `json<br/>{<br/>  "jsx": "preserve"<br/>}<br/>`     | `tsx<br/>// JSX is not transpiled<br/>// "preserve" is not supported by Bun currently<br/><Box width={5}>Hello</Box><br/>`                                                                                                                                                                                                                                                                                            |
+| `json<br/>{<br/>  "jsx": "preserve"<br/>}<br/>` | 忽略：Bun 仍会编译 JSX。要在产物中保留 JSX，可以使用 `bun build --jsx-runtime=preserve`。 |
+
+打包会以相同方式处理 `react-jsx` 和 `react-jsxdev`。`bun build` 默认使用 `jsx`，传入 [`--development`](/bundler#development) 时使用 `jsxDEV`。
 
 ### [`jsxFactory`](https://www.typescriptlang.org/tsconfig#jsxFactory)
 
@@ -45,7 +53,7 @@ Bun 在内部如何将 JSX 结构转换为原生 JavaScript。下表列出了 `j
 用于表示 JSX 构造的函数名称。默认值为 `"React.createElement"`。对于使用不同函数名称（`"h"`）的库（如 [Preact](https://preactjs.com/)），可以设置此选项。
 
 | 编译器选项                                                          | 转译后的输出                             |
-| ------------------------------------------------------------------- | ----------------------------------------- |
+| --------------------------------------------------------------------- | --------------------------------------------- |
 | `json<br/>{<br/>  "jsx": "react",<br/>  "jsxFactory": "h"<br/>}<br/>` | `tsx<br/>h(Box, { width: 5 }, "Hello");<br/>` |
 
 ### [`jsxFragmentFactory`](https://www.typescriptlang.org/tsconfig#jsxFragmentFactory)
@@ -70,15 +78,19 @@ Bun 在内部如何将 JSX 结构转换为原生 JavaScript。下表列出了 `j
 | `jsonc<br/>{<br/>  "jsx": "react-jsx",<br/>  "jsxImportSource": "preact",<br/>}<br/>`                                  | `tsx<br/>import { jsx } from "preact/jsx-runtime";<br/>jsx(Box, { width: 5, children: "Hello" });<br/>`                                                                                                                                           |
 | `jsonc<br/>{<br/>  "jsx": "react-jsxdev",<br/>  "jsxImportSource": "preact",<br/>}<br/>`                               | `tsx<br/>// /jsx-dev-runtime is automatically appended<br/>import { jsxDEV } from "preact/jsx-dev-runtime";<br/>jsxDEV(<br/>  Box,<br/>  { width: 5, children: "Hello" },<br/>  undefined,<br/>  false,<br/>  undefined,<br/>  this,<br/>);<br/>` |
 
+<a id="jsx-pragma" />
+
 ### JSX 编译指令
 
 你可以使用 _编译指令_ 为每个文件单独设置这些值。编译指令是一条注释，用于在特定文件中设置编译器选项。
 
 | 编译指令                                | 等效配置                                                     |
-| --------------------------------------- | ------------------------------------------------------------ |
-| `ts<br/>// @jsx h<br/>`                 | `jsonc<br/>{<br/>  "jsxFactory": "h",<br/>}<br/>`             |
-| `ts<br/>// @jsxFrag MyFragment<br/>`    | `jsonc<br/>{<br/>  "jsxFragmentFactory": "MyFragment",<br/>}<br/>` |
-| `ts<br/>// @jsxImportSource preact<br/>`| `jsonc<br/>{<br/>  "jsxImportSource": "preact",<br/>}<br/>`   |
+| ---------------------------------------- | ------------------------------------------------------------------ |
+| `ts<br/>// @jsx h<br/>`                  | `jsonc<br/>{<br/>  "jsxFactory": "h",<br/>}<br/>`                  |
+| `ts<br/>// @jsxFrag MyFragment<br/>`     | `jsonc<br/>{<br/>  "jsxFragmentFactory": "MyFragment",<br/>}<br/>` |
+| `ts<br/>// @jsxImportSource preact<br/>` | `jsonc<br/>{<br/>  "jsxImportSource": "preact",<br/>}<br/>`        |
+
+<a id="logging" />
 
 ## 日志记录
 
@@ -98,6 +110,8 @@ console.log(
 Bun 会以漂亮的格式打印组件树：
 
 <Frame>![JSX 日志输出](https://github.com/oven-sh/bun/assets/3084745/d29db51d-6837-44e2-b8be-84fc1b9e9d97)</Frame>
+
+<a id="prop-punning" />
 
 ## 属性快速赋值（Prop punning）
 

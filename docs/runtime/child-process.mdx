@@ -3,6 +3,8 @@ title: 生成
 description: 使用 `Bun.spawn` 或 `Bun.spawnSync` 创建子进程
 ---
 
+<a id="spawn-a-process-bun-spawn" />
+
 ## 创建一个进程 (`Bun.spawn()`)
 
 提供一个字符串数组作为命令。`Bun.spawn()` 返回一个 `Bun.Subprocess` 对象。
@@ -26,6 +28,8 @@ const proc = Bun.spawn(["bun", "--version"], {
 proc.pid; // 子进程的进程ID
 ```
 
+<a id="input-stream" />
+
 ## 输入流
 
 默认情况下，子进程的输入流未定义；请使用 `stdin` 参数进行配置。
@@ -40,7 +44,7 @@ console.log(text); // "const input = "hello world".repeat(400); ..."
 ```
 
 | 值                       | 描述                                                   |
-| ------------------------ | ------------------------------------------------------ |
+| ------------------------ | ------------------------------------------------ |
 | `null`                   | **默认。** 不向子进程提供输入                          |
 | `"pipe"`                 | 返回一个 `FileSink` 用于快速增量写入                   |
 | `"inherit"`              | 继承父进程的 `stdin`                                   |
@@ -93,6 +97,8 @@ const output = await proc.stdout.text();
 console.log(output); // "Hello from ReadableStream!"
 ```
 
+<a id="output-streams" />
+
 ## 输出流
 
 从 `stdout` 和 `stderr` 属性读取子进程的输出。默认情况下，`stdout` 是 `ReadableStream` 的一个实例；`stderr` 继承自父进程，因此 `proc.stderr` 为 `undefined`。传入 `stderr: "pipe"`，也可以为它获取一个 `ReadableStream`。
@@ -106,12 +112,14 @@ console.log(text); // => "1.3.3\n"
 通过向 `stdout/stderr` 传入以下值之一来配置输出流：
 
 | 值           | 描述                                                                                       |
-| ------------ | ------------------------------------------------------------------------------------------ |
+| ------------ | --------------------------------------------------------------------------------------------------- |
 | `"pipe"`     | **`stdout` 的默认值。** 将输出导入返回的 `Subprocess` 对象的 `ReadableStream`               |
 | `"inherit"`  | **`stderr` 的默认值。** 继承自父进程                                                      |
 | `"ignore"`   | 丢弃输出                                                                                  |
 | `Bun.file()` | 写入指定文件                                                                              |
 | `number`     | 写入指定文件描述符的文件                                                                  |
+
+<a id="exit-handling" />
 
 ## 退出处理
 
@@ -154,6 +162,8 @@ const proc = Bun.spawn(["bun", "--version"]);
 proc.unref();
 ```
 
+<a id="resource-usage" />
+
 ## 资源使用
 
 进程退出后，`resourceUsage()` 会报告其资源使用情况：
@@ -167,6 +177,8 @@ console.log(`最大内存使用量: ${usage.maxRSS} 字节`);
 console.log(`CPU 时间（用户态）: ${usage.cpuTime.user} 微秒`);
 console.log(`CPU 时间（内核态）: ${usage.cpuTime.system} 微秒`);
 ```
+
+<a id="resource-limits-with-cgroups-linux" />
 
 ## 使用 cgroups 限制资源（Linux）
 
@@ -189,6 +201,8 @@ const proc = Bun.spawn({
 
 可以将同一个目录传递给任意数量的 `spawn`；限制会应用于它们的总用量。Bun 同时支持 cgroup v1 和 v2 层级结构。创建 cgroup 通常需要 root 权限或一个已委派的子树。在其他平台上，Bun 会忽略此选项；在 Linux 上，如果子进程无法加入 cgroup，`spawn` 就会失败。
 
+<a id="using-abortsignal" />
+
 ## 使用 AbortSignal
 
 你可以使用 `AbortSignal` 中止子进程：
@@ -205,6 +219,8 @@ const proc = Bun.spawn({
 // 后续中止进程：
 controller.abort();
 ```
+
+<a id="using-timeout-and-killsignal" />
 
 ## 使用 timeout 和 killSignal
 
@@ -233,6 +249,8 @@ const proc = Bun.spawn({
 
 `killSignal` 选项也控制当 `AbortSignal` 中止时 Bun 发送的信号。
 
+<a id="using-maxbuffer" />
+
 ## 使用 maxBuffer
 
 对于 `Bun.spawnSync`，`maxBuffer` 限制进程在 Bun 将其终止前可以输出的字节数：
@@ -247,6 +265,8 @@ const result = Bun.spawnSync({
 ```
 
 一旦超过限制，Bun 就会停止读取。因此，返回的输出最多只会因那次超过限制的读取而超出 `maxBuffer`，不会超过进程在终止生效前设法写入的任何额外内容。这与 Node.js 的行为一致。
+
+<a id="inter-process-communication-ipc" />
 
 ## 进程间通信（IPC）
 
@@ -338,6 +358,8 @@ if (typeof Bun !== "undefined") {
 
 ---
 
+<a id="terminal-pty-support" />
+
 ## 终端（PTY）支持
 
 对于交互式终端应用，使用 `terminal` 选项启动附加伪终端（PTY）的子进程。子进程会看到一个真实终端，从而支持彩色输出、光标移动和交互式提示。
@@ -371,16 +393,20 @@ proc.terminal.close();
 - `proc.stdin`、`proc.stdout` 和 `proc.stderr` 返回 `null` —— 使用终端对象代替
 - 可通过 `proc.terminal` 访问终端
 
+<a id="terminal-options" />
+
 ### 终端选项
 
 | 选项    | 描述                                                                                                                                                              | 默认值             |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ |
 | `cols`  | 列数                                                                                                                                                              | `80`               |
 | `rows`  | 行数                                                                                                                                                              | `24`               |
 | `name`  | 用于 PTY 配置的终端类型（使用 `env` 选项单独设置 `TERM` 环境变量）                                                                                               | `"xterm-256color"` |
 | `data`  | 接收到数据时的回调 `(terminal, data) => void`                                                                                                                     | —                  |
 | `exit`  | PTY 流关闭时的回调（EOF 或错误）。`exitCode` 是 PTY 生命周期状态（0=EOF，1=错误），而不是子进程退出码。使用 `proc.exited` 获取进程退出状态。 | —                  |
 | `drain` | 准备好接收更多数据时的回调 `(terminal) => void`                                                                                                                   | —                  |
+
+<a id="terminal-methods" />
 
 ### 终端方法
 
@@ -403,6 +429,8 @@ proc.terminal.unref();
 // 关闭终端
 proc.terminal.close();
 ```
+
+<a id="reusable-terminal" />
 
 ### 可复用终端
 
@@ -435,6 +463,8 @@ await proc2.exited;
 - `exit` 回调会在调用 `terminal.close()` 时触发，而不是在每个子进程退出时触发
 - 使用 `proc.exited` 检测各个子进程的退出状态
 
+<a id="platform-differences" />
+
 ### 平台差异
 
 `Bun.Terminal` 在 Linux 和 macOS 上使用 `openpty()`，在 Windows 上使用 ConPTY（`CreatePseudoConsole`）。所有平台上的核心行为都相同：子进程会看到一个 TTY，`write()` 会将数据写入子进程的 stdin，子进程输出会传递给 `data` 回调，`resize()` 会更新子进程看到的终端视图。部分细节有所不同：
@@ -443,11 +473,13 @@ await proc2.exited;
 - **Windows 上没有子进程时不会回显。** 在 POSIX 上，即使没有附加进程，内核行规程也会将 `write()` 输入回显到 `data` 回调。ConPTY 没有行规程；它会缓冲输入，等待下一个读取方。如果需要回显，请启动一个会回显输入的进程。
 - **ConPTY 会重新编码输出。** ConPTY 会将子进程的输出渲染到虚拟屏幕，并发出描述渲染结果的 VT 序列。因此，`data` 回调接收的转义序列在语义上等效，但字节内容不完全相同。ConPTY 会保留颜色和文本，但可能会重新排序或合并光标定位和重置序列。在任何子进程输出之前，ConPTY 还会发出一段简短的 VT 初始化序列（`\x1b[?9001h\x1b[?1004h…`）。
 - **Windows 上的输入 `\r` 不会转换为 `\n`。** POSIX 的 `ICRNL` 会在输入时将回车映射为换行；ConPTY 则会原样传递 `\r`。
-- **在 ConPTY 下，子进程中的 `process.on('SIGWINCH')` 不会触发**，除非子进程以原生模式读取 stdin。调用 `resize()` 后，`process.stdout.columns`/`rows` 会更新。缺少此信号是 libuv 的限制，影响所有基于 libuv 的子进程（包括 Node.js）。
+- **在 ConPTY 下，只有子进程以原始模式读取标准输入时，它的 `process.on('SIGWINCH')` 才可靠。** ConPTY 只通过控制台输入报告窗口尺寸变化，因此 Node.js 也有同样的限制。
 - 在 Windows 11 24H2（内部版本 26100）之前，`terminal.close()` 可能无法及时终止仍在运行的子进程。延迟来自 [`ClosePseudoConsole`](https://learn.microsoft.com/en-us/windows/console/closepseudoconsole)：在这些版本中，它会阻塞，直到 conhost 将输出刷新到管道中。如果需要在子进程仍运行时拆除终端，请先杀死附加的进程。
-- **Windows 10 或 Windows Server 2019 上的鼠标跟踪不起作用。** 这些版本中内置的 ConPTY（conhost 内部版本 17763 至 19045）早于 [microsoft/terminal#4856](https://github.com/microsoft/terminal/pull/4856)，会丢弃子进程写入的鼠标跟踪启用序列（`\x1b[?1000h`、`\x1b[?1002h`、`\x1b[?1006h`）。这些序列永远不会到达 `data` 回调，因此外部终端不会报告鼠标事件，子进程也不会收到鼠标事件。Windows 11 和 Server 2022 会转发这些序列，但只有在子进程写入这些序列前启用了 VT 输入模式（例如使用 `process.stdin.setRawMode(true)`）时才会转发。
+- **Windows 10 和 Windows Server 2019 不支持鼠标追踪。** 它们内置的 ConPTY 比 [microsoft/terminal#4856](https://github.com/microsoft/terminal/pull/4856) 早，会丢弃用于开启鼠标追踪的转义序列，因此子进程收不到鼠标事件。Windows 11 和 Server 2022 会转发这些序列，但子进程必须先开启 VT 输入模式，例如运行 `process.stdin.setRawMode(true)` 后再写入序列。
 
 ---
+
+<a id="blocking-api-bun-spawnsync" />
 
 ## 阻塞式 API (`Bun.spawnSync()`)
 
@@ -467,6 +499,8 @@ console.log(proc.stdout.toString());
 原则上，异步的 `Bun.spawn` 适合 HTTP 服务器和应用，`Bun.spawnSync` 更适合构建命令行工具。
 
 ---
+
+<a id="benchmarks" />
 
 ## 性能基准
 
@@ -504,11 +538,13 @@ spawnSync echo hi    1.47 ms/iter     (1.14 ms … 2.64 ms)   1.57 ms   2.37 ms 
 
 ---
 
+<a id="reference" />
+
 ## 参考
 
 以下是 Spawn API 和类型的参考。实际类型包含复杂的泛型，用于根据传递给 `Bun.spawn` 和 `Bun.spawnSync` 的选项，对 `Subprocess` 流进行强类型约束。完整详情请参阅 [bun.d.ts](https://github.com/oven-sh/bun/blob/main/packages/bun-types/bun.d.ts)。
 
-```ts 查看可展开的 TypeScript 定义
+```ts See Typescript Definitions expandable
 interface Bun {
   spawn(command: string[], options?: SpawnOptions.OptionsObject): Subprocess;
   spawnSync(command: string[], options?: SpawnOptions.OptionsObject): SyncSubprocess;
@@ -548,8 +584,8 @@ namespace SpawnOptions {
     | "pipe"
     | "inherit"
     | "ignore"
-    | null // 等价于 "ignore"
-    | undefined // 使用默认值
+    | null // equivalent to "ignore"
+    | undefined // to use default
     | BunFile
     | ArrayBufferView
     | number;
@@ -558,8 +594,8 @@ namespace SpawnOptions {
     | "pipe"
     | "inherit"
     | "ignore"
-    | null // 等价于 "ignore"
-    | undefined // 使用默认值
+    | null // equivalent to "ignore"
+    | undefined // to use default
     | BunFile
     | ArrayBufferView
     | number
@@ -593,7 +629,7 @@ interface Subprocess extends AsyncDisposable {
 interface SyncSubprocess {
   stdout: Buffer | undefined;
   stderr: Buffer | undefined;
-  exitCode: number;
+  exitCode: number | null; // null if a signal ended the process
   success: boolean;
   resourceUsage: ResourceUsage;
   signalCode?: NodeJS.Signals | number;
@@ -606,7 +642,7 @@ interface TerminalOptions {
   rows?: number;
   name?: string;
   data?: (terminal: Terminal, data: Uint8Array<ArrayBuffer>) => void;
-  /** PTY 流关闭时调用（EOF 或错误）。exitCode 是 PTY 生命周期状态（0=EOF，1=错误），非子进程退出码。 */
+  /** Called when PTY stream closes (EOF or error). exitCode is PTY lifecycle status (0=EOF, 1=error), not subprocess exit code. */
   exit?: (terminal: Terminal, exitCode: number, signal: string | null) => void;
   drain?: (terminal: Terminal) => void;
 }
@@ -632,9 +668,9 @@ interface ResourceUsage {
   };
 
   cpuTime: {
-    user: number;
-    system: number;
-    total: number;
+    user: bigint;
+    system: bigint;
+    total: bigint;
   };
   maxRSS: number;
 

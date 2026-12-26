@@ -5,6 +5,8 @@ description: "学习如何在 Bun 测试中创建和使用模拟函数、间谍�
 
 模拟会使用受控的实现替换依赖项。Bun 支持函数模拟、间谍以及模块模拟。
 
+<a id="basic-function-mocks" />
+
 ## 基础函数模拟
 
 使用 `mock` 函数创建模拟。
@@ -22,6 +24,8 @@ test("random", () => {
 });
 ```
 
+<a id="jest-compatibility" />
+
 ### Jest 兼容性
 
 你也可以像在 Jest 中一样使用 `jest.fn()`。它的行为完全相同。
@@ -38,6 +42,8 @@ test("random", () => {
   expect(random).toHaveBeenCalledTimes(1);
 });
 ```
+
+<a id="mock-function-properties" />
 
 ## 模拟函数属性
 
@@ -61,20 +67,24 @@ random.mock.results;
 //  ]
 ```
 
+<a id="available-properties-and-methods" />
+
 ### 可用属性和方法
 
 模拟函数实现了以下属性和方法：
 
 | 属性/方法                                 | 描述                           |
-| ----------------------------------------- | ------------------------------ |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `mockFn.getMockName()`                    | 返回模拟函数名称               |
+| `mockFn.getMockImplementation()` | 以函数形式返回实现 |
 | `mockFn.mock.calls`                       | 每次调用的参数数组             |
 | `mockFn.mock.results`                     | 每次调用的返回值数组           |
-| `mockFn.mock.instances`                   | 使用 `new` 创建的实例数组      |
+| `mockFn.mock.settledResults` | 每次调用兑现或拒绝的值 |
+| `mockFn.mock.instances` | 各次调用的 `this`，通过 `new` 调用时为实例 |
 | `mockFn.mock.contexts`                    | 每次调用的 `this` 上下文数组   |
 | `mockFn.mock.lastCall`                    | 最近一次调用的参数             |
 | `mockFn.mockClear()`                      | 清除调用历史                   |
-| `mockFn.mockReset()`                      | 清除调用历史并移除实现         |
+| `mockFn.mockReset()` | 清除调用历史并移除实现。对于 `vi.fn()` 和 `vi.spyOn()`，会恢复为初始实现 |
 | `mockFn.mockRestore()`                    | 恢复原始实现                   |
 | `mockFn.mockImplementation(fn)`           | 设置新的实现                   |
 | `mockFn.mockImplementationOnce(fn)`       | 仅为下一次调用设置实现         |
@@ -86,9 +96,15 @@ random.mock.results;
 | `mockFn.mockResolvedValueOnce(value)`     | 仅为下一次调用设置已解决的 Promise |
 | `mockFn.mockRejectedValue(value)`         | 设置已拒绝的 Promise 值        |
 | `mockFn.mockRejectedValueOnce(value)`     | 仅为下一次调用设置已拒绝的 Promise |
+| `mockFn.mockThrow(value)` | 每次调用时抛出 `value` |
+| `mockFn.mockThrowOnce(value)` | 只在下一次调用时抛出 `value` |
 | `mockFn.withImplementation(fn, callback)` | 临时更改实现                   |
 
+<a id="practical-examples" />
+
 ### 实际示例
+
+<a id="basic-mock-usage" />
 
 #### 基础模拟用法
 
@@ -120,6 +136,8 @@ test("mock function behavior", () => {
 });
 ```
 
+<a id="dynamic-mock-implementations" />
+
 #### 动态模拟实现
 
 ```ts title="test.ts" icon="/icons/typescript.svg"
@@ -139,6 +157,8 @@ test("dynamic mock implementations", () => {
   expect(mockFn()).toBe("default"); // 使用默认实现
 });
 ```
+
+<a id="async-mocks" />
 
 #### 异步模拟
 
@@ -163,6 +183,8 @@ test("async mock functions", async () => {
 });
 ```
 
+<a id="spies-with-spyon" />
+
 ## 使用 spyOn() 创建间谍
 
 使用 `spyOn()` 跟踪函数调用，而不将其替换为模拟函数。你可以将间谍传给 `.toHaveBeenCalled()` 和 `.toHaveBeenCalledTimes()`。
@@ -185,6 +207,10 @@ test("spyon", () => {
   expect(spy).toHaveBeenCalledTimes(1);
 });
 ```
+
+监视已导出的函数时，即便传入的是重新导出该函数的文件的命名空间，spy 也会替换声明此函数的文件中的导出。所有导入该函数的文件以及声明文件中的调用都会受到影响。请监视声明文件的命名空间，让影响范围更清晰。
+
+<a id="advanced-spy-usage" />
 
 ### 高级间谍用法
 
@@ -238,6 +264,89 @@ test("spy with mock implementation", async () => {
 });
 ```
 
+<a id="getters-and-setters" />
+
+### Getter 和 Setter
+
+将 `"get"` 或 `"set"` 作为第三个参数传入，即可监视属性的 getter 或 setter。提供其他实现前，spy 会调用原有的访问器。`mockRestore()` 可恢复原有属性。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect, spyOn } from "bun:test";
+
+const config = {
+  get mode() {
+    return "production";
+  },
+};
+
+test("spy on a getter", () => {
+  const mode = spyOn(config, "mode", "get").mockReturnValue("test");
+
+  expect(config.mode).toBe("test");
+  expect(mode).toHaveBeenCalledTimes(1);
+
+  mode.mockRestore();
+  expect(config.mode).toBe("production");
+});
+```
+
+这同样适用于普通属性（例如 `spyOn(process, "platform", "get")`）及继承自类的访问器。
+
+<a id="classes" />
+
+### 类
+
+用 `new` 调用模拟对象会构造其实例，因此模拟或监视类的方式与函数相同。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect, mock } from "bun:test";
+
+const Dog = mock(
+  class {
+    name: string;
+    constructor(name: string) {
+      this.name = name;
+    }
+    speak() {
+      return "woof";
+    }
+  },
+);
+
+test("mock a class", () => {
+  const dog = new Dog("Rex");
+
+  expect(dog.speak()).toBe("woof");
+  expect(Dog).toHaveBeenCalledWith("Rex");
+  expect(Dog.mock.instances[0]).toBe(dog);
+});
+```
+
+<a id="mock-an-object-with-vi-mockobject" />
+
+## 用 vi.mockObject() 模拟对象
+
+`vi.mockObject(value)` 返回 `value` 的深拷贝，所有函数和类会替换为返回 `undefined` 的模拟对象。数组会清空，原始值以及 `Date` 和 `Map` 等内置对象会保留。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect, vi } from "bun:test";
+
+test("mock an object", () => {
+  const api = vi.mockObject({
+    version: 2,
+    fetchUser: (id: string) => ({ id }),
+  });
+
+  expect(api.fetchUser("1")).toBeUndefined();
+  expect(api.fetchUser).toHaveBeenCalledWith("1");
+  expect(api.version).toBe(2);
+});
+```
+
+设置 `{ spy: true }` 后，函数会保留原有实现，并直接修改 `value`。
+
+<a id="module-mocks-with-mock-module" />
+
 ## 使用 mock.module() 进行模块模拟
 
 使用 `mock.module(path: string, callback: () => Object)` 覆盖模块的行为。
@@ -260,7 +369,9 @@ test("mock.module", async () => {
 });
 ```
 
-与 Bun 其他部分一样，模块模拟同时支持 `import` 和 `require`。
+与 Bun 其他模块一样，模块模拟同时支持 `import` 和 `require`。`require()` 无法等待异步工厂。如果工厂尚未调用，对模拟模块执行 `require()` 会返回原始模块，对导入它的模块执行 `require()` 则会抛出错误。
+
+<a id="overriding-already-imported-modules" />
 
 ### 重写已导入模块
 
@@ -312,9 +423,196 @@ test("async factory", () => {
 { "foo": "baz" }
 ```
 
+<a id="keeping-part-of-the-original-module" />
+
+### 保留原始模块的部分内容
+
+工厂会收到一个加载原始模块的函数。可以展开这个函数的结果，只替换某些导出。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect, vi } from "bun:test";
+import { add, subtract } from "./math";
+
+vi.mock("./math", async importOriginal => ({
+  ...(await importOriginal()),
+  add: vi.fn(() => 42),
+}));
+
+test("partial mock", () => {
+  expect(add(1, 2)).toBe(42);
+  expect(subtract(2, 1)).toBe(1);
+});
+```
+
+在工厂之外，可使用 `await vi.importActual("./math")` 或 `jest.requireActual("./math")` 加载原始模块。这不会调用工厂。
+
+这也适用于模拟模块位于循环导入中的情况。导入它的模块仍会得到模拟模块。
+
+如果工厂用 `import()`、`require()` 或 `vi.importActual()` 加载另一个模块，而该模块会导入被模拟的模块，它会直接得到原始模块。该副本仅供工厂使用。程序的其他部分会再次加载此模块，并得到模拟模块。
+
+使用 [`bun test --aot`](/compiler/debugging#run-your-tests-compiled) 时，请避免在工厂中加载也会导入被模拟模块或包的文件。这可能悄悄让文件读到模拟模块，或让使用该文件的测试读到原始模块。测试也可能失败或无法结束。请在工厂内部用 `jest.requireActual()` 直接获取原始模块：
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+jest.mock("./prices.cjs", () => {
+  const real = jest.requireActual("./prices.cjs");
+  return { ...real, price: () => real.price() + real.tax };
+});
+```
+
+未使用 `--aot` 的 `bun test` 不受影响。
+
+若一次导入会加载多个模拟模块，Bun 会像 Vitest 一样按导入顺序逐个调用其工厂。若工厂导入了另一个模拟模块且该模拟模块的工厂尚未调用，Bun 会先执行该工厂并返回模拟模块。
+
+<a id="getters-and-missing-exports" />
+
+### Getter 和缺失的导出
+
+每次使用某个导出时，Bun 都会从工厂返回的对象重新读取它，因此 getter 会持续生效。模拟模块原地更新已加载的模块时，每个 getter 会在更新时读取一次。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect, vi } from "bun:test";
+import { enabled } from "./flags";
+
+const state = vi.hoisted(() => ({ enabled: false }));
+
+vi.mock("./flags", () => ({
+  get enabled() {
+    return state.enabled;
+  },
+}));
+
+test("getter", () => {
+  expect(enabled).toBe(false);
+  state.enabled = true;
+  expect(enabled).toBe(true);
+});
+```
+
+也可以写入通过 `import * as`、`import()` 或 `vi.importMock()` 得到的模拟模块。这会更改工厂返回的对象，因此所有导入方都会看到更改。
+
+```ts
+const flags = await vi.importMock("./flags");
+flags.enabled = true;
+```
+
+`--preload` 脚本创建的模拟由所有测试文件共享，因此下一个文件仍会看到对它的写入。使用 `--isolate` 时，各文件分别得到新的模拟。
+
+即使模块导入了工厂没有返回的名称，模块仍可加载。此后使用该名称时的行为取决于 API：
+
+| 模拟 | 使用工厂未返回的名称 |
+| ----------------------------------------------- | ------------------------------------------------------------------------ |
+| `vi.mock()`、`vi.doMock()` | 与 Vitest 一样，抛出指出缺失导出和对应模拟的错误 |
+| `mock.module()`, `jest.mock()`, `jest.doMock()` | `undefined`                                                              |
+
+与 Vitest 一样，通过另一个模块的 `export * from` 或 `export { name } from` 转发的名称即便在使用 `vi.mock()` 时也是 `undefined`。与 Jest 一样，从 `jest.mock()` 或 `jest.doMock()` 工厂返回的对象默认导入时会得到对象本身，除非它具有 `__esModule: true`。
+
+<a id="mocking-a-package" />
+
+### 模拟包
+
+与 Vitest 一样，`vi.mock()` 和 `vi.doMock()` 只为你自己的代码模拟包。`node_modules` 内导入该包的模块会拿到真实的包。与 Jest 一样，`jest.mock()` 和 `mock.module()` 会为所有导入方模拟包。
+
+唯一的例外是包未设置 `"type": "module"`，且其中的 `.js` 文件使用了 `import` 或 `export`。Node 会将它作为 CommonJS 读取，因此 Vitest 像加载你自己的代码一样加载它，使它获得模拟模块。
+
+```ts
+vi.mock("dep", () => ({ default: fake })); // a library that requires "dep" still gets the real "dep"
+jest.mock("dep", () => fake); // the library gets the fake too
+```
+
+如果包已加载，之前导入它的模块会保留真实的包。你的代码下一次调用 `import()` 或 `require()` 时会执行工厂。与 Vitest 中每个文件从空模块缓存开始一样，先前测试文件加载的模块会重新加载，并获得模拟模块。真实的包只会加载一次。`vi.importActual()` 返回已加载的包，`vi.doUnmock()` 会恢复该包。
+
+如果一个模块通过静态导入加载，并在其中调用了 `vi.mock()`，其行为有所不同（参阅下方的「提升和预加载」）。该模块运行时，导入方的其他导入已链接到真实的包，因此 Bun 会原地更新已加载的包。
+
+测试文件、它导入的模块以及 `node_modules` 内导入该包的模块都会获得模拟模块。用 `--preload` 脚本模拟先前预加载脚本已访问的包时也是如此。
+
+模拟 `node:fs` 等内置模块时，这些 API 都会对每个导入方生效。
+
+<a id="mocking-without-a-factory" />
+
+### 不使用工厂进行模拟
+
+调用 `vi.mock(path)` 和 `jest.mock(path)` 时可以省略工厂。`mock.module()` 始终需要工厂。
+
+- 如果 `__mocks__` 目录包含同名文件，Bun 就会加载它。如果要模拟的是文件，路径为同一目录下的 `__mocks__/<file>`。如果要模拟包或 `fs` 等内置模块，路径为执行 `bun test` 的目录下的 `__mocks__/<package>`。
+- 否则，Bun 会加载原始模块并模拟其导出。函数和类会变成返回 `undefined` 的模拟对象，数组会清空，其他值保持原样。
+- `vi.mock(path, { spy: true })` 会保留每个函数的实现并记录对它的调用。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect, vi } from "bun:test";
+import { add } from "./math";
+
+vi.mock("./math");
+
+test("automock", () => {
+  expect(add(1, 2)).toBeUndefined();
+  expect(add).toHaveBeenCalledWith(1, 2);
+});
+```
+
+`vi.importMock(path)`、`jest.requireMock(path)` 和 `jest.createMockFromModule(path)` 返回同一类型的模拟，无需为模块启用模拟。
+
+<a id="removing-a-mock" />
+
+### 移除模拟
+
+| 函数 | 用途 |
+| ---------------------------------------------------------- | -------------------------------------------------------------- |
+| `vi.unmock`、`vi.doUnmock`、`jest.unmock`、`jest.dontMock` | 移除模块的模拟 |
+| `using _ = vi.doMock(path, factory)` | 在块结束时移除模拟 |
+| `vi.resetModules`、`jest.resetModules` | 在下一次 `import()` 或 `require()` 时重新求值各个模块 |
+
+调用 `resetModules()` 后，已模拟的模块仍保持模拟。调用 `jest.resetModules()` 后，下一次导入时还会再次执行工厂。现有导入保留原值。
+
+与 Vitest 一样，`vi.resetModules()` 会让 `node_modules` 中的包保持加载，因此重新导入的模块仍与其他测试共享同一个 `react`。对于 Vitest 按项目代码处理的 `.js` 文件，Bun 会重新加载（参阅[模拟包](#mocking-a-package)）。与 Jest 一样，`jest.resetModules()` 也会重新加载这些文件。
+
+`mock.restore()` 不会移除模块模拟。
+
+<a id="module-mocks-are-removed-after-each-test-file" />
+
+### 每个测试文件结束后移除模块模拟
+
+测试文件结束时会移除模块模拟。下一个文件将获得真实模块，导入模拟模块的模块会重新求值。创建模拟的模块也会重新求值，因此调用 `vi.mock()` 的辅助模块会为每个导入它的测试文件执行模拟。其他模块会在文件之间保留缓存。
+
+`--preload` 脚本创建的模拟适用于所有测试文件。
+
+测试文件可以模拟某个已由预加载脚本模拟的模块。使用 `vi.mock()` 和 `vi.doMock()` 时，只有测试文件导入的模块会获得该文件的模拟。预加载脚本导入的模块会像在 Vitest 中一样保留原有导入。使用 `mock.module()` 和 `jest.mock()` 时，预加载脚本导入的模块也会获得测试文件的模拟。
+
 ### 提升与预加载
 
-为了确保模块在导入之前已被模拟，请使用 `--preload` 在测试运行前加载模拟模块。
+与 Vitest 和 Jest 一样，顶层的 `vi.mock()`、`vi.unmock()`、`vi.hoisted()`、`jest.mock()` 和 `jest.unmock()` 调用会提升到文件的导入语句之前。这样，文件或它导入的任何内容加载模块前，就会先应用模块模拟。
+
+提升后的工厂不能访问尚未初始化的文件顶层变量。请用 `vi.hoisted()` 声明工厂所需的内容。与 Jest 一样，仅持有字符串、数字或其他原始字面量的 `const` 或 `let` 会与调用一起提升。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect, vi } from "bun:test";
+import { add } from "./math";
+
+const mocks = vi.hoisted(() => ({ add: vi.fn(() => 42) }));
+
+vi.mock("./math", () => ({ add: mocks.add }));
+
+test("hoisted", () => {
+  expect(add(1, 2)).toBe(42);
+  expect(mocks.add).toHaveBeenCalledWith(1, 2);
+});
+```
+
+`mock.module()`、`vi.doMock()` 和 `jest.doMock()` 会在原位置执行。块或函数内的调用也一样。
+
+与 Vitest 一样，`vi.doMock()` 不会改变已导入的模块。导入方会保留真实模块。下一次调用 `import()` 时会执行工厂，并得到模拟模块。调用 `vi.doUnmock()` 后，`import()` 会得到先前加载的模块。`mock.module()` 和 `jest.doMock()` 则会更新已加载模块，使其导入方也得到模拟模块。
+
+在有提升调用的文件中，Bun 将其他导入转换为 `await import()`，并经由模块命名空间读取，使其保持实时绑定。来自 `bun:test`、`vitest`、`@jest/globals` 和 `bun` 的导入、带有属性的导入、`import defer`、`import source`、`export ... from`，以及文件重新导出的导入仍保持静态。
+
+即便测试文件或 `--preload` 脚本没有提升的调用，只要它导入 `vitest`，或在 `globals = "vitest"` 下运行，Bun 也会做同样的处理。Vitest 会先执行当前导入，再检查下一项，所以文件最先导入的模块可以模拟下一项导入加载的内容：
+
+```ts title="cart.test.ts" icon="/icons/typescript.svg"
+import "./mocks"; // calls vi.mock("./tax", ...)
+import { total } from "./cart"; // imports "./tax", and gets the mock
+```
+
+与 Vitest 一样，在这种文件中导入模块没有导出的名称时，值为 `undefined`，不会产生 `SyntaxError`。
+
+要为每个测试文件模拟某个模块，请使用 `--preload` 在测试运行前加载模拟对象。
 
 ```ts title="my-preload.ts" icon="/icons/typescript.svg"
 import { mock } from "bun:test";
@@ -338,13 +636,19 @@ bun test --preload ./my-preload
 preload = ["./my-preload"]
 ```
 
+<a id="module-mock-best-practices" />
+
 ### 模块模拟最佳实践
+
+<a id="when-to-use-preload" />
 
 #### 何时使用预加载
 
 模拟已导入的模块会更新模块缓存，因此任何导入该模块的内容都会获取模拟版本。不过，Bun 已经执行了原始模块，因此其副作用也已经发生。
 
-若要完全避免执行原始模块，请使用 `--preload` 在测试运行前加载模拟模块。
+要完全避免对原始模块求值，请在导入前通过未声明 `importOriginal` 的工厂模拟模块（参阅[导入时机的影响](#import-timing-effects)）。可使用会提升的 `vi.mock()` 和 `jest.mock()`，或在 `--preload` 脚本中模拟。
+
+<a id="practical-module-mock-examples" />
 
 #### 实际模块模拟示例
 
@@ -369,6 +673,8 @@ test("user service with mocked API", async () => {
   expect(user.name).toBe("User 123");
 });
 ```
+
+<a id="mocking-external-dependencies" />
 
 #### 模拟外部依赖
 
@@ -398,7 +704,11 @@ test("database operations", async () => {
 });
 ```
 
+<a id="global-mock-functions" />
+
 ## 全局模拟函数
+
+<a id="clear-all-mocks" />
 
 ### 清除所有模拟
 
@@ -428,6 +738,8 @@ test("clearing all mocks", () => {
 });
 ```
 
+<a id="reset-all-mocks" />
+
 ### 重置所有模拟
 
 `jest.resetAllMocks()`（及其别名 `vi.resetAllMocks()`）会对每个模拟调用 `mockFn.mockReset()`。除了 `clearAllMocks()` 的操作外，它还会丢弃通过 `mockImplementation()`、`mockReturnValue()` 等方法设置的实现。它不会恢复间谍的原始实现：
@@ -448,6 +760,10 @@ test("resetting all mocks", () => {
   expect(random()).toBeUndefined();
 });
 ```
+
+`vi` 创建的模拟遵循 Vitest 的行为。`vi.fn(implementation)` 模拟会恢复到 `implementation`，`vi.spyOn()` spy 则恢复到原方法。
+
+<a id="restore-all-mocks" />
 
 ### 恢复所有模拟
 
@@ -490,41 +806,113 @@ test("foo, bar, baz", () => {
 
 在 `afterEach` 块或测试预加载脚本中调用 `mock.restore()`，这样就不必在每个测试中重复清理操作。
 
+<a id="cleanup-after-each-test-file" />
+
+### 各测试文件运行后的清理
+
+测试文件结束时，Bun 会还原仍有效的 spy，并清除每个模拟对象的调用记录。通过 `mockReturnValue()`、`mockImplementation()` 等方法设置的返回值和实现会一直保留到重置模拟为止。多个测试文件导入同一个模块时，其中的模拟会在这些文件间保留相同的设置。
+
+在 `--preload` 脚本中或它的 `beforeAll()` 钩子中创建的 spy 和模拟不会被还原或清除。它们对所有测试文件保持一致。
+
+<a id="vitest-compatibility" />
+
 ## Vitest 兼容性
 
-为方便移植 Vitest 编写的测试，Bun 提供了 `vi` 对象作为 Jest 模拟 API 部分的别名：
+Bun 为 Vitest 测试提供 `vi` 对象。在 Vitest 与 Jest 的行为不同时，`vi.fn()` 和 `vi.spyOn()` 创建的模拟遵循 Vitest：
+
+- `mockReset()` 恢复原始实现。
+- `vi.restoreAllMocks()` 会保留它所还原的 spy 的调用记录。
+- 调用 `mockClear()` 后，`fn.mock` 仍是同一个对象。
+- `getMockImplementation()` 返回下一次调用将运行的实现，所以仍有待执行的 `mockReturnValueOnce()` 时优先返回该实现。
 
 ```ts title="test.ts" icon="/icons/typescript.svg"
 import { test, expect, vi } from "bun:test";
 
-// 使用 'vi' 别名，类似 Vitest
+// Using the 'vi' alias similar to Vitest
 test("vitest compatibility", () => {
   const mockFn = vi.fn(() => 42);
 
   mockFn();
   expect(mockFn).toHaveBeenCalled();
-
-  // vi 对象支持以下函数：
-  // vi.fn
-  // vi.spyOn
-  // vi.mock
-  // vi.restoreAllMocks
-  // vi.resetAllMocks
-  // vi.clearAllMocks
 });
 ```
 
-你可以直接移植 Vitest 测试，无需重写模拟函数。
+`vi.mocked(fn)` 返回 `fn`，并将其类型标注为模拟对象。`vi.isMockFunction(fn)` 返回 `fn` 是否为模拟对象。
+
+对于模块模拟，`vi` 提供 `mock`、`doMock`、`unmock`、`doUnmock`、`importActual`、`importMock`、`resetModules` 和 `hoisted`。`jest` 提供 `mock`、`doMock`、`unmock`、`dontMock`、`requireActual`、`requireMock`、`createMockFromModule` 和 `resetModules`。
+
+<a id="stubs-and-waiting" />
+
+### 桩和等待
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect, vi, afterEach } from "bun:test";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+test("stubs", () => {
+  vi.stubEnv("API_URL", "http://localhost:3000");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("mocked")),
+  );
+});
+
+test("waits", async () => {
+  let ready = false;
+  setTimeout(() => (ready = true), 50);
+
+  await vi.waitFor(() => expect(ready).toBe(true), { timeout: 500, interval: 20 });
+  const value = await vi.waitUntil(() => ready && "ready");
+});
+
+test("lazy import", async () => {
+  import("./lazy.ts").then(({ render }) => render());
+  await vi.dynamicImportSettled();
+});
+```
+
+- 测试文件结束时，会撤销仍保留的桩。`--preload` 脚本创建的桩适用于每个文件。
+- `vi.waitFor()` 和 `vi.waitUntil()` 会等待真实时间。如果启用了模拟计时器，它们也会在每次调用回调前将模拟时钟推进 `interval`。
+
+<a id="differences-from-vitest" />
+
+### 与 Vitest 的差异
+
+- 未提升的 `vi.mock()` 调用（例如函数内的调用）会原地更新项目中已导入的模块。它会更新现有导出，不会添加模拟独有的导出，并读取 getter 一次。只有 `vi.importActual()` 加载过的模块会保留原始实现，下一次导入会调用工厂。
+- 原地更新模块时，Bun 在模拟该模块时就会调用工厂。如果工厂返回 Promise，随后用 `import()` 加载该模块不会等它完成。请等待 `vi.mock()` 的返回值。`vi.doMock()` 对 `node:fs` 等内置模块也有相同的行为。
+- 调用 `vi.doUnmock()` 后，先前导入了模拟的模块会在下次导入时重新求值，并获得真实模块。对同一个模块第二次调用 `vi.doMock()` 后，它会得到新的模拟。在 Vitest 中，包含第一个模拟的模块会持续缓存到调用 `vi.resetModules()` 为止。
+- 未使用 `--isolate` 时，测试文件共享已加载的模块。对于 `vi.doMock()`，先前其他文件加载的模块在本文件中仍视为未加载，即便本文件也导入了它。`vi.importActual()` 和 `importOriginal` 会重新对它求值。
+- 只有测试文件和 `--preload` 脚本逐个执行导入。其他模块会在第一个导入运行前链接其所有导入，使用 `bun:test` 且没有提升调用的测试文件也是如此。如果其中一个导入通过 `vi.mock()` 模拟了另一个导入所用的模块，该模块会原地更新。
+- 如果某个静态导入的模块以异步工厂调用 `vi.mock()`，在该工厂执行结束前，后续导入的模块就可能运行。后续模块在加载时从被模拟模块读到的是原始值，稍后读取时才会看到模拟值。
+- 原地更新已加载的包时（参阅[模拟包](#mocking-a-package)），`node_modules` 中导入该包的模块会取得模拟模块。在 Vitest 中则取得真实的包。
+- 如果通过静态导入加载的模块使用 `vi.mock()` 模拟某个以异步工厂等待导入的模块，原始模块仍会执行，并为 `const`、`let` 和 `class` 的导出赋值。另一个模块若在加载时读取其中一个导出，会读到原始值，稍后才会读到模拟值。被模拟模块的 `function` 导出从一开始就是模拟值。
+- `node_modules` 外所有导入被模拟模块的模块都会得到模拟模块。在 Vitest 中，如果模块在模拟工厂运行期间首次加载，它会得到并保留原始模块。
+- 如果两个工厂导入彼此的模块，后发起导入的工厂会得到原始模块。Vitest 在这种情况下会再次调用其中一个工厂。
+- 使用 `importOriginal` 的工厂要等原始模块求值后才会调用，因此晚于未使用它的工厂。声明该参数就视为使用它，因此即便工厂没有调用它，原始模块也会求值。
+- 如果工厂使用 `importOriginal`，针对被模拟模块的 `export * from` 会重新导出原始模块的导出名称。工厂新增的名称不会重新导出，工厂省略的名称会重新导出为 `undefined`。
+- 如果两个文件相互导入且各自有提升调用，它们会互相等待，最终运行失败并报告两个文件。请仅在其中一个文件保留提升调用。
+
+<a id="implementation-details" />
 
 ## 实现细节
+
+<a id="cache-interaction" />
 
 ### 缓存交互
 
 模块模拟会与 ESM 和 CommonJS 模块缓存交互。
 
+<a id="lazy-evaluation" />
+
 ### 惰性求值
 
-Bun 仅在导入或 require 模块时才会执行模拟工厂回调。
+Bun 会在下一次通过 `import` 或 `require()` 获取模拟模块时调用工厂。如果模拟会原地更新某个已加载的模块，Bun 则会在模拟该模块时就调用工厂。`mock.module()`、`jest.mock()` 和 `jest.doMock()` 会这样处理已加载的模块，部分 `vi.mock()` 和 `vi.doMock()` 调用也一样（参阅[与 Vitest 的差异](#differences-from-vitest)）。
+
+<a id="path-resolution" />
 
 ### 路径解析
 
@@ -534,18 +922,26 @@ Bun 以解析 `import` 的相同方式解析模块说明符，支持：
 - 绝对路径（`'/path/to/module'`）
 - 包名（`'lodash'`）
 
+<a id="import-timing-effects" />
+
 ### 导入时机影响
 
-- **在首次导入前模拟**：原模块不会执行副作用
+- **首次导入前模拟时**：原始模块通常不会求值。如果某个操作仍需要它则会求值，例如某个工厂声明了 `importOriginal`、调用 `vi.importActual()`、模拟没有工厂也没有 `__mocks__` 文件，或 `node_modules` 中的模块导入了通过 `vi.mock()` 模拟的包
 - **在导入后模拟**：原模块副作用已经发生
 
-因此，对于需要阻止副作用的模拟，请使用 `--preload`。
+因此需要用模拟避免副作用时，请使用 `vi.mock()`、`jest.mock()` 或 `--preload`。
+
+<a id="live-bindings" />
 
 ### 实时绑定
 
-被模拟的 ESM 模块会维护实时绑定，因此更改模拟内容会更新所有现有导入。
+模拟的 ESM 模块保持实时绑定，因此 `mock.module()`、`jest.mock()` 和 `jest.doMock()` 会更新现有导入可见的值。`vi.mock()` 和 `vi.doMock()` 的行为取决于模块和加载它的代码，请参阅[模拟包](#mocking-a-package)和[与 Vitest 的差异](#differences-from-vitest)。
+
+<a id="advanced-patterns" />
 
 ## 高级模式
+
+<a id="factory-functions" />
 
 ### 工厂函数
 
@@ -567,6 +963,8 @@ const mockUserService = {
   updateUser: mock(async (id: string, data: any) => createMockUser({ id, ...data })),
 };
 ```
+
+<a id="conditional-mocking" />
 
 ### 条件式模拟
 
@@ -591,6 +989,8 @@ test("conditional API usage", async () => {
 });
 ```
 
+<a id="mock-cleanup-patterns" />
+
 ### 模拟清理模式
 
 ```ts title="test.ts" icon="/icons/typescript.svg"
@@ -612,7 +1012,11 @@ afterEach(() => {
 });
 ```
 
+<a id="best-practices" />
+
 ## 最佳实践
+
+<a id="keep-mocks-simple" />
 
 ### 保持模拟简单
 
@@ -633,6 +1037,8 @@ const complexMock = mock(input => {
 });
 ```
 
+<a id="use-type-safe-mocks" />
+
 ### 使用类型安全的模拟
 
 ```ts
@@ -646,6 +1052,8 @@ const mockUserService: UserService = {
   createUser: mock(async data => ({ id: "new-id", ...data })),
 };
 ```
+
+<a id="test-mock-behavior" />
 
 ### 测试模拟行为
 
@@ -662,11 +1070,11 @@ test("service calls API correctly", async () => {
 });
 ```
 
+<a id="notes" />
+
 ## 备注
 
-### 自动模拟
-
-Bun 不支持 `__mocks__` 目录或自动模拟。如果这阻碍了你迁移到 Bun，请[提交 issue](https://github.com/oven-sh/bun/issues)。
+<a id="esm-vs-commonjs" />
 
 ### ESM 与 CommonJS
 

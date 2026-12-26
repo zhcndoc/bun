@@ -13,6 +13,8 @@ description: "使用 --parallel 跨 CPU 核心运行测试文件，使用 --isol
 
 它们可以组合使用：一个 CI 任务可以运行 `bun test --shard=2/4 --parallel`，而该分片中的文件仍然可以包含 `test.concurrent` 测试
 
+<a id="--parallel" />
+
 ## `--parallel`
 
 ```sh terminal icon="terminal"
@@ -37,33 +39,49 @@ src/db.test.ts:
 
 工作进程会惰性启动。第一个工作进程会立即启动；只有当每个正在运行的工作进程都持续忙碌几毫秒后，协调器才会启动其余进程（`--parallel-delay=<ms>`，默认值为 `5`）。因此，一组很小的文件会在单个工作进程中运行，不会产生启动进程的开销；而第一个耗时较长的文件会触发全部工作进程启动。
 
+<a id="how-files-are-distributed" />
+
 ### 文件如何分配
 
-协调器会按路径对文件排序，并将文件拆分为每个工作进程各自连续的一块，因此位于同一目录中的文件通常会落在同一个进程中，因为它们一般会导入相同的模块（分块边界可能落在目录中间，被转移的文件也会移动）。当某个工作进程处理完自己的文件块后，它会从另一个工作进程剩余的最大文件块中取走后半部分。使用 [`--timings`](#balancing-with---timings) 时，协调器会按记录的耗时而非文件数量切分文件块；每个工作进程会先启动耗时最长的文件，而空闲的工作进程会从剩余时间最多的文件块中取走尚未启动且耗时最长的文件。
+协调器按路径对文件排序，然后分配给每个 worker 一个连续批次。因此同一目录的文件往往共享进程，也更可能共享导入的模块。若某个 worker 提前完成，它会接手剩余最大批次的后一半。
+
+使用 [`--timings`](#balancing-with---timings) 时，按记录的运行时长划分批次。每个 worker 从耗时最长的文件开始，空闲的 worker 从剩余耗时最多的批次接手尚未开始且最慢的文件。
+
+<a id="every-file-is-isolated-unless-you-opt-out" />
 
 ### 每个文件都会被隔离（除非选择退出）
 
 `--parallel` 隐含启用 [`--isolate`](#--isolate)：即使两个文件落在同一个工作进程上，每个文件也会在全新的全局对象中运行。使用 `--parallel` 通过的测试不会依赖前一个文件泄漏的状态
 
-`--parallel --no-isolate` 会关闭此功能：每个工作进程会为分配给它的所有文件保留一个全局对象和一个模块注册表，就像串行运行 `bun test` 时整个测试套件的行为一样。每个工作进程只会求值一次导入内容（以及 `--preload` 模块），而不是每个文件都求值一次，这是运行大量小文件测试套件最快的方式。代价是某个文件可能会观察到同一工作进程上较早运行的文件遗留下来的内容。预加载级别的 `beforeAll`／`afterAll` 钩子仍会包裹每个文件，因为工作进程无法知道哪个文件是它要运行的最后一个文件。
+`--parallel --no-isolate` 会关闭文件隔离。每个 worker 的所有文件共享一个全局对象和模块注册表，类似 `bun test` 串行运行整个测试套件。导入与 `--preload` 模块在每个 worker 中仅求值一次。这适合快速运行大量小文件，但文件可能看到同一 worker 中较早文件留下的状态。
+
+预加载级别的 `beforeAll` 和 `afterAll` 钩子仍会包裹每个文件运行，因为 worker 无法预先判断哪个是最后一个文件。
+
+<a id="worker-environment" />
 
 ### 工作进程环境
 
-每个工作进程都会将 `BUN_TEST_WORKER_ID` 和 `JEST_WORKER_ID` 设置为从 1 开始的索引，因此测试可以为每个工作进程选择不同的数据库、端口范围或临时目录：
+每个 worker 的 `BUN_TEST_WORKER_ID`、`JEST_WORKER_ID`、`VITEST_POOL_ID` 和 `VITEST_WORKER_ID` 都会设为从 1 开始的索引，因此测试可以为各 worker 分配不同的数据库、端口范围或临时目录：
 
 ```ts title="db.test.ts" icon="/icons/typescript.svg"
 const dbName = `app_test_${process.env.BUN_TEST_WORKER_ID ?? "1"}`;
 ```
 
+未使用 `--parallel` 时，与 Vitest 一样，`VITEST_POOL_ID` 和 `VITEST_WORKER_ID` 都设为 `"1"`，另外两个变量保持未设置。
+
 影响测试执行方式的标志（`--timeout`、`--preload`、`--define`、`--coverage`、`--update-snapshots`、`-t`、`--retry`、`--rerun-each`、`--concurrent`、`--randomize`／`--seed`，……）都会转发给工作进程。协调器会按文件粒度处理 `--bail`：达到失败阈值后，它不会再启动新文件，但已经在运行的文件会继续完成。
 
 协调器会合并覆盖率、JUnit XML 和快照写入，因此 `--parallel --coverage --reporter=junit --reporter-outfile=junit.xml` 会生成一份报告。
 
-如果工作进程崩溃（某个测试调用了 `process.exit`），协调器会将该工作进程当时正在运行的文件报告为失败，并由替代工作进程接手剩余文件。致命信号导致的崩溃会中止整个运行，因此后续通过的文件无法掩盖它。有效工作进程只有一个时（`--parallel=1`，或测试套件只有一个测试文件），`bun test` 会在主进程中运行文件，因此 `process.exit` 会以该退出代码结束整个运行。
+如果 worker 崩溃，例如某个测试调用了 `process.exit`，协调器会将该 worker 正在运行的文件报告为失败，并让新的 worker 接手其余文件。致命信号导致的崩溃会停止整个运行，确保后续文件的通过状态不会掩盖崩溃。只有一个 worker 时（`--parallel=1` 或套件中仅有一个文件），`bun test` 会在主进程运行文件，因此 `process.exit` 会以指定的退出码结束整次运行。
 
 ### `--parallel` 何时有帮助，何时没有
 
-当测试套件的主要耗时来自测试执行时，`--parallel` 会有明显收益，例如 I/O 等待、实际计算、子进程或大量文件。但它也有开销：每个文件都会在全新的全局对象中重新求值其导入内容（参见 [`--isolate`](#--isolate)），而且每个工作进程都是独立进程，都需要单独进行 JIT 预热。对于一组运行非常快且都导入同一个大型模块图的文件，普通的 `bun test`（一个进程，共享一个模块注册表）可能更快。两种方式都试试；Bun 会在每次运行结束时打印耗时数据。
+当运行测试占据大部分时间时，`--parallel` 更有收益，例如需要等待 I/O、大量计算、运行子进程或涉及许多文件时。它也有成本。各文件会在新的全局环境中重新求值导入（参阅 [`--isolate`](#--isolate)），各 worker 也会在独立进程中预热 JIT。
+
+对于一组共享相同的大型模块图且速度很快的文件，直接使用 `bun test` 在同一进程和模块注册表中执行可能更快。可以尝试两种方式，Bun 会在每次运行结束时输出耗时。
+
+<a id="--isolate" />
 
 ## `--isolate`
 
@@ -82,7 +100,33 @@ Jest 和 Vitest 默认会隔离每个文件。这样可以消除“单独运行�
 
 为了尽可能降低这项开销，Bun 会在进程级别缓存转译后的源代码和字节码，并在多个全局对象之间共享这些缓存。第二个导入某个模块的文件无需再读取、转译和解析该模块，可以直接进入求值阶段。只有模块顶层代码会再次运行。
 
+如果某个测试写入并导入一个模块，而后续测试文件重写它并再次导入，后者会像没使用 `--isolate` 一样读到原始文本。在导入已更改的文件前可调用 `vi.resetModules()`。JSON 文件不会被缓存，因此使用 `--isolate` 时每个测试文件都会重新读取它们。
+
 不使用 `--isolate` 时（默认情况），所有文件共享一个全局对象和一个模块注册表。这是最快的模式，适用于文件之间不会泄漏状态的测试套件
+
+### `--isolate=modules`
+
+```sh terminal icon="terminal"
+bun test --isolate=modules
+```
+
+整次运行共享一个全局对象，并为每个文件提供独立的模块副本。JIT 编译的代码归全局对象所有，因此使用 `--isolate` 时各文件都会从解释执行开始。使用 `--isolate=modules` 则会复用先前文件已编译的代码。
+
+|                                                                      | `--isolate`  | `--isolate=modules` |
+| -------------------------------------------------------------------- | ------------ | ------------------- |
+| 模块、模块模拟、`--preload` 脚本 | 每个文件独立 | 每个文件独立 |
+| [DOM 环境](/test/dom)的窗口 | 每个文件独立 | 每个文件独立 |
+| 文件遗留的服务器、套接字、监听器、子进程及计时器 | 关闭 | 关闭 |
+| `globalThis`、内置对象（`Array.prototype`、`console`、`Date.now`） | 每个文件独立 | 撤销更改 |
+| `process.env`、`process.cwd()`、`process` 上的监听器 | 恢复 | 恢复 |
+| 内置模块（`node:fs`、`bun:sqlite`） | 每个文件独立 | 共享 |
+| JIT 编译的代码 | 丢弃 | 保留 |
+
+它也支持与 `--parallel` 配合使用：`bun test --parallel --isolate=modules`。
+
+在测试文件之间，Bun 会恢复 `globalThis` 上的属性、保存在 `globalThis` 上的对象属性，以及从这些对象能访问到的函数或原型属性。内置模块的导出（`fs.readFileSync = ...`）和内置对象中的隐藏状态不会恢复，因此这些更改会延续到下一个文件。
+
+<a id="concurrent-tests-within-a-file" />
 
 ## 文件内的并发测试
 
@@ -114,6 +158,10 @@ test.serial("resets the database", async () => {
 
 并发测试共享同一个线程和全局对象；这是面向 I/O 密集型测试的协作式并发，而不是额外的 CPU 核心。在并发执行时，`expect.assertions()` 和其他每个测试的全局状态需要谨慎处理——请参阅[并发测试执行](/test/index#concurrent-test-execution)
 
+<a id="splitting-a-suite-across-ci-machines-with-shard" />
+
+<a id="splitting-a-suite-across-ci-machines-with---shard" />
+
 ## 使用 `--shard` 将测试套件拆分到 CI 机器
 
 ```sh terminal icon="terminal"
@@ -123,6 +171,10 @@ bun test --shard=3/3   # machine 3
 ```
 
 每台机器都会按路径对发现的测试文件排序，并获取一个确定性的分片，因此所有分片合起来会在无需协调的情况下恰好覆盖每个文件一次。不使用 `--timings` 时，排序列表中的第 `i` 个文件会分配给分片 `(i mod n) + 1`——按文件数量平衡，而不是按文件耗时平衡
+
+<a id="balancing-with-timings" />
+
+<a id="balancing-with---timings" />
 
 ### 使用 `--timings` 进行平衡
 
@@ -155,9 +207,13 @@ bun test --shard=2/8 --parallel --timings=.bun-test-timings.json
 - 切分分片时，Bun 会假设没有条目的文件耗时为中位数；使用 `--parallel` 时，则会先启动这些文件。
 - 使用 `--timings` 时，`--parallel` 也会使用这些耗时：协调器会按耗时切分工作进程文件块，每个工作进程会先启动耗时最长的文件。
 
+<a id="one-timings-file-per-shard" />
+
 #### 每个分片一个 timings 文件
 
-可以多次传入 `--timings`。Bun 会将这些文件作为一个表读取，并跳过尚不存在的路径。`--update-timings` 会写入到**第一个**路径。使用 `--shard` 时，该输出只包含该分片运行过的文件，因此各分片的输出互不重叠。下次运行时将这些文件一起读取，它们就能组成完整的测试套件，无需合并步骤。主页面上的[大型代码库](/test/index#large-codebases)包含完整的 CI 工作流。
+可以多次传入 `--timings`。Bun 会像读取一张表一样读取这些文件，并跳过尚不存在的路径。`--update-timings` 会写入**第一个**路径。使用 `--shard` 时，只会写入该分片运行的文件。因此不同分片的输出不会重叠，下次运行可直接读取所有输出覆盖完整套件。主页的[大型代码库](/test/index#large-codebases)介绍了完整的 CI 流程。
+
+<a id="how-it-compares" />
 
 ## 对比
 

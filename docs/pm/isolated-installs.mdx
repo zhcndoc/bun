@@ -3,22 +3,29 @@ title: "隔离安装"
 description: "与 pnpm 方法类似的严格依赖隔离"
 ---
 
-Bun 提供了一种名为 **隔离安装** 的替代软件包安装策略，可创建类似于 pnpm 方法的严格依赖隔离。此模式可防止幽灵依赖（导入自身未声明依赖的软件包），并使构建过程可复现且具有确定性。
+进行**隔离式安装**时，与 pnpm 类似，每个软件包都有仅包含其声明依赖的文件夹。这样可以避免代码导入幽灵依赖，也就是未在项目中声明、只因其他软件包恰好安装了它们而能使用的软件包。
 
 对于**新建**的工作区/monorepo 项目（锁文件中包含 `configVersion = 1`），隔离安装是默认方式。除非进行显式配置，否则现有项目会继续使用提升式安装。
 
+<a id="what-are-isolated-installs" />
+
 ## 什么是隔离安装？
 
-隔离安装创建了非提升的依赖结构，包只能访问它们显式声明的依赖。这有别于 npm 和 Yarn 传统的“提升”安装策略，即依赖项被扁平化到共享的 `node_modules` 目录中。
+npm 和 Yarn 传统的“提升式”策略会将依赖扁平化到一个共用的 `node_modules` 文件夹。任意软件包都可以导入其中任何已安装的包。隔离式安装为每个软件包创建仅包含自身依赖的文件夹。
+
+<a id="key-benefits" />
 
 ### 主要优点
 
-- **防止幻影依赖** — 包不能意外导入未声明的依赖
-- **确定性解析** — 无论安装了什么，依赖树相同
-- **更适合多包仓库** — 工作区隔离防止包之间的交叉污染
-- **可复现构建** — 在不同环境下解析行为更可预测。
+- **代码中没有幽灵依赖**：无法导入仅由项目依赖项所依赖的软件包。对于安装的软件包，请参阅下文的 `install.hoist = false`
+- **依赖树处处一致**：无论还安装了哪些内容，每个软件包文件夹中保存的依赖均相同
+- **更适合 monorepo**：工作区的依赖不会进入其他工作区
+
+<a id="using-isolated-installs" />
 
 ## 使用隔离安装
+
+<a id="command-line" />
 
 ### 命令行
 
@@ -32,6 +39,8 @@ bun install --linker isolated
 bun install --linker hoisted
 ```
 
+<a id="configuration-file" />
+
 ### 配置文件
 
 在你的 `bunfig.toml` 或全局 `$HOME/.bunfig.toml` 中设置默认 linker 策略：
@@ -41,16 +50,18 @@ bun install --linker hoisted
 linker = "isolated"
 ```
 
+<a id="default-behavior" />
+
 ### 默认行为
 
 默认 linker 策略取决于项目锁文件的 `configVersion`：
 
 | `configVersion` | 是否使用工作区？ | 默认 Linker   |
-| --------------- | ---------------- | ------------- |
-| `1`             | ✅               | `isolated`    |
-| `1`             | ❌               | `hoisted`     |
-| `0`             | ✅               | `hoisted`     |
-| `0`             | ❌               | `hoisted`     |
+| --------------- | ----------------- | -------------- |
+| `1`             | ✅                | `isolated`     |
+| `1`             | ❌                | `hoisted`      |
+| `0`             | ✅                | `hoisted`      |
+| `0`             | ❌                | `hoisted`      |
 
 **新项目**：默认为 `configVersion = 1`。工作区中，v1 默认使用隔离 linker；否则使用提升链接。
 
@@ -63,7 +74,11 @@ linker = "isolated"
 
 通过传递 `--linker` 标志或在配置文件中设置来覆盖默认值。
 
+<a id="how-isolated-installs-work" />
+
 ## 隔离安装如何工作
+
+<a id="directory-structure" />
 
 ### 目录结构
 
@@ -76,16 +91,39 @@ node_modules/
 │   │   └── package -> ../package@1.0.0/node_modules/package
 │   ├── package@1.0.0/             # Versioned package installations
 │   │   └── node_modules/
-│   │       └── package/           # 实际包文件
-│   ├── @scope+package@2.1.0/      # 作用域包 (+ 代替 /)
+│   │       ├── .bin/              # Executables of the package and its dependencies
+│   │       ├── package/           # Actual package files
+│   │       └── dep -> ../../dep@2.0.0/node_modules/dep  # One symlink per dependency
+│   ├── @scope+package@2.1.0/      # Scoped packages (+ replaces /)
 │   │   └── node_modules/
 │   │       └── @scope/
 │   │           └── package/
+│   ├── package@1.0.0+f8a822eca018d0a1/  # The same version with other peer dependencies
 │   └── ...
-└── package-name -> .bun/package@1.0.0/node_modules/package  # 符号链接
+└── package-name -> .bun/package@1.0.0/node_modules/package  # Symlinks
 ```
 
-存储目录名称中 `@` 之后的部分是包的解析标识。对于注册表包，该部分是其版本号。对于文件夹、tarball、git 或 GitHub 依赖，Bun 会根据路径或 URL（以及提交）生成该部分，因此长度可能很长。Bun 最多写入其中的 80 个字节：如果解析标识较长，就将其截断到最多 63 个字节，然后附加 `+` 和根据完整解析标识生成的 16 个十六进制数字。因此，存储中包的路径最多比项目目录长 `34 + 2 * <name length> + 80` 个字符（如果包有 peer 依赖，则再多 17 个字符）。这在 Windows 上很重要：超过 260 个字符的路径仍可供 Bun 本身使用，但不能作为包生命周期脚本的工作目录。
+每个存储文件夹都根据软件包及其解析结果命名：注册表软件包用版本，文件夹、压缩包或 Git 依赖则用路径、URL 或提交。
+
+文件夹名称中的 `/`、`\`、`:`、`#` 和 `?` 都会变为 `+`：
+
+| 依赖 | 存储目录 |
+| -------------------------- | -------------------------------------------------------- |
+| npm 注册表 | `is-number@7.0.0`、`@types+react@18.2.0` |
+| 文件夹（`file:` 目录） | `local-pkg@file+vendor+local-pkg` |
+| 本地压缩包 | `bar@.+bar-0.0.2.tgz+3f2a9c01d47be650` |
+| 远程压缩包 | `bar@https+++example.com+bar-0.0.2.tgz+3f2a9c01d47be650` |
+| Git | `pkg@git+https+++github.com+user+repo.git+<commit>` |
+| GitHub | `pkg@github+user+repo+<commit>` |
+| 带同级依赖 | `react-dom@18.2.0+f8a822eca018d0a1` |
+
+- 很长的路径或 URL 会被截断，并在末尾加入哈希。即便如此，存储中的软件包目录仍可能比项目路径深 100 多个字符。在 Windows 上，生命周期脚本无法在路径长度超过 260 个字符的文件夹中运行，因此此类项目应放在更短的路径下。
+- URL 中的凭据和查询字符串不会放入文件夹名称。
+- 根软件包、工作区软件包和 `link:` 依赖没有存储文件夹。依赖它们的软件包会链接到原位置。
+
+这里描述的是当前布局。它可能随 Bun 版本变化。
+
+<a id="resolution-algorithm" />
 
 ### 解析算法
 
@@ -93,7 +131,9 @@ node_modules/
 2. **符号链接** — 顶层 `node_modules` 包含指向中央存储的符号链接
 3. **Peer 解析** — 复杂的 peer 依赖会创建专用目录名称
 4. **去重** — 具有相同包 ID 和 peer 依赖集的包会被共享
-5. **重新链接** — 后续安装时，如果某个依赖被重新解析，Bun 会复用现有存储条目并重新指向其符号链接。不再被引用的存储条目会保留，直到运行 [`bun prune`](/pm/cli/prune)
+5. **重新链接**：后续安装会复用现有存储条目，无需读取其文件。如果依赖发生变化，便重设符号链接的目标。运行 `bun install --force` 可重建所有条目，运行 [`bun prune`](/pm/cli/prune) 可移除没有被使用的条目
+
+<a id="workspace-handling" />
 
 ### 工作区处理
 
@@ -102,34 +142,41 @@ node_modules/
 - **工作区包** — 直接链接到其源目录，而不是存储目录
 - **工作区依赖** — 可以访问 monorepo 中的其他工作区包
 - **外部依赖** — 安装在隔离存储中
+- **生命周期脚本**：工作区软件包的脚本在所有依赖都安装完成后运行，因此可以使用根项目的依赖及可执行文件
+
+<a id="comparison-with-hoisted-installs" />
 
 ## 与提升安装的比较
 
 | 方面                      | 提升（npm/Yarn）                         | 隔离（类似 pnpm）                    |
-| ------------------------- | -------------------------------------- | ---------------------------------- |
-| **依赖访问**              | 包可访问任何提升的依赖                   | 包只能看到声明的依赖                |
-| **幻影依赖**              | ❌ 可能发生                             | ✅ 防止                            |
+| ------------------------- | ------------------------------------------ | ----------------------------------------- |
+| **依赖访问** | 软件包可以访问所有提升的依赖 | 代码只能访问已声明的依赖 |
+| **幽灵依赖** | ❌ 可能出现 | ✅ 自有代码中不会出现 |
 | **磁盘使用**              | ✅ 较低（共享安装）                      | ✅ 类似（使用符号链接）             |
 | **确定性**                | ❌ 较低                                | ✅ 更高                           |
 | **Node.js 兼容性**         | ✅ 标准行为                            | ✅ 通过符号链接兼容                 |
 | **适用场景**              | 单项目，旧代码                         | 多包仓库，严格依赖管理             |
 
+<a id="advanced-features" />
+
 ## 高级功能
+
+<a id="peer-dependency-handling" />
 
 ### 对等依赖处理
 
 隔离安装会将对等依赖编码到存储路径中：
 
 ```bash tree layout of node_modules icon="list-tree"
-# 有 peer 依赖的包创建特化路径
-node_modules/.bun/package@1.0.0_react@18.2.0/
+# Package with peer dependencies creates specialized paths
+node_modules/.bun/package@1.0.0+f8a822eca018d0a1/
 ```
 
-目录名称同时包含包版本及其对等依赖版本，因此每种唯一组合都会获得自己的安装。
+目录名称末尾带有同级依赖解析到的软件包的哈希，因此每组不同的组合都有独立安装。
 
 ### 使用 `install.hoist = false` 进行严格解析
 
-默认情况下，Bun 会创建 `node_modules/.bun/node_modules`，这是一个回退目录，其中包含指向每个已安装包的符号链接。由于此目录是每个存储条目的祖先目录，存储中的包可以解析它从未声明的依赖。设置 [`install.hoist = false`](/runtime/bunfig#install-hoist)（或在 `.npmrc` 中设置 `hoist=false`，与 pnpm 一致）即可跳过此目录的创建。此后，未声明的导入会失败，而不会依赖恰好安装的其他包。这里有一个与 pnpm 相同的注意事项：根 `node_modules` 也位于存储目录之上。因此，链接到该目录中的包（你的直接依赖、匹配 `publicHoistPattern` 的包，以及工作区包）仍可从任何存储包中解析：
+Bun 默认创建 `node_modules/.bun/node_modules`，该备用文件夹包含各个依赖的符号链接。它位于每个存储条目的上层，因此存储中的软件包仍可以导入自己没有声明的依赖。设置 [`install.hoist = false`](/runtime/bunfig#install-hoist)（或与 pnpm 一样在 `.npmrc` 中配置 `hoist=false`）可省略目录，使未声明的导入失败。与 pnpm 一样，根 `node_modules` 也在存储的上层，因此任何软件包仍可导入你的直接依赖、匹配 `publicHoistPattern` 的包以及工作区软件包：
 
 ```toml bunfig.toml icon="settings"
 [install]
@@ -139,9 +186,13 @@ hoist = false
 
 [`install.hoistPattern`](/runtime/bunfig#install-hoistpattern) 和 [`install.publicHoistPattern`](/runtime/bunfig#install-publichoistpattern) 分别提供了基于模式控制同一回退目录和根 `node_modules` 的方式。
 
+<a id="global-virtual-store" />
+
 ### 全局虚拟存储
 
 启用 [`install.globalStore`](/runtime/bunfig#install-globalstore) 后，Bun 会将存储条目一次性物化到 `<cache>/links/` 下的[全局虚拟存储](/pm/global-store)中，而 `node_modules/.bun/<pkg>@<ver>` 则是指向该存储的符号链接。在典型的中型项目中，运行 `rm -rf node_modules` 后进行热安装，每个包只需创建一个符号链接，而无需再次复制每个包的所有文件，速度大约**快 7 倍**。全局存储默认**关闭**；有关如何启用、完整布局、基准测试和权衡，请参阅[全局存储文档](/pm/global-store)。
+
+<a id="backend-strategies" />
 
 ### 后端策略
 
@@ -151,6 +202,8 @@ hoist = false
 - **Hardlink**（Linux/Windows）— 用于节省磁盘空间的硬链接
 - **Copyfile**（回退方案）— 在其他方法不可用时复制完整文件
 
+<a id="debugging-isolated-installs" />
+
 ### 调试隔离安装
 
 启用详细日志记录以查看安装过程：
@@ -159,14 +212,11 @@ hoist = false
 bun install --linker isolated --verbose
 ```
 
-详细输出会显示：
-
-- 存储条目创建
-- 符号链接操作
-- 对等依赖解析
-- 去重决策
+<a id="troubleshooting" />
 
 ## 故障排除
+
+<a id="compatibility-issues" />
 
 ### 兼容性问题
 
@@ -184,39 +234,46 @@ bun install --linker isolated --verbose
    bun install --linker hoisted
    ```
 
+   无论往哪个方向切换链接器，都会从头重新安装 `node_modules`。Bun 会保留 `.cache` 和 `.vite` 等其他工具的文件夹，并移除其他包管理器的文件夹，例如 `.pnpm`。原依赖树会移到 `node_modules/.old_modules-<random>`，并在安装成功后删除。如果安装失败，可以用 [`bun prune`](/pm/cli/prune) 移除遗留文件。
+
+   如果 `node_modules` 是符号链接，Bun 不会清除其指向的任何内容，并会打印警告。请在切换前自行清空该目录。
+
 2. **报告兼容性问题**，帮助改进隔离安装支持
 
-### 性能考虑
-
-- **安装时间** — 可能略慢，因符号链接操作
-- **磁盘使用** — 与提升类似（使用符号链接，不复制文件）
-- **内存使用** — 因复杂 peer 解析，安装时更高。
+<a id="migration-guide" />
 
 ## 迁移指南
+
+<a id="from-npm/yarn" />
 
 ### 从 npm/Yarn 迁移
 
 ```bash terminal icon="terminal"
-# 删除现有 node_modules 和锁文件
-rm -rf node_modules package-lock.json yarn.lock
-
-# 使用隔离 linker 安装
+rm -rf node_modules
 bun install --linker isolated
 ```
+
+Bun 会在首次安装时将 `package-lock.json` 或 `yarn.lock` 转换成 `bun.lock`，因此可保留已有版本。
+
+<a id="from-pnpm" />
 
 ### 从 pnpm 迁移
 
 隔离安装在概念上与 pnpm 类似，因此迁移是直接的：
 
 ```bash terminal icon="terminal"
-# 删除 pnpm 文件
-rm -rf node_modules pnpm-lock.yaml
+# Remove pnpm's node_modules
+rm -rf node_modules
 
-# 使用 Bun 的隔离 linker 安装
+# Install with Bun's isolated linker
 bun install --linker isolated
 ```
 
+首次安装时请保留 `pnpm-lock.yaml`。Bun 会将其转换成 `bun.lock`，从而保留 pnpm 解析的版本。也会把工作区列表、目录及覆盖项从 `pnpm-workspace.yaml` 移入根 `package.json`。请参阅[迁移 pnpm 项目](/pm/cli/install#pnpm-migration)。
+
 这些布局很相似：Bun 会将包从其[全局缓存](/pm/global-cache)硬链接（在 macOS 上则克隆）到每个项目的存储目录 `node_modules/.bun/`，并将顶层 `node_modules` 条目符号链接到该目录。启用 [`install.globalStore`](#global-virtual-store) 后，这些存储条目会改为符号链接到全局虚拟存储。
+
+<a id="when-to-use-isolated-installs" />
 
 ## 何时使用隔离安装
 
@@ -233,6 +290,8 @@ bun install --linker isolated
 - 需要兼容现有构建工具
 - 在符号链接支持不佳的环境中工作
 - 偏好传统的 npm 行为
+
+<a id="related-documentation" />
 
 ## 相关文档
 

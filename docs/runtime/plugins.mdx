@@ -7,6 +7,8 @@ Bun 提供了一个通用插件 API，可同时扩展 _运行时_ 和 _打包器
 
 插件可以拦截导入并执行自定义加载逻辑，例如读取文件或转译代码。使用它们可以添加对其他文件类型的支持，例如 `.scss`。在 Bun 的打包器中，插件可以实现框架级功能，例如 CSS 提取、宏以及客户端与服务器端代码共置。
 
+<a id="lifecycle-hooks" />
+
 ## 生命周期钩子
 
 插件会注册在 bundle 生命周期各个阶段运行的回调：
@@ -15,6 +17,8 @@ Bun 提供了一个通用插件 API，可同时扩展 _运行时_ 和 _打包器
 - [`onResolve()`](#onresolve)：打包器解析模块之前运行
 - [`onLoad()`](#onload)：打包器加载模块之前运行
 - [`onBeforeParse()`](#onbeforeparse)：在打包器解析文件之前，于解析器线程中运行零拷贝原生插件
+
+<a id="reference" />
 
 ### 参考
 
@@ -36,27 +40,16 @@ type PluginBuilder = {
       loader?: Loader;
       contents?: string;
       exports?: Record<string, any>;
-    },
+    } | void,
   ) => void;
   config: BuildConfig;
 };
 
 type Loader =
-  | "js"
-  | "jsx"
-  | "ts"
-  | "tsx"
-  | "json"
-  | "jsonc"
-  | "toml"
-  | "yaml"
-  | "file"
-  | "napi"
-  | "wasm"
-  | "text"
-  | "css"
-  | "html";
+  "js" | "jsx" | "ts" | "tsx" | "json" | "jsonc" | "toml" | "yaml" | "file" | "napi" | "wasm" | "text" | "css" | "html";
 ```
+
+<a id="usage" />
 
 ## 使用方法
 
@@ -83,11 +76,15 @@ await Bun.build({
 });
 ```
 
+<a id="plugin-lifecycle" />
+
 ## 插件生命周期
+
+<a id="namespaces" />
 
 ### 命名空间
 
-`onLoad` 和 `onResolve` 接受一个可选的 `namespace` 字符串。每个模块都有一个命名空间，它会作为转译后代码中导入路径的前缀。例如，使用 `filter: /\.yaml$/` 和 `namespace: "yaml:"` 的加载器，会将从 `./myfile.yaml` 导入的内容转换为 `yaml:./myfile.yaml`。
+`onLoad` 和 `onResolve` 接受可选的 `namespace` 字符串。每个模块都有一个命名空间，用作路径的前缀。例如 `onResolve` 返回 `{ path: "./myfile.yaml", namespace: "yaml" }` 时，模块为 `yaml:./myfile.yaml`。
 
 默认命名空间是 `"file"`，无需显式指定：`import myModule from "./my-module.ts"` 等同于 `import myModule from "file:./my-module.ts"`。
 
@@ -177,6 +174,16 @@ onResolve(
 
 回调会接收匹配模块的 _path_，并可以为其返回一个 _新路径_。Bun 会读取 _新路径_ 的内容，并将其解析为模块。
 
+在运行时，每次执行 `import` 或 `require()` 时都会运行一次回调。适用于各种导入字符串，包括软件包（`"react"`）、别名（`"@/utils"`），以及有或没有扩展名的相对路径。
+
+如果导入字符串带前缀，例如 `"virtual:thing"`，Bun 会先用采用 `namespace: "virtual"` 注册的回调处理 `"thing"`。如果都未返回结果，就用未指定 `namespace` 的回调处理整个字符串。
+
+没有 `namespace` 的回调不会对 `"fs"` 和 `"node:fs"` 等内置模块运行。它们也不会对 `onResolve()` 回调执行期间加载的软件包、有前缀的字符串和无扩展名路径运行。
+
+没有 `namespace` 的_新路径_会像其他导入一样从导入方解析，不会触发 `onResolve()` 回调。它可以是相对路径，可以省略扩展名，也可以写软件包名。如果没有找到文件，但某个 [`onLoad()`](#onload) 回调能匹配此路径，就会原样使用这个_新路径_，无需它实际存在于磁盘上。
+
+类似 `"my-virtual.js"` 的裸名称也可能是注册表中的软件包，所以 `onResolve()` 回调会再次检查它。如果其中一项返回路径，这个名称就归插件自行处理，始终不会[自动安装](/runtime/auto-install)。
+
 例如，把所有以 `images/` 开头的导入重定向到 `./public/images/`：
 
 ```ts index.ts icon="/icons/typescript.svg"
@@ -205,7 +212,7 @@ onLoad(
     loader?: Loader;
     contents?: string;
     exports?: Record<string, any>;
-  },
+  } | void,
 ): void;
 ```
 
@@ -220,6 +227,12 @@ Bun 的打包器解析模块后，需要读取并解析模块的内容。
 回调会接收匹配模块的 _path_、其 _namespace_、该文件的默认 _loader_ 以及一个 _defer_ 函数。
 
 回调可以返回模块的新 `contents` 字符串和新的 `loader`。
+
+在运行时，`contents` 可以是字符串或 UTF-8 字节，Bun 会按相应类型的文件加载。CommonJS 会保持 CommonJS；在 `"json"` 下，`import` 或 `require()` 会返回与 `.json` 文件相同的结果。
+
+`loader` 可以是 `"js"`、`"jsx"`、`"ts"`、`"tsx"`、`"json"`、`"jsonc"`、`"json5"`、`"toml"`、`"yaml"`、`"xml"`、`"text"`、`"md"` 或 `"css"`。如果没有返回加载器，Bun 会先用导入模块所指定的 `type`，再看文件扩展名。如果 `type` 不在列表内，例如 `"file"`，则必须设置 `loader`，否则会报错。
+
+要跳过某个模块，请返回 `undefined`，或返回会兑现为 `undefined` 的 Promise。Bun 会运行下一个匹配的 `onLoad()` 回调。如果所有回调都跳过，就按没有插件匹配的方式加载模块。
 
 例如：
 
@@ -255,22 +268,22 @@ Bun.build({
 
 #### `.defer()`
 
-`onLoad` 回调会接收一个 `defer` 函数，该函数会返回一个 `Promise`，当 Bun 加载完所有_其他_模块后，该 `Promise` 就会兑现。当模块内容依赖其他模块时，请等待此函数返回的 `Promise`。
+在 `Bun.build` 中，`onLoad` 回调接收 `defer` 函数。该函数返回 `Promise`，会在 Bun 加载完所有_其他_模块时兑现。如果某模块的内容依赖其他模块，需等待此 Promise。
 
 ##### 示例：跟踪并报告未使用的导出
 
 ```ts index.ts icon="/icons/typescript.svg"
-import { plugin } from "bun";
+import type { BunPlugin } from "bun";
 
-plugin({
-  name: "跟踪导入",
+const trackImports: BunPlugin = {
+  name: "track imports",
   setup(build) {
     const transpiler = new Bun.Transpiler();
 
     let trackedImports: Record<string, number> = {};
 
-    // 每个经过此 onLoad 回调的模块
-    // 都会记录其导入信息到 `trackedImports`
+    // Each module that goes through this onLoad callback
+    // will record its imports in `trackedImports`
     build.onLoad({ filter: /\.ts/ }, async ({ path }) => {
       const contents = await Bun.file(path).arrayBuffer();
 
@@ -284,21 +297,30 @@ plugin({
     });
 
     build.onLoad({ filter: /stats\.json/ }, async ({ defer }) => {
-      // 等待所有文件加载完成，确保每个文件都经过上面的 `onLoad()`
-      // 并且导入信息已被跟踪
+      // Wait for all files to be loaded, ensuring
+      // that every file goes through the above `onLoad()` function
+      // and their imports tracked
       await defer();
 
-      // 输出包含导入统计信息的 JSON
+      // Emit JSON containing the stats of each import
       return {
-        contents: `export default ${JSON.stringify(trackedImports)}`,
+        contents: JSON.stringify(trackedImports),
         loader: "json",
       };
     });
   },
+};
+
+await Bun.build({
+  entrypoints: ["./app.ts"],
+  outdir: "./dist",
+  plugins: [trackImports],
 });
 ```
 
 每个 `onLoad` 回调只能调用一次 `.defer()` 函数。
+
+<a id="native-plugins" />
 
 ## 原生插件
 
@@ -311,6 +333,8 @@ Bun 的打包器速度很快，部分原因在于它使用原生代码编写，�
 - [`onBeforeParse()`](#onbeforeparse)：在 Bun 的打包器解析文件之前，于任意线程上调用。
 
 原生插件是通过 C ABI 函数暴露生命周期钩子的 NAPI 模块。要创建一个原生插件，请导出一个与要实现的生命周期钩子签名匹配的 C ABI 函数。
+
+<a id="creating-a-native-plugin-in-rust" />
 
 ### 用 Rust 创建原生插件
 

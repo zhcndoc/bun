@@ -11,6 +11,8 @@ bun add -d @types/bun # 开发依赖
 
 现在，你可以在 TypeScript 文件中引用 `Bun` 全局变量，编辑器不会再报错。
 
+<a id="suggested-compileroptions" />
+
 ## 推荐的 `compilerOptions`
 
 Bun 支持顶层 await、JSX 以及带有 `.ts` 扩展名的导入，而 TypeScript 默认不允许这些特性。在 Bun 项目中使用以下 `compilerOptions`，这样 TypeScript 就不会针对这些特性发出警告。
@@ -53,6 +55,18 @@ Bun 支持顶层 await、JSX 以及带有 `.ts` 扩展名的导入，而 TypeScr
 ```sh terminal icon="terminal"
 bun init
 ```
+
+<a id="type-checking" />
+
+## 类型检查
+
+Bun 运行 TypeScript 文件时默认不检查类型。可使用 [`bun check`](/runtime/check) 对项目做类型检查。
+
+```sh terminal icon="terminal"
+bun check
+```
+
+<a id="typescript-6-and-7" />
 
 ## TypeScript 6 和 7
 

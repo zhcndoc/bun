@@ -1,9 +1,11 @@
 ---
 title: 归档
-description: 通过 Bun 的快速本地实现创建和解压 tar 归档文件
+description: 使用 Bun 的原生实现快速创建和解压 tar 和 ZIP 归档
 ---
 
-`Bun.Archive` 是 Bun 用于处理 tar 归档文件的原生 API。它可以根据内存中的数据创建归档文件，将归档文件解压到磁盘，并在不解压的情况下读取归档内容。
+`Bun.Archive` 是 Bun 用于 tar、tar.gz 和 ZIP 归档的原生 API。它可以用内存中的数据或磁盘文件创建归档，将归档解压到磁盘，也可以不解压直接读取内容。
+
+<a id="quickstart" />
 
 ## 快速开始
 
@@ -20,13 +22,20 @@ const archive = new Bun.Archive({
 await Bun.write("bundle.tar", archive);
 ```
 
+**创建 ZIP 归档：**
+
+```ts
+const archive = new Bun.Archive({ "hello.txt": "Hello, World!" }, { format: "zip" });
+await Bun.write("bundle.zip", archive);
+```
+
 **解压归档：**
 
 ```ts
-const tarball = await Bun.file("package.tar.gz").bytes();
-const archive = new Bun.Archive(tarball);
+// Bun detects the format: tar, tar.gz or zip
+const archive = new Bun.Archive(Bun.file("package.zip"));
 const entryCount = await archive.extract("./output");
-console.log(`解压了 ${entryCount} 个条目`);
+console.log(`Extracted ${entryCount} entries`);
 ```
 
 **读取归档内容而不解压：**
@@ -41,9 +50,11 @@ for (const [path, file] of files) {
 }
 ```
 
+<a id="creating-archives" />
+
 ## 创建归档
 
-使用 `new Bun.Archive()` 从一个对象创建归档，该对象的键是文件路径，值是文件内容。默认情况下，归档是不压缩的：
+使用 `new Bun.Archive()` 从一个对象创建归档，键为文件路径，值为文件内容。默认创建不压缩的 tar 归档：
 
 ```ts
 // 创建未压缩的 tar 归档（默认）
@@ -58,37 +69,80 @@ const archive = new Bun.Archive({
 
 - **字符串** - 文本内容
 - **Blob** - 二进制数据
+- **`Bun.file()`**：磁盘上的普通文件，含其权限和修改时间
 - **ArrayBufferView**（例如 `Uint8Array`）- 原始字节
 - **ArrayBuffer** - 原始二进制数据
 
 ```ts
-const data = "二进制数据";
+const data = "binary data";
 const arrayBuffer = new ArrayBuffer(8);
 
 const archive = new Bun.Archive({
-  "text.txt": "纯文本",
+  "text.txt": "Plain text",
   "blob.bin": new Blob([data]),
   "bytes.bin": new Uint8Array([1, 2, 3, 4]),
   "buffer.bin": arrayBuffer,
+  "photo.jpg": Bun.file("./photos/1.jpg"),
 });
 ```
+
+构造函数会复制字符串及缓冲区。构造时不读写磁盘。每次调用归档的方法时，Bun 才会读取 `Bun.file()`，相应文件缺失时该方法会拒绝。与 `file.bytes()` 类似，如果在创建归档前使用了 `file.size` 或 `file.exists()`，它最多读取 `file.size` 字节。
+
+以 `/` 结尾的路径表示目录，目录条目的内容必须为空。
+
+<a id="file-permissions" />
+
+### 文件权限
+
+传入 `{ data, mode }` 为条目设置 Unix 权限：
+
+```ts
+const archive = new Bun.Archive({
+  "bin/run.sh": { data: "#!/bin/sh\necho hi\n", mode: 0o755 },
+  "private/": { data: "", mode: 0o700 },
+});
+```
+
+未设置 `mode` 时，`Bun.file()` 保留磁盘上的权限，ZIP 归档的目录采用 `0o755`，其他条目采用 `0o644`。Bun 保存最低九位，即 `0o777`。
+
+<a id="writing-archives-to-disk" />
 
 ### 写入归档到磁盘
 
 使用 `Bun.write()` 将归档写入磁盘：
 
 ```ts
-// 写入未压缩的 tar（默认）
+// Write uncompressed tar (default)
 const archive = new Bun.Archive({
-  "file1.txt": "内容1",
-  "file2.txt": "内容2",
+  "file1.txt": "content1",
+  "file2.txt": "content2",
 });
 await Bun.write("output.tar", archive);
 
-// 写入 gzip 压缩的 tar
+// Write gzipped tar
 const compressed = new Bun.Archive({ "src/index.ts": "console.log('Hello');" }, { compress: "gzip" });
 await Bun.write("output.tar.gz", compressed);
+
+// Write zip
+const zip = new Bun.Archive({ "video.mp4": Bun.file("video.mp4") }, { format: "zip" });
+await Bun.write("output.zip", zip);
 ```
+
+`Bun.Archive.write()` 一次调用即可创建并写入归档。对于由文件内容构造的对象，如果路径以后缀 `"zip"` 结尾（忽略大小写），且 `.zip` 未设为 `compress`，`format` 的默认值为 `"gzip"`：
+
+```ts
+const files = { "hello.txt": "Hello, World!" };
+
+await Bun.Archive.write("output.tar", files); // tar
+await Bun.Archive.write("output.zip", files); // zip
+await Bun.Archive.write("output.jar", files, { format: "zip" }); // zip
+```
+
+Bun 不判断其他扩展名。`Bun.Archive` 和已有归档数据保留原格式，因此 `Bun.write("output.zip", new Bun.Archive(files))` 会写入 tar 归档。
+
+新的 ZIP 归档，或包含 `Bun.file()` 条目的新 tar 归档，会流式写到同一目录下的临时文件，不必完全放在内存中。归档完成前 Bun 不会处理目标。因此，如果某个条目无法读取，现有的文件还在。完成后，Bun 将归档复制到已有文件。文件保留所有者和链接，未传入 `mode` 时还会保留权限。复制需要两倍归档大小的空间，如果失败，文件可能不完整。如果目标不是文件路径，例如 S3、管道、`/dev/stdout` 或 Windows 上的符号链接，则 Bun 会先在内存中创建归档。新归档的 `files()` 和 `extract()` 也是如此。
+
+<a id="getting-archive-bytes" />
 
 ### 获取归档字节数据
 
@@ -109,16 +163,26 @@ const gzippedBytes = await gzipped.bytes();
 const gzippedBlob = await gzipped.blob();
 ```
 
+<a id="extracting-archives" />
+
 ## 解压归档
+
+<a id="from-existing-archive-data" />
 
 ### 从现有归档数据创建
 
-从现有的 tar/tar.gz 数据创建归档：
+使用已有的 tar、tar.gz 或 ZIP 数据创建归档。Bun 根据内容识别格式：
 
 ```ts
-// 从文件
+// From bytes
 const tarball = await Bun.file("package.tar.gz").bytes();
-const archiveFromFile = new Bun.Archive(tarball);
+const archiveFromBytes = new Bun.Archive(tarball);
+```
+
+```ts
+// From a file. Of a zip file, Bun reads only the index and the entries you ask for
+const archiveFromFile = new Bun.Archive(Bun.file("large.zip"));
+const manifest = await archiveFromFile.files("META-INF/MANIFEST.MF");
 ```
 
 ```ts
@@ -126,6 +190,16 @@ const archiveFromFile = new Bun.Archive(tarball);
 const response = await fetch("https://example.com/archive.tar.gz");
 const archiveFromFetch = new Bun.Archive(await response.blob());
 ```
+
+每次调用方法，Bun 都会重新读取文件。`Bun.stdin` 等管道只可读一次。如果要多次调用方法，请传入 `await Bun.stdin.bytes()`：
+
+若只接受一种格式，或要读取文件开头类似 tar 或在归档前后附带其他数据的 ZIP，请设置 `format`。数据不符合所设格式时，每种方法都会拒绝：
+
+```ts
+const upload = new Bun.Archive(await request.blob(), { format: "zip" });
+```
+
+<a id="extracting-to-disk" />
 
 ### 解压到磁盘
 
@@ -138,15 +212,58 @@ const count = await archive.extract("./extracted");
 console.log(`解压了 ${count} 个条目`);
 ```
 
-`extract()` 会在目标目录不存在时创建该目录，并覆盖现有文件。返回的计数包括文件、目录和符号链接（在 POSIX 系统上）。
+如果目标目录不存在，`extract()` 会创建目录，并替换已有的文件。它返回解压的文件、目录和符号链接数量。
 
-**注意**：在 Windows 上，无论权限级别如何，Bun 都会在解压时跳过符号链接。在 Linux 和 macOS 上，Bun 会正常解压符号链接。
+文件、目录及符号链接会使用归档内的修改时间，即 `files()` 结果中的 `lastModified`。tar 归档的时间精确到秒。`extract()` 无法设置时间时不会拒绝，例如某些网络文件系统可能无法设置时间。要让所有条目保持当前时间，可传入 `mtime: false`。`make` 等构建工具会比较这些时间，可能把时间较早的文件视为未改动：
 
-**安全注意事项**：Bun.Archive 会在解压期间验证路径。它会拒绝绝对路径（POSIX `/`、Windows 驱动器盘符，如 `C:\` 或 `C:/`，以及 UNC 路径，如 `\\server\share`）和不安全的符号链接目标。它会规范化并移除路径遍历组件（`..`），以防止目录逃逸攻击：`dir/sub/../file` 会变为 `dir/file`。
+```ts
+await archive.extract("./vendor", { mtime: false });
+```
+
+不论是否使用通配模式，以下规则都同时适用于 tar 和 ZIP 归档。
+
+**路径**
+
+- 绝对路径会改成相对于目标目录的路径，且 `..` 会停在目标目录边界。`/a` 和 `../a` 都会变成 `a`。在 tar 归档里，`dir/sub/../file` 会变成 `dir/file`。一个路径最多可含 256 个路径段。
+- Bun 将路径中的 `\` 当成 `/` 处理。
+- 在 Windows 上，Bun 将文件名不允许的字符（`<>:"|?*`、控制字符、末尾的点或空格）替换为 `_`，也会替换 `PROGRA~1` 等名称中的 `~`。对于 `nul`、`aux.c` 等设备名，Bun 会在其前面添加 `_`。`C:/a` 会变为 `C_/a`。
+- 在 macOS 上，`..namedfork` 会变成 `_.namedfork`，不区分大小写，符号链接的目标路径也会这样处理。
+
+**权限**
+
+- 在 Linux 和 macOS 上，文件和新建目录采用归档中的权限，扣除 umask 及 setuid、setgid 和 sticky 位。所有者始终可以读取、写入和进入新目录，有读取权限的用户也可以进入它。
+- tar 归档中权限为 `0` 的文件会获得 `0o600`。如果 ZIP 归档没有记录权限，文件会获得 `0o666`，Windows 标记为只读的文件则采用 `0o444`。目录采用 `0o777`，并扣除 umask。
+- 没有条目直接指定的目录采用 `0o777`，并扣除 umask。
+- 即使目录未被通配模式选中，如果 Bun 为了解压其中的条目而创建它，仍会为它设置归档中指定的权限。
+
+**目标位置已有内容**
+
+- 如果文件或符号链接条目的目标位置已经有文件或符号链接，Bun 会移除它并重新创建，不会写入旧文件。文件条目不会替换目录或指向目录的符号链接。
+- 如果多个文件或符号链接同名，最后一个生效。在文件系统将 `a` 和 `A` 视为同名的平台上，两者也适用此规则。如果 ZIP 归档中的两个文件因现有符号链接解析到同一路径，则两者都可能生效。
+- 符号链接条目不会替换目录或已解压的文件。如果 Bun 通过现有符号链接解压某个条目，也不会替换任何符号链接。
+- 在 Linux 和 macOS 上，Bun 会遵循仍位于目标目录内的相对符号链接。不会经由指向目录外或目标为绝对路径的符号链接写入。
+
+**链接**
+
+- 当符号链接指向目标目录外、目标路径有超过 256 段、链接没有适合的解压位置，或者文件系统不支持它时，Bun 会跳过此条目。如果目录不可写、磁盘已满或发生故障，`extract()` 会拒绝。在 Windows 上，Bun 会跳过所有符号链接条目。
+- 使用通配模式时，如果没有选中符号链接的目标，Bun 会跳过此符号链接。以 `!` 开头的模式也会将符号链接条目视为目录进行匹配，并应用到经过现有符号链接解析的目标路径。
+- Bun 会跳过硬链接、设备和命名管道。
+
+**错误**
+
+- 无法创建或写入文件或目录时，`extract()` 会拒绝。错误会包含系统调用的 `code`，目标为绝对路径或指向目标目录外的符号链接则使用 `"EXDEV"`。还会提供条目相对于目标目录的 `path`。
+- 损坏的 tar 归档会产生不带 `code` 的 `ReadError`。如果 tar 归档中的目录按每个 4 KiB 计算，总和超过 64 MiB 且超过归档大小的 1,032 倍，`extract()` 也会拒绝。对于 ZIP 归档，请参阅 [ZIP 归档](#zip-archives)。
+- 除未能写完的文件外，Bun 已写入的内容会保留。
+
+在 Windows 上，`extract()` 不会检查目标目录中已存在的目录联接点与符号链接。
+
+在 Linux 5.6 或更高版本中，Bun 用 `openat2` 解析这些路径。如果 seccomp 策略向 `openat2` 返回 `ENOSYS` 或 `EPERM`，则由 Bun 自行解析路径。如果策略直接终止进程，可设置 `BUN_FEATURE_FLAG_DISABLE_RESOLVE_BENEATH=1`，让 Bun 始终采用内部解析方式而无需进行此系统调用。
+
+<a id="filtering-extracted-files" />
 
 ### 过滤解压的文件
 
-使用 glob 模式仅解压特定文件。Bun 会根据归档条目路径匹配模式，并将路径规范化为使用正斜杠（`/`）。正模式用于指定要包含的内容，负模式（以 `!` 为前缀）用于指定要排除的内容。如果只传入负模式，Bun 会包含所有不匹配这些模式的条目：
+可用通配模式只解压特定文件。Bun 会先将条目路径规范为使用正斜杠（`/`），再进行匹配。正向模式指定要包含的条目，负向模式（以前缀 `!` 开头）指定要排除的条目。只传入负向模式时，Bun 会包含所有未匹配的条目。它匹配条目实际解压到的路径，因此 `lib/**` 可以匹配 `./lib/a.ts`。模式开头的 `./` 不影响匹配。无论目录末尾是否有 `/`，模式都可匹配目录。在 macOS 和 Windows 上，以 `!` 开头的模式会忽略大小写，除非其中带 `[`：
 
 ```ts
 const tarball = await Bun.file("package.tar.gz").bytes();
@@ -175,7 +292,11 @@ const srcCount = await archive.extract("./extracted", {
 });
 ```
 
+<a id="reading-archive-contents" />
+
 ## 读取归档内容
+
+<a id="get-all-files" />
 
 ### 获取所有文件
 
@@ -200,6 +321,10 @@ for (const [path, file] of files) {
 - 标准 `Blob` 方法，例如 `text()`、`arrayBuffer()` 和 `stream()`
 
 **注意**：`files()` 会将文件内容加载到内存中。对于大型归档，请使用 `extract()` 直接写入磁盘。
+
+稀疏文件的空洞不会占用归档空间，`files()` 将其读取为零。如果从同一个归档读取的空洞总量超过所提供归档大小的 1,024 倍，`files()` 会拒绝。对于 `.tar.gz`，此大小指压缩后的大小。空洞始终至少允许 64 MiB，且绝不能超过 1 GiB。`extract()` 没有该限制，因为不会在磁盘上为空洞分配空间。
+
+<a id="error-handling" />
 
 ### 错误处理
 
@@ -237,24 +362,26 @@ try {
 对于不受信任的归档，可以在解压前枚举并验证路径，以提高安全性：
 
 ```ts
-const archive = new Bun.Archive(untrustedData);
+const archive = new Bun.Archive(untrustedData, { format: "tar" });
 const files = await archive.files();
 
-// 可选：自定义验证做额外检查
+// Optional: Custom validation for additional checks
 for (const [path] of files) {
-  // 示例：拒绝隐藏文件
+  // Example: Reject hidden files
   if (path.startsWith(".") || path.includes("/.")) {
-    throw new Error(`拒绝隐藏文件: ${path}`);
+    throw new Error(`Hidden file rejected: ${path}`);
   }
-  // 示例：只允许特定目录
+  // Example: Whitelist specific directories
   if (!path.startsWith("src/") && !path.startsWith("lib/")) {
-    throw new Error(`路径不允许: ${path}`);
+    throw new Error(`Unexpected path: ${path}`);
   }
 }
 
-// 解压到受控目录
-await archive.extract("./safe-output");
+// Extract to a controlled destination
+await archive.extract("./safe-output", { glob: ["src/**", "lib/**", "!**/.*", "!**/.*/**"] });
 ```
+
+`files()` 返回普通文件。将同样的规则作为 `glob` 传给 `extract()`，可将规则应用到目录和符号链接，并传入预期的 `format`。
 
 使用 glob 模式调用时，如果没有文件匹配，`files()` 会返回一个空的 `Map`：
 
@@ -265,9 +392,11 @@ if (matches.size === 0) {
 }
 ```
 
+<a id="filtering-with-glob-patterns" />
+
 ### 使用 Glob 模式过滤
 
-传入 glob 模式来筛选要返回的文件：
+传入通配模式过滤返回的文件。`files()` 会返回 `extract()` 在相同模式下会写入的每个文件。对于 tar 归档，键为保存时的原始名称，例如 `./lib/a.ts`：
 
 ```ts
 // 只获取 TypeScript 文件
@@ -294,6 +423,8 @@ const codeFiles = await archive.files(["**/*.ts", "**/*.js"]);
 
 有关完整的 glob 语法（包括转义和高级模式），请参阅 [Bun.Glob](/runtime/glob)。
 
+<a id="compression" />
+
 ## 压缩
 
 Bun.Archive 默认创建未压缩的 tar 归档。可通过 `{ compress: "gzip" }` 启用 gzip 压缩：
@@ -318,8 +449,152 @@ const maxCompression = new Bun.Archive({ "hello.txt": "Hello, World!" }, { compr
 - 不传或 `undefined` - 默认未压缩 tar
 - `{ compress: "gzip" }` - 启用 gzip 压缩，默认等级 6
 - `{ compress: "gzip", level: number }` - gzip 压缩，自定义等级 1-12（1 为最快，12 为最小）。
+- `{ format: "zip" }`：ZIP 格式，参阅 [ZIP 归档](#zip-archives)
+
+Bun 也能读取多次经 gzip 压缩的归档。如果内层 gzip 解压后的大小超过传入归档大小的 1,032 倍，`files()` 和 `extract()` 会拒绝。单层不会超过该比率。Bun 始终可以从内层读取最多 64 MiB。
+
+<a id="zip-archives" />
+
+## ZIP 归档
+
+ZIP 归档分别压缩每个文件。Bun 在多个线程上压缩和解压这些文件。
+
+```ts
+const files = { "hello.txt": "Hello, World!" };
+
+// Deflate at level 6 (default)
+new Bun.Archive(files, { format: "zip" });
+
+// Deflate with custom level (1-12)
+new Bun.Archive(files, { format: "zip", level: 12 });
+
+// No compression
+new Bun.Archive(files, { format: "zip", compress: "store" });
+
+// Zstandard at level 3, or with custom level (1-22)
+new Bun.Archive(files, { format: "zip", compress: "zstd" });
+```
+
+所有 ZIP 工具都能读取 `"deflate"` 和 `"store"`。许多工具不能读取 `"zstd"`。
+
+要将 tar 归档中的文件放入 ZIP 归档，请以对象形式传入文件：
+
+```ts
+const tarball = new Bun.Archive(Bun.file("package.tar.gz"));
+await Bun.Archive.write("package.zip", Object.fromEntries(await tarball.files()));
+```
+
+Bun 写入 ZIP 归档时：
+
+- 不超过 1 MiB 且无法压缩变小的文件会直接存储。
+- 条目按对象的键顺序写入。如果第一个键是 `mimetype`，Bun 会按 EPUB 和 OpenDocument 的要求不压缩该条目。
+- 路径使用 UTF-8，且为相对路径。Bun 会将 `\` 替换为 `/`，移除开头的 `/`，并解析 `.` 和 `..`，所以 `../a` 会变为 `a`。在 Windows 上会移除盘符。在 Linux 和 macOS 上，`C:/a` 会变为 `C_/a`。如果经过处理后两个路径相同，或者同一个路径同时代表文件和目录，构造函数会抛出异常。
+- `File` 对应的条目使用它的 `lastModified`。
+- 无论压缩级别如何，Zstandard 的回看窗口最多为 8 MiB，每个文件由一个线程压缩。
+- 对大约 4 GiB 或更大的文件或归档，以及至少 65,535 个条目的归档，Bun 会使用 Zip64。
+- 有些读取工具会依据最后找到的 Zip64 记录。如果最后几个文件包含这类记录，例如它本身又是一个 Zip64 归档，Bun 会在最后一个条目的额外字段（`0x6e42`，81 字节）中再次记录索引位置。
+- 如果名称或内容仍可能被误认成归档结尾，Bun 会使用 Zip64，或在索引之前加上 68 KiB 的零。如果仍无法消除歧义，写入会拒绝。
+
+Bun 可以读取 Zip64、带数据描述符的条目、前后带有其他数据的归档（例如自解压可执行文件），以及 macOS 未使用 Zip64 写出的超过 4 GiB 的归档。支持的压缩方式为 Store、Deflate、Deflate64 和 Zstandard。它会用 CRC-32 核对每个文件。不使用 Zip64 时，标头只能保存大小的低 32 位，因此实际长度可能比标头指明的值多出整数倍的 4 GiB。
+
+Bun 将路径中的 `\` 当作 `/`。路径每部分如果是有效的 UTF-8 就按 UTF-8 解码，否则按 CP437 解码。归档不会记录其他代码页，所以 Shift JIS、GBK 或 CP866 文件名需要指定 [`encoding` 选项](#encoding-of-paths)，除非条目还保存有 Unicode 形式的名称。在 Shift JIS、Big5 和 GBK 中，`\` 的字节可以是双字节字符的后半部分。如果路径中含有 `/`，此类字节会转换为 `＼`。
+
+`files()` 和 `extract()` 对相同通配模式选中相同的条目，两者都按实际解压路径匹配，因此 `lib/**` 会匹配 `./lib/a.ts`。`files()` 会以该路径 `lib/a.ts` 返回文件。双方都会跳过路径就是目标目录的空条目，例如 `./`。如果第一个条目没有名称，`files()` 会用 `""` 作为键返回该条目。如果这个条目带有内容，`extract()` 会拒绝。它们在解压之前会检查选中条目的标头。可使用通配模式排除 Bun 无法读取的条目。
+
+两种方法都会拒绝不同 ZIP 工具会以不同方式读取的归档。一个条目有两个标头，`files()` 只会针对 ZIP 工具可能视为文件的条目读取第二个标头。
+
+- 路径中的 `..` 位于另一个名称之后，例如 `a/../b`，或目录条目中包含数据。如果通配模式未匹配该条目可能代表的任一路径，则会排除该条目。
+- 路径含空字节，或第一个条目以外的某个条目没有名称。
+- 条目在额外字段或另一个标头中有第二个名称，且无法将其视为第一个名称在另一种编码中的写法。
+- 同一条目的两个标头对类型、压缩方法、大小或符号链接的目标记载不一致。
+- 某文件或符号链接与另一条目的路径相同，除非两者名称逐字节相同且类型一致。空文件会让位于目录。
+
+`extract()` 对条目的处理方式请参阅[解压到磁盘](#extracting-to-disk)。只有 MS-DOS 日期与时间的条目会被视为使用本地时区。
+
+归档自身的错误会使用以下错误码之一：
+
+| `code` | 原因 |
+| ----------------------------- | -------------------------------------------------------------------------------------------------- |
+| `ERR_ZIP_INVALID_ARCHIVE` | 归档被截断、格式错误、存在歧义，或条目互相重叠 |
+| `ERR_ZIP_UNSUPPORTED_FEATURE` | 条目采用其他压缩或加密方法，或者归档分散在多个文件中 |
+| `ERR_ZIP_MISSING_PASSWORD` | 条目经过加密，但未提供 `password` |
+| `ERR_ZIP_INVALID_PASSWORD` | 条目使用另一密码 |
+| `ERR_ZIP_ENTRY_CORRUPT` | 条目内容与大小、CRC-32 或认证码不匹配 |
+| `ERR_ZIP_ENTRY_TOO_LARGE` | 路径超过 65,535 字节 |
+| `ERR_ZIP_ARCHIVE_TOO_LARGE` | 选中条目合计超过 64 MiB，且超过归档大小的 1,032 倍 |
+
+路径中的每个目录按 4 KiB 计。Deflate 不会超过该比率，而 Zstandard 和 Deflate64 则有可能，例如文件几乎全为零时。
+
+若要读取此类文件、流式处理单个条目，或向已有 ZIP 文件添加条目，请使用 [`node:zlib`](/runtime/nodejs-compat#node-zlib) 中的 `ZipFile`。
+
+`password` 和 `encoding` 用于告诉 `files()` 与 `extract()` 如何读取已有的 ZIP 归档。对文件对象设置其中任意一项，或将它们与 `compress`、`format: "tar"` 一起使用，构造函数都会抛出异常。`Bun.Archive.write()` 不接收这些选项。如果数据是 tar 归档，`files()` 和 `extract()` 会以 `ERR_INVALID_ARG_VALUE` 拒绝。
+
+<a id="passwords" />
+
+### 密码
+
+```ts
+const archive = new Bun.Archive(Bun.file("secret.zip"), { password: process.env.ZIP_PASSWORD });
+await archive.extract("./output");
+```
+
+Bun 可以解密 ZipCrypto 及 WinZip 的 AES 加密格式（AE-1 和 AE-2，支持 128、192 和 256 位密钥）。不支持解密 PKWARE Strong Encryption，也不会写入加密归档。
+
+- Bun 将字符串编码为 UTF-8。对于采用其他编码的密码，请传入其字节。
+- `extract()` 会先在最前面几个加密条目上验证密码，再写入任何内容。
+- ZipCrypto 的检查最多可能让 1/128 的错误密码通过。遇到这种情况时，错误的 `code` 为 `ERR_ZIP_ENTRY_CORRUPT`，条目原本要替换的文件会保留。
+- Bun 会照常读取未加密的条目。两种加密方式都不会对路径、大小或权限进行加密或认证。
+- 如果不同条目采用不同的密码，请为每个密码分别使用一个 `Bun.Archive` 和一个通配模式。
+
+<a id="encoding-of-paths" />
+
+### 路径编码
+
+```ts
+const archive = new Bun.Archive(Bun.file("資料.zip"), { encoding: "shift_jis" });
+```
+
+`encoding` 应用于所有未标为 UTF-8、且没有额外 Unicode 名称的路径。除 UTF-16 与 ISO-2022-JP 外，此选项接受 `TextDecoder` 支持的名称，以及 Windows 为 ZIP 归档使用的代码页：
+
+| `encoding` | 对应的 Windows 语言环境 |
+| -------------------------- | ------------------------------------------- |
+| `"cp437"` | 英语（美国） |
+| `"cp850"` | 西欧语言 |
+| `"cp852"` | 中欧语言 |
+| `"cp866"` | 俄语、乌克兰语、白俄罗斯语或保加利亚语 |
+| `"cp855"` | 塞尔维亚语（西里尔字母） |
+| `"cp737"` | 希腊语 |
+| `"cp857"` | 土耳其语 |
+| `"cp775"` | 爱沙尼亚语、拉脱维亚语或立陶宛语 |
+| `"cp862"` | 希伯来语 |
+| `"cp720"` | 阿拉伯语或波斯语 |
+| `"cp874"` | 泰语 |
+| `"cp1258"` | 越南语 |
+| `"cp932"` 或 `"shift_jis"` | 日语 |
+| `"cp936"` 或 `"gbk"` | 简体中文 |
+| `"cp950"` 或 `"big5"` | 繁体中文 |
+| `"cp949"` 或 `"euc-kr"` | 韩语 |
+
+归档不会为符号链接的目标保存 Unicode 形式，因此即使路径本身不需要 `encoding`，目标也会应用此选项。有效的 UTF-8 目标如果与归档中的名称相符，就会保留。目标中的名称不符合指定编码时，会按没有该选项的情况读取。
+
+路径在指定编码下无效时，无论通配模式如何，`files()` 和 `extract()` 都会以 `ERR_ENCODING_INVALID_ENCODED_DATA` 拒绝。部分工具会写入 UTF-8 却不标记编码。要接受两种形式，可先尝试 `"utf-8"`：
+
+```ts
+async function read(file: Blob) {
+  try {
+    return await new Bun.Archive(file, { encoding: "utf-8" }).files();
+  } catch (error: any) {
+    if (error.code !== "ERR_ENCODING_INVALID_ENCODED_DATA") throw error;
+    return await new Bun.Archive(file, { encoding: "shift_jis" }).files();
+  }
+}
+```
+
+<a id="examples" />
 
 ## 示例
+
+<a id="bundle-project-files" />
 
 ### 打包项目文件
 
@@ -344,6 +619,8 @@ const archive = new Bun.Archive(files, { compress: "gzip" });
 await Bun.write("bundle.tar.gz", archive);
 ```
 
+<a id="extract-and-process-npm-package" />
+
 ### 解压并处理 npm 包
 
 ```ts
@@ -359,6 +636,8 @@ if (packageJson) {
   console.log(`包名: ${pkg.name}@${pkg.version}`);
 }
 ```
+
+<a id="create-archive-from-directory" />
 
 ### 从目录创建归档
 
@@ -392,56 +671,89 @@ const archive = await archiveDirectory("./my-project", true);
 await Bun.write("my-project.tar.gz", archive);
 ```
 
+<a id="reference" />
+
 ## 参考
 
 > **注意**：以下类型签名经过简化。完整的类型定义请参见 [`packages/bun-types/bun.d.ts`](https://github.com/oven-sh/bun/blob/main/packages/bun-types/bun.d.ts)。
 
 ```ts
+type ArchiveContents = string | Blob | Bun.ArrayBufferView | ArrayBufferLike;
+
 type ArchiveInput =
-  | Record<string, string | Blob | Bun.ArrayBufferView | ArrayBufferLike>
+  | Record<string, ArchiveContents | { data: ArchiveContents; mode?: number }>
   | Blob
   | Bun.ArrayBufferView
   | ArrayBufferLike;
 
-type ArchiveOptions = {
-  /** 压缩算法，当前仅支持 "gzip"。 */
+interface ArchiveOptions {
+  /** Format of a new archive, or the only format to accept for existing data. */
+  format?: "tar";
+  /** Uncompressed by default. */
   compress?: "gzip";
-  /** 压缩等级 1-12（启用 gzip 时默认 6）。 */
+  /** 1-12 (default 6). */
   level?: number;
-};
+}
+
+interface ZipArchiveOptions {
+  format: "zip";
+  /** "deflate" by default. */
+  compress?: "deflate" | "store" | "zstd";
+  /** 1-12 for "deflate" (default 6), 1-22 for "zstd" (default 3). */
+  level?: number;
+}
+
+interface ZipArchiveReadOptions {
+  format?: "zip";
+  /** For encrypted entries. */
+  password?: string | Bun.ArrayBufferView | ArrayBufferLike;
+  /** For paths that the archive does not have in Unicode, such as "shift_jis" or "cp850". */
+  encoding?: string;
+}
 
 interface ArchiveExtractOptions {
-  /** 用于过滤解压文件的 glob 模式，支持以 "!" 开头的排除模式。 */
+  /** Glob pattern(s) to filter extraction. Supports negative patterns with "!" prefix. */
   glob?: string | readonly string[];
+  /** Whether to restore modification times. true by default. */
+  mtime?: boolean;
 }
 
 class Archive {
   /**
-   * 从输入数据创建归档
-   * @param data - 要归档的文件（对象形式）或已有归档数据（字节/Blob）
-   * @param options - 压缩选项。默认不压缩。
-   *                  传入 { compress: "gzip" } 以启用压缩。
+   * Create an Archive from input data
+   * @param data - Files to archive (as object) or existing archive data (as bytes/blob)
+   * @param options - Format and compression options. Uncompressed tar by default.
    */
-  constructor(data: ArchiveInput, options?: ArchiveOptions);
+  constructor(data: ArchiveInput, options?: ArchiveOptions | ZipArchiveOptions);
+  constructor(data: Blob | Bun.ArrayBufferView | ArrayBufferLike, options: ZipArchiveReadOptions | undefined);
 
   /**
-   * 解压归档到目录
-   * @returns 解压的条目数（包含文件、目录和符号链接）
+   * Create an archive and write it to a file
+   */
+  static write(
+    path: string,
+    data: ArchiveInput | Archive,
+    options?: ArchiveOptions | Partial<ZipArchiveOptions>,
+  ): Promise<void>;
+
+  /**
+   * Extract archive to a directory
+   * @returns Number of entries extracted (files, directories, and symlinks)
    */
   extract(path: string, options?: ArchiveExtractOptions): Promise<number>;
 
   /**
-   * 获取归档 Blob（使用构造时的压缩设置）
+   * Get archive as a Blob (uses compression setting from constructor)
    */
   blob(): Promise<Blob>;
 
   /**
-   * 获取归档 Uint8Array 字节数据（使用构造时的压缩设置）
+   * Get archive as a Uint8Array (uses compression setting from constructor)
    */
   bytes(): Promise<Uint8Array<ArrayBuffer>>;
 
   /**
-   * 以 File 对象形式获取归档内容（仅常规文件，无目录）
+   * Get archive contents as File objects (regular files only, no directories)
    */
   files(glob?: string | readonly string[]): Promise<Map<string, File>>;
 }

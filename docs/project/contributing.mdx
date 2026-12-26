@@ -7,6 +7,8 @@ description: 贡献给 Bun
 
 如果您使用的是 Windows，请参阅[构建 Windows](/project/building-windows)。
 
+<a id="using-nix-alternative" />
+
 ## 使用 Nix（可选方案）
 
 该仓库包含一个 Nix flake，可作为手动安装依赖的替代方案：
@@ -18,6 +20,8 @@ bun bd
 
 `nix develop` 会在无需 sudo 的情况下，在隔离且可复现的环境中提供所有依赖。
 
+<a id="install-dependencies-manual" />
+
 ## 安装依赖（手动）
 
 使用系统的包管理器安装 Bun 的依赖：
@@ -25,23 +29,23 @@ bun bd
 <CodeGroup>
 
 ```bash macOS (Homebrew)
-brew install automake ccache cmake coreutils gnu-sed go icu4c libiconv libtool ninja pkg-config rustup-init ruby
+brew install automake ccache cmake coreutils gnu-sed go icu4c libiconv libtool pkg-config rustup-init
 ```
 
 ```bash Ubuntu/Debian
-sudo apt install curl wget lsb-release software-properties-common cmake git golang libtool ninja-build pkg-config ruby-full xz-utils
+sudo apt install curl wget lsb-release software-properties-common cmake git golang libtool pkg-config xz-utils
 ```
 
 ```bash Arch
-sudo pacman -S base-devel cmake git go libiconv libtool make ninja pkg-config python rustup sed unzip ruby
+sudo pacman -S base-devel cmake git go libiconv libtool make pkg-config python rustup sed unzip
 ```
 
 ```bash Fedora
-sudo dnf install clang23 llvm23 lld23 cmake git golang libtool ninja-build pkg-config ruby libatomic-static libstdc++-static sed unzip which libicu-devel 'perl(Math::BigInt)'
+sudo dnf install clang23 llvm23 lld23 cmake git golang libtool pkg-config libatomic-static libstdc++-static sed unzip which libicu-devel
 ```
 
 ```bash openSUSE Tumbleweed
-sudo zypper install go cmake ninja automake git icu rustup
+sudo zypper install go cmake automake git icu rustup
 ```
 
 </CodeGroup>
@@ -71,28 +75,32 @@ brew install bun
 
 </CodeGroup>
 
+<a id="optional-install-ccache" />
+
 ### 可选：安装 `ccache`
 
 `ccache` 会缓存编译产物，从而加快重新构建的速度：
 
 ```bash
-# macOS
+# For macOS
 brew install ccache
 
-# Ubuntu/Debian
+# For Ubuntu/Debian
 sudo apt install ccache
 
-# Arch
+# For Arch
 sudo pacman -S ccache
 
-# Fedora
+# For Fedora
 sudo dnf install ccache
 
-# openSUSE
+# For openSUSE
 sudo zypper install ccache
 ```
 
 如果 `ccache` 可用，构建脚本会自动检测并使用它。使用 `ccache --show-stats` 检查缓存统计信息。
+
+<a id="install-llvm" />
 
 ## 安装 LLVM
 
@@ -152,6 +160,8 @@ export PATH="$PATH:/usr/lib/llvm23/bin"
 ⚠️ 在 Ubuntu \<= 20.04 上，您可能需要单独安装 C++ 标准库。请参阅[故障排除部分](#span-file-not-found-on-ubuntu)。
 </Warning>
 
+<a id="building-bun" />
+
 ## 构建 Bun
 
 克隆仓库后，运行以下命令进行构建。此过程可能需要一段时间：它会下载并构建依赖项。
@@ -179,6 +189,8 @@ VSCode 是用于开发 Bun 的推荐 IDE；仓库中已包含相应配置。打�
 bun-debug
 ```
 
+<a id="running-debug-builds" />
+
 ## 运行调试构建
 
 `bd` package.json 脚本会编译并运行 Bun 的调试构建，仅在失败时打印构建过程输出。
@@ -198,19 +210,24 @@ bun bd ./foo.ts
 - 使用调试日志。`BUN_DEBUG_<scope>=1` 会为相应的 `declare_scope!(<scope>, ...)` / `scoped_log!(<scope>, ...)` 日志启用调试记录。设置 `BUN_DEBUG_QUIET_LOGS=1` 可禁用所有未明确启用的调试日志。要将调试日志转储到文件中，请设置 `BUN_DEBUG=<path-to-file>.log`。发布构建会移除调试日志。
 - `src/js/**/*.ts` 的更改几乎会立即完成重建。单 crate 的 Rust 更改和 C++ 更改都支持增量构建；只有最终链接无法避免。
 
+<a id="code-generation-scripts" />
+
 ## 代码生成脚本
 
 当某些文件发生变化时，Bun 的构建流程会自动运行多个代码生成脚本：
 
-- `./src/codegen/generate-jssink.ts` -- 生成 `build/debug/codegen/JSSink.cpp`、`build/debug/codegen/JSSink.h`，用于实现与 `ReadableStream` 交互的各种类。这些代码是 `FileSink`、`ArrayBufferSink`、`"type": "direct"` 流以及其他流相关代码在内部的实现方式。
-- `./src/codegen/generate-classes.ts` -- 为用 Rust 实现的 JavaScriptCore 类生成 Rust 和 C++ 绑定。`**/*.classes.ts` 文件定义类、方法、原型以及 getter/setter 的接口；代码生成器读取这些接口，生成用于在 C++ 中实现 JavaScript 对象并将其与 Rust 连接起来的样板代码。
+- `./src/codegen/bindgen.ts` 负责为 Rust 实现的函数和 JavaScriptCore 类生成 Rust、C++、TypeScript 绑定。`**/*.bind.ts` 文件声明函数、类、方法、getter 或 setter，以及它们的参数类型。生成器生成 C++ 对象、实参转换及对 Rust 的调用。参阅 [Bindgen](/project/bindgen)。
 - `./src/codegen/cppbind.ts` -- 扫描标记有导出属性的 C++ 绑定，并为它们生成自动的 Rust FFI 包装器（`cpp.rs`）。
 - `./src/codegen/bundle-modules.ts` -- 将 `node:fs`、`bun:ffi` 等内置模块打包到最终二进制文件所包含的文件中。在开发过程中，这些模块可以在不重新构建原生代码的情况下重新加载（仍然需要运行 `bun run build`，但之后它会重新从磁盘读取转译后的文件）。在发布版本中，这些模块会嵌入二进制文件。
 - `./src/codegen/bundle-functions.ts` -- 将用 JavaScript/TypeScript 实现的全局可访问函数（如 `ReadableStream` 和 `WritableStream`）打包。这些函数的使用方式与内置模块类似，但其输出更贴近 WebKit/Safari 对 Safari 内置函数的处理方式，因此可以将实现从 WebKit 复制粘贴过来作为起点。
 
+<a id="modifying-esm-modules" />
+
 ## 修改 ESM 模块
 
 某些模块如 `node:fs`、`node:stream`、`bun:sqlite` 和 `ws` 用 JavaScript 实现，位于 `src/js/{node,bun,thirdparty}`，并由 Bun 预打包。
+
+<a id="release-build" />
 
 ## 发布版本构建
 
@@ -221,6 +238,8 @@ bun run build:release
 ```
 
 二进制文件位于 `./build/release/bun` 和 `./build/release/bun-profile`。
+
+<a id="download-release-build-from-pull-requests" />
 
 ### 从 Pull Request 下载发布版本构建
 
@@ -242,6 +261,8 @@ bun-1234566 --version
 ```
 
 你可能需要安装 `gh` CLI 才能通过 GitHub 身份验证。
+
+<a id="viewing-ci-failures-from-the-terminal" />
 
 ### 从终端查看 CI 失败情况
 
@@ -269,49 +290,45 @@ bun run build:asan
 
 CI 会运行测试套件，其中至少有一个目标是使用 AddressSanitizer 构建的。
 
+<a id="building-webkit-locally-+-debug-mode-of-jsc" />
+
 ## 本地构建 WebKit + JSC 调试模式
 
 默认不克隆 WebKit（节约时间和空间）。要本地克隆并构建 WebKit：
 
 ```bash
-# 将 WebKit 克隆到 ./vendor/WebKit
+# Clone WebKit into ./vendor/WebKit
 git clone https://github.com/oven-sh/WebKit vendor/WebKit
 
-# 检出 scripts/build/deps/webkit.ts 中 WEBKIT_VERSION 指定的版本
-# （可以是提交 SHA 或 autobuild-* 发布标签；两者都支持）
+# Check out the version pinned in WEBKIT_VERSION in scripts/build/deps/webkit.ts
+# (a commit sha or an autobuild-* release tag; this handles both)
 bun sync-webkit-source
 
-# 构建 JSC 的调试版本，产物在 ./vendor/WebKit/WebKitBuild/Debug
-# 可选：用 `bun run jsc:build` 构建发布版
-bun run jsc:build:debug && rm vendor/WebKit/WebKitBuild/Debug/JavaScriptCore/DerivedSources/inspector/InspectorProtocolObjects.h
-
-# 初次运行 `make jsc-debug` 后，可以用下面命令重建 JSC：
-cmake --build vendor/WebKit/WebKitBuild/Debug --target jsc && rm vendor/WebKit/WebKitBuild/Debug/JavaScriptCore/DerivedSources/inspector/InspectorProtocolObjects.h
-
-# 用本地 JSC 构建 Bun
+# Build bun with JSC compiled from that checkout
 bun run build:local
 ```
 
-`bun run build:local` 会处理所有事项：配置 JSC、构建 JSC 和构建 Bun。后续运行时，如果任何 WebKit 源码发生更改，JSC 都会增量重建。
+`bun run build:local` 将 JSC 与 Bun 自身放在同一构建图中编译，无需单独通过 CMake 构建。一条命令即可构建两者，之后再次运行时，只会重新构建 WebKit 源码变动所影响的部分。JSC 的代码生成器要求 `PATH` 中有 `python3` 和 `perl`（Fedora 还需安装 `perl(Math::BigInt)` 软件包）。若要将克隆放到其他位置，或在多个工作树中共享，可将 `BUN_WEBKIT_PATH` 指向它。`bun run build:local --target=jsc` 会在 `./build/debug-local/jsc` 构建 `jsc` 命令行程序。
+
+The build output goes to `./build/debug-local` (instead of `./build/debug`), so you'll need to update a couple of places:
 
 - `src/js/builtins.d.ts` 第一行
 - `.clangd` 配置中的 `CompilationDatabase` 路径改为 `build/debug-local`
-- `build.zig` 中的 `codegen_path` 改为 `build/debug-local/codegen`
-- `.vscode/launch.json` 中相应配置的路径改为 `./build/debug-local/`
-
-- `src/js/builtins.d.ts` 第一行
-- `.clangd` 配置中的 `CompilationDatabase` 行应为 `CompilationDatabase: build/debug-local`
 - `.vscode/launch.json` 中，许多配置使用了 `./build/debug/`，请按需修改
 
 WebKit 文件夹（包括构建产物）大小超过 8GB。
 
 如果你在 VSCode 中使用 JSC 调试版本，请运行 `C/C++: Select a Configuration` 命令，以便 IntelliSense 找到调试头文件。
 
-如果你修改了 Bun 的 [WebKit fork](https://github.com/oven-sh/WebKit)，还必须修改 `scripts/build/deps/webkit.ts` 中的 `WEBKIT_VERSION`，使其指向你的提交哈希或发布标签。
+若改动 Bun 的 [WebKit 派生仓库](https://github.com/oven-sh/WebKit)，还需将 `scripts/build/deps/webkit.ts` 中的 `WEBKIT_VERSION` 改为你的 Git 提交哈希或发行标签。发布之后，运行 `bun run pin-webkit` 可将预构建压缩包的 SHA-256 值固定在 `scripts/build/deps/webkit.sha256` 中。构建会拒绝与之不匹配的压缩包。
+
+<a id="troubleshooting" />
+
+## 故障排查
+
+<a id="span-file-not-found-on-ubuntu" />
 
 ### Ubuntu 上出现 'span' 文件未找到
-
-<Warning>⚠️ 以下说明针对 Ubuntu 特有的问题，其他 Linux 发行版一般不会遇到此类问题。</Warning>
 
 <Warning>
   ⚠️ 这些说明仅适用于 Ubuntu。在其他 Linux 发行版上通常不会遇到相同的问题。
@@ -355,13 +372,7 @@ sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-11 100
 sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-11 100
 ```
 
-### libarchive
-
-macOS 上编译 `libarchive` 出错时，运行：
-
-```bash
-brew install pkg-config
-```
+<a id="macos-library-not-found-for-lsystem" />
 
 ### macOS 编译时出现 `library not found for -lSystem`
 
@@ -370,6 +381,18 @@ brew install pkg-config
 ```bash
 xcode-select --install
 ```
+
+<a id="macos-release-builds-download-an-sdk" />
+
+### macOS 正式版构建会下载 SDK
+
+正式版构建会链接 WebKit 的 LLVM 位码，其中记录了 WebKit 编译所用的 macOS SDK。如果本地 SDK 版本更新，链接器会在不同版本相遇的地方发出警告，因此构建会从 Apple 下载一次原版本（约 60 MB，需 `xz`）。要使用自己的 SDK：
+
+```bash
+export MACOS_SDK_PATH=$(xcrun --show-sdk-path)
+```
+
+<a id="cannot-find-libatomic-a" />
 
 ### 找不到 `libatomic.a`
 
@@ -381,15 +404,21 @@ bun run build --static-libatomic=off
 
 但这样构建的 Bun 可能无法在其他系统运行。
 
+<a id="using-bun-debug" />
+
 ## 使用 bun-debug
 
 - 禁用日志：`BUN_DEBUG_QUIET_LOGS=1 bun-debug ...`（禁用所有调试日志）
 - 为特定作用域启用日志：`BUN_DEBUG_EventLoop=1 bun-debug ...`（启用 `scoped_log!(EventLoop, ...)` 输出）
 - Bun 会转译运行的每个文件。要在调试构建中查看实际执行的源代码，请在 `/tmp/bun-debug-src/...path/to/file` 中查找。例如，`/home/bun/index.ts` 的转译版本位于 `/tmp/bun-debug-src/home/bun/index.ts`
 
+<a id="contributing-to-the-docs" />
+
 ## 贡献文档
 
 文档是 Bun 仓库 `docs/` 目录中的 MDX 文件。[bun.com/docs](https://bun.com/docs) 根据这些文件构建。
+
+<a id="voice" />
 
 ### 文风
 

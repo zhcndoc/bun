@@ -36,6 +36,8 @@ semver.satisfies("1.0.0", "1.0.0 - 1.0.1"); // true
 
 如果 `version` 无效，或者任一参数包含非 ASCII 字符，`satisfies` 会返回 `false`。Bun 会忽略无法解析的 `range` 部分。没有可解析部分的 `range` 等同于 `*`。
 
+主版本号、次版本号或修订版本号超过 2^64 − 1 时，该版本无效。如果 `range` 在首个通配符之前包含这样的数字，则没有版本能满足它。
+
 ## `Bun.semver.order(versionA: string, versionB: string): 0 | 1 | -1`
 
 当 `versionA` 和 `versionB` 相等时返回 `0`，当 `versionA` 大于 `versionB` 时返回 `1`，当 `versionA` 小于 `versionB` 时返回 `-1`。

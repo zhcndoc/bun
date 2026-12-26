@@ -11,11 +11,15 @@ description: 通过 Bun 的运行时 API 和打包器集成使用内置的 YAML 
 
 ---
 
+<a id="conformance" />
+
 ## 兼容性
 
 Bun 的 YAML 解析器使用 Rust 编写，通过了官方 YAML 测试套件，覆盖了绝大多数实际使用场景。
 
 ---
+
+<a id="runtime-api" />
 
 ## 运行时 API
 
@@ -45,6 +49,8 @@ console.log(data);
 // }
 ```
 
+<a id="multi-document-yaml" />
+
 #### 多文档 YAML
 
 解析由多个文档（用 `---` 分隔）构成的 YAML 时，`Bun.YAML.parse()` 返回一个数组：
@@ -67,6 +73,8 @@ console.log(docs);
 //   { name: "Document 3" }
 // ]
 ```
+
+<a id="supported-yaml-features" />
 
 #### 支持的 YAML 特性
 
@@ -109,6 +117,8 @@ summary: >
 const data = Bun.YAML.parse(yaml);
 ```
 
+<a id="error-handling" />
+
 #### 错误处理
 
 如果 YAML 无效，`Bun.YAML.parse()` 会抛出 `SyntaxError`：
@@ -116,14 +126,18 @@ const data = Bun.YAML.parse(yaml);
 ```ts
 try {
   Bun.YAML.parse("invalid: yaml: content:");
-} catch (error) {
-  console.error("解析 YAML 失败:", error.message);
+} catch (error: any) {
+  console.error("Failed to parse YAML:", error.message);
 }
 ```
 
 ---
 
+<a id="module-import" />
+
 ## 模块导入
+
+<a id="es-modules" />
 
 ### ES 模块
 
@@ -145,6 +159,8 @@ features:
   analytics: false
 ```
 
+<a id="default-import" />
+
 #### 默认导入
 
 ```ts app.ts icon="/icons/typescript.svg"
@@ -153,6 +169,8 @@ import config from "./config.yaml";
 console.log(config.database.host); // "localhost"
 console.log(config.redis.port); // 6379
 ```
+
+<a id="named-imports" />
 
 #### 命名导入
 
@@ -195,9 +213,13 @@ console.log(database.port); // 5432
 
 ---
 
+<a id="hot-reloading-with-yaml" />
+
 ## YAML 热重载
 
 当你使用 `bun --hot` 运行应用程序时，Bun 会检测 YAML 文件的更改，并在不关闭连接的情况下重新加载它们。
+
+<a id="configuration-hot-reloading" />
 
 ### 配置热重载示例
 
@@ -243,7 +265,11 @@ bun --hot server.ts
 
 ---
 
+<a id="configuration-management" />
+
 ## 配置管理
+
+<a id="environment-based-configuration" />
 
 ### 基于环境的配置
 
@@ -310,6 +336,8 @@ function interpolateEnvVars(obj: any): any {
 export default interpolateEnvVars(config);
 ```
 
+<a id="feature-flags-configuration" />
+
 ### 功能标志配置
 
 ```yaml features.yaml
@@ -365,6 +393,8 @@ if (isFeatureEnabled("newDashboard", user.email)) {
   renderLegacyDashboard();
 }
 ```
+
+<a id="database-configuration" />
 
 ### 数据库配置
 
@@ -430,6 +460,8 @@ if (parseConfig(migrations).autoRun === "true") {
 }
 ```
 
+<a id="bundler-integration" />
+
 ### 打包器集成
 
 当你打包导入 YAML 文件的应用程序时，Bun 会在构建时解析 YAML，并将其作为 JavaScript 模块包含在内：
@@ -444,16 +476,17 @@ bun build app.ts --outdir=dist
 - 更小的打包体积
 - 对未使用的配置进行摇树优化（命名导入）
 
+<a id="dynamic-imports" />
+
 ### 动态导入
 
 动态导入 YAML 文件，按需加载配置：
 
-```ts
-// 根据环境加载配置
+```ts Load configuration based on environment
 const env = process.env.NODE_ENV || "development";
 const { default: config } = await import(`./configs/${env}.yaml`);
 
-// 加载用户特定设置
+// Load user-specific settings
 async function loadUserSettings(userId: string) {
   try {
     const settings = await import(`./users/${userId}/settings.yaml`);

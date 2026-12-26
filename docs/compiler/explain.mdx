@@ -1,0 +1,429 @@
+---
+title: "查找让程序变慢的代码行"
+sidebarTitle: "慢速代码"
+description: "解读 bun compile --explain 以及处理每个条目的方式"
+---
+
+<Warning>提前编译是实验性功能。</Warning>
+
+`bun compile --explain` 按影响从高到低列出拖慢已编译代码的各行，并分别提供修复办法。修复第一项警告后重新运行，直到警告清除。修复前后程序行为一致。
+
+`bun check --aot --explain` 会打印同样的报告，无需构建。
+
+<a id="read-an-entry" />
+
+## 阅读单个条目
+
+```ts main.ts icon="/icons/typescript.svg"
+interface Item {
+  sku: string;
+  price: number;
+}
+
+const items: Item[] = [{ sku: "A-1", price: 2.5 }];
+const saved: any = JSON.parse('{ "sku": "B-2", "price": 10 }');
+items.push(saved);
+
+let total = 0;
+for (const item of items) total += item.price;
+console.log(total);
+```
+
+```bash terminal icon="terminal"
+bun compile ./main.ts --explain
+```
+
+```txt
+These lines make your compiled program slower, worst first. It works the same either way.
+
+7 | const saved: any = JSON.parse('{ "sku": "B-2", "price": 10 }');
+                            ^
+warn: The compiler can't tell what JSON.parse() returns
+   at main.ts:7:25
+
+11 | for (const item of items) total += item.price;
+                                        ^
+slow: This read needs an extra check on every iteration of a loop
+   at main.ts:11:36
+
+ fix: Copy what you need into an object of your own, like { id: Number(value.id) } or an instance of your class. For a list, push a copy of each item into a new array
+docs: https://bun.com/docs/compiler/explain#builtin-result
+
+
+50% of property accesses in your code run at full speed (1 of 2), not counting those that need no fix.
+1 warning: it slows down a loop. Fix it, then run this again.
+```
+
+| 行 | 含义 |
+| ------- | -------------------------------------------------------------------------- |
+| `warn:` | 该行拖慢循环，所示修复会移除慢速代码。请优先处理 |
+| `note:` | 是否值得修复取决于具体情况，见 `fix:` 行 |
+| `slow:` | 受影响最重的操作、附加工作及运行频率 |
+| `also:` | 同一修复也会加速的其他代码行 |
+| `fix:` | 修改方式 |
+| `docs:` | 此页提供[关于该条目的更多说明](#what-each-one-means)的章节 |
+
+条目从编译器无法继续推断值的那一行开始，可能与慢速代码相隔几行。此处值由 `JSON.parse` 返回，慢速代码是四行后读取 `item.price` 的位置。
+
+采用以下修复：
+
+```ts
+items.push(saved); // [!code --]
+items.push({ sku: String(saved.sku), price: Number(saved.price) }); // [!code ++]
+```
+
+报告末尾现在显示 `Nothing to fix`。读取 `saved` 的两项操作仍需查找，但各只运行一次。
+
+<a id="what-comes-first-and-whats-left-out" />
+
+## 排序和省略规则
+
+警告排在前面，其中修复后能加速循环内最多操作的警告优先。编译器不会运行代码，无法知道哪个循环最活跃。可通过[记录性能分析](/compiler/debugging#profiles)确认。
+
+报告最多显示 20 项，其中至多 5 项是只能由包作者修复的问题。以下代码无需修复，不会列出：
+
+- 只运行一次的代码，例如文件中位于循环外的顶层代码。
+- 对每个外部值仅访问一次的代码，因为复制该值的开销相当。
+- 总和更慢的操作一起运行的代码，例如 `await`、`console.log()` 或访问文件。
+- 调用 Bun 或 Node.js 的代码，例如 `request.json()`，以及 Bun 自有类的对象。
+- 开销很小的检查。
+
+`Not shown:` 行统计报告省略的条目。
+
+每行代码通常对应一个条目，因为一处修改往往就能修复整行。若其他代码行也可使用同样的改法，条目会在 `It may take the same fix at` 后列出。`eval()` 或 `new Function()` 内代码的条目指向相应调用。
+
+## JSON
+
+`--explain=json` 每行输出一个 JSON 对象，列出所有条目。首行提供总数。
+
+| 成员 | 内容 |
+| ------------------------ | ------------------------------------------------------------------- |
+| `level` | `"warn"` 或 `"note"`，与文本输出一致 |
+| `runs` | 慢速代码的运行频率：`"in-loop"`、`"per-call"` 或 `"once"` |
+| `file`、`line`、`column` | 需修改的位置 |
+| `message`、`fix`、`url` | 条目的首行，以及 `fix:` 和 `docs:` 行 |
+| `uses` | 若条目本身位于另一处，这里列出速度降低的位置 |
+| `similar` | 可能需要相同修复的其他位置 |
+| `reason`、`why` | 编译器未能确定的信息及其原因 |
+| `withOtherCauses` | 同时还需另一项修复的操作数 |
+
+<a id="what-is-counted" />
+
+## 统计范围
+
+报告末尾给出全速运行的属性访问占比。占比计算会略过[无需修复](#what-comes-first-and-whats-left-out)的较慢访问，因此无待处理项时为 100%。`node_modules` 中的代码单独统计。工作区包计入自己的代码。
+
+```txt
+3.1% of property accesses in packages run at full speed (210 of 6,774), not counting those that need no fix.
+92.4% of property accesses in your code run at full speed (1,204 of 1,303), not counting those that need no fix.
+```
+
+| 文本字段值 | JSON 字段值 | 编译后的代码 |
+| ---------------------- | -------- | --------------------------------------------------------------- |
+| `full speed` | `free` | 从固定偏移量读取或写入一次 |
+| `needs an extra check` | `tested` | 每次先检查，例如检查对象形状，再读取或写入 |
+| `does a slow lookup` | `byName` | 运行时查找 |
+
+属性访问包含读、写、`in` 检查和 `delete`。数组元素的读取和写入也计入，`Map` 操作则不计入。
+
+如果编译器能通过类型或从创建位置开始追踪对象，确定其在当前执行点可能具有的全部形状，该访问便能全速运行。这也适用于 `any` 和 `.js` 文件。如果循环前的一次检查可涵盖循环内的访问，这些访问仍算全速运行。
+
+应优先清除警告。每个访问不论运行多少次都只计一次，提示项也会降低占比。Bun 在优化后统计，所以修改附近代码可能改变总数。`--explain=json` 首行包含完整合计，`needNoFix` 说明计算占比时跳过了多少次访问。
+
+<a id="other-reports" />
+
+## 其他报告
+
+| 标志 | 列出内容 |
+| ----------------------- | ----------------------------------------------------------- |
+| `--explain=json` | 每行一个 JSON 对象，包含单个条目 |
+| `--explain=guards` | [可能在运行时失败的类型守卫](/compiler/debugging) |
+| `--explain=guards-json` | 相同的守卫，每行以一个 JSON 对象输出 |
+| `--explain=trim` | [`--trim` 保留的项目及原因](/compiler/size) |
+
+`--explain` 可以多次传入。在 `Bun.build` 中，`compile: { explain: ["guards"] }` 会将输出附到 `result.logs`。条目消息以 `warn:` 或 `note:` 开头。
+
+<a id="what-each-one-means" />
+
+## 各类报告条目的含义
+
+条目的 `docs:` 行会链接到以下某一节。
+
+### builtin-result
+
+`JSON.parse` 等内置函数返回的对象对编译器是不透明的，不受你声明的类型影响。读取其中的字段需要运行时查找。如果将它与自定义对象混用，对后者的读取也要检查。
+
+将所需字段复制到你自己的对象。如果程序将该对象与自定义类混用，请复制到该类实例。若还需要验证数据，可先视作 `unknown` 再逐一检查字段。
+
+```ts
+function readItem(value: unknown): Item {
+  if (typeof value !== "object" || value === null) throw new Error("item: not an object");
+  const { sku, price } = value as Record<string, unknown>;
+  if (typeof sku !== "string") throw new Error("item: sku must be a string");
+  if (typeof price !== "number") throw new Error("item: price must be a number");
+  return { sku, price };
+}
+
+items.push(saved); // [!code --]
+items.push(readItem(saved)); // [!code ++]
+```
+
+对列表中的数据，可将各项的副本追加到新数组。编译器不知道解析结果为数组，也就无法确定该值调用 `map` 后返回什么。
+
+```ts
+const parsed: any[] = JSON.parse(text);
+const rows = parsed.map(row => ({ size: Number(row.size) })); // [!code --]
+const rows: { size: number }[] = []; // [!code ++]
+for (const row of parsed) rows.push({ size: Number(row.size) }); // [!code ++]
+```
+
+如果代码只读取各值一次，创建副本不会加速，因此报告跳过这种情况。副本也可能过时，例如循环期间字段会变化的子进程对象，应保留对原对象的读取。
+
+值与自己的对象混用，或循环多次从同一列表读取 `row.size` 等字段时，该条目为警告。其他情况只是提示，因为代码可能已经足够快。
+
+如果较慢的行是使用 `+` 或 `<` 等运算符，可在取得值的地方统一转换一次。
+
+```ts
+const prefix = JSON.parse(text); // [!code --]
+const prefix = String(JSON.parse(text)); // [!code ++]
+for (const name of names) labels.push(prefix + name);
+```
+
+### call-result
+
+编译器无法确定函数的返回值，例如从数据库读取的行，或运行时加载的代码返回的值。自己的函数返回类型未知的值时也会出现此条目。修复方式与 [`builtin-result`](#builtin-result) 相同。
+
+### data-file
+
+值来自导入的 JSON、TOML 或 YAML 文件，编译器不会跟踪其中的列表。修复方式与 [`builtin-result`](#builtin-result) 相同。
+
+```ts
+import config from "./config.json";
+const rows = config.rows; // [!code --]
+const rows: { price: number }[] = []; // [!code ++]
+for (const row of config.rows) rows.push({ price: Number(row.price) }); // [!code ++]
+```
+
+### property-read
+
+值来自外部对象的属性，例如 `process.env` 或 `process.argv`。若值不会改变，请在取得值时读取并转换一次。对列表，请逐项转换并追加到新数组。
+
+```ts
+for (let i = 0; i < 10; i++) total += Number(process.env.STEP); // [!code --]
+const step = Number(process.env.STEP); // [!code ++]
+for (let i = 0; i < 10; i++) total += step; // [!code ++]
+```
+
+`object[name]` 这样的读取可能返回任意属性。使用 `Map` 可能更快，参见 [`computed-name`](#computed-name)。
+
+### builtin-property
+
+该对象属于 Bun、Node.js 或 JavaScript 本身，例如 `Request`。读取其属性始终需要查找。若每次迭代读取的值相同，可把读取移到循环前，否则可保留原样。
+
+### unknown-object
+
+编译器不知道对象的形状，也无法指出在哪一行失去了对它的跟踪。可追溯该值进入代码的位置。
+
+| 对象 | 处理方式 |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| 来自 `JSON.parse`、`response.json()`、`eval` 或运行时加载的模块 | [将所需字段复制](#builtin-result)到自己的对象 |
+| 来自 `Array.from(list, convert)` | 用 `push()` 填充新数组 |
+| 来自按索引填充的数组，例如 `list[i] = value` | 用 `push()` 填充数组 |
+| 在一些地方是类实例，在另一些地方是对象字面量 | 统一通过类构造实例 |
+| 来自 Bun 或 Node.js，例如 `process.env` 或 `fs.statSync()` | 在循环外读取需要的字段 |
+| 把数组、字符串或函数用作 `{ length: number }` 这样的对象类型 | 改为传入对象字面量或类实例 |
+
+### unknown-callee
+
+编译器无法确定调用哪个函数，只能间接调用。如果在另一个文件中，使用静态 `import` 导入并按函数名直接调用。调用 Bun 或 Node.js 的函数无需修复，只在 `--explain=json` 中列出。
+
+### dynamic-import
+
+模块来自编译器无法跟踪的 `import()` 或 `require()`，因此无法确定它有哪些导出。若已知路径，请使用静态 `import`。
+
+### lost-track
+
+编译器不知道 `+`、`<` 或 `===` 所操作的值的类型。可用 `typeof` 检查类型，或在取得值时转换一次。对 `Date`，使用 `getTime()`。这一项总是提示，因为 32 位整数已经很快，而转换也需要时间。
+
+### outside-caller
+
+你将函数传给编译器看不到的代码，使该代码可用任意值调用函数。可在函数开头读取所需参数并转换一次。
+
+```ts
+function keep(key: string, held: any) {
+  nodes.push(held); // [!code --]
+  nodes.push(new Leaf(Number(held.size))); // [!code ++]
+  return held;
+}
+JSON.stringify(data, keep);
+```
+
+如果函数传给了 `bind()`，见 [`bound-function`](#bound-function)。
+
+### bound-function
+
+编译器无法通过 `bind()` 跟踪函数或对象。可改用箭头函数。
+
+```ts
+const api = { add: counter.add.bind(counter) }; // [!code --]
+const api = { add: (value: number) => counter.add(value) }; // [!code ++]
+```
+
+### exposed-object
+
+将对象传给编译器看不到的代码后，对方可以在字段中存储任意值，从而每次访问该类型的对象都要检查。可以只传递需要的值。展开对象并无帮助。
+
+```ts
+handler(account); // [!code --]
+handler({ ...account }); // [!code --]
+handler({ balance: account.balance }); // [!code ++]
+```
+
+`console.log()`、`structuredClone()`、`throw`，以及将对象存入外部对象，也会让它暴露给其他代码。如果报告无法找到对应行，就只给出提示。请查找接收此类对象的调用。
+
+将解析数据断言成自己的任一类型也会产生相同效果。可先视为 `unknown` 或 `any`，再复制到自己的对象。
+
+```ts
+const parsed = (await response.json()) as User[]; // [!code --]
+const parsed = (await response.json()) as any[]; // [!code ++]
+const users: User[] = [];
+for (const user of parsed) users.push({ id: Number(user.id), name: String(user.name) });
+```
+
+直接调用 `eval` 可访问作用域内的所有对象。请在循环之前读取需要的字段。
+
+### exposed-variable
+
+编译器看不到的代码（例如传给 `eval` 的字符串）可能给变量赋值。可将其声明为 `const`。
+
+### commonjs-exports
+
+编译器看不到的代码可以访问 CommonJS 文件的 `module` 对象，所以 `module.exports` 可能变成任意值。可以将文件改为 ES 模块。
+
+```js
+module.exports = { step }; // [!code --]
+export { step }; // [!code ++]
+```
+
+### caught-exception
+
+`catch` 可收到任意值。相比 `throw`，读取捕获值的开销不大。若与自己的对象混用，则每次读取自有对象都要增加检查，因此应将二者分开使用。
+
+```ts
+try {
+  items.push(load());
+} catch (error: any) {
+  items.push(error); // [!code --]
+  errors.push(error); // [!code ++]
+}
+```
+
+### other-value
+
+存放对象的变量、字段或数组也可能收到数字、字符串或布尔值。请用 `null` 表示空值。
+
+```ts
+class Item {
+  next: Item | number = 0; // [!code --]
+  next: Item | null = null; // [!code ++]
+}
+```
+
+### other-builtin
+
+存放自有对象的变量、字段或数组也可能收到数组或 `Map` 等内置值。请为内置值使用单独的变量或字段，避免给它添加字段。
+
+### other-function
+
+存放自有对象的变量、字段或数组也可能收到函数。请给函数单独使用变量或字段。
+
+### array-argument
+
+`new Array(3)` 有三个空槽，`new Array("3")` 有一个元素。如果实参可能不是数字，它就可能成为元素。可显式转换，如 `new Array(Number(length))`。
+
+### many-shapes
+
+到达同一位置的对象有太多形状，编译器无法逐一分辨。请统一使用一个类或分开处理不同对象。
+
+### many-functions
+
+这里可能调用不止一个函数，例如从回调列表调用。间接调用的开销不大。如果热点循环只有固定的一组函数，可在 `switch` 中按名称分别调用。
+
+### changed-shape
+
+`delete`、`Object.assign`、`Object.defineProperty` 以及使用计算键存储值，都可能改变对象形状。编译器无法确定哪个对象发生了变化，所以对该类型的每次访问都需要检查。可预先声明所有属性，再逐个赋值。
+
+```ts
+delete session.token; // [!code --]
+session.token = undefined; // [!code ++]
+```
+
+对象字面量中的 getter 或 setter 也会产生相同影响。可改用类，让访问器以全速运行，也可改为普通属性。
+
+如果某个包会改变对象，请只传递所需值，参见 [`exposed-object`](#exposed-object)。
+
+### missing-field
+
+只有该类型的部分对象有此字段。请在构造函数的各条路径或每个对象字面量中都设置该字段。
+
+```js
+class Job {
+  constructor(id) {
+    if (id % 2) this.result = id; // [!code --]
+    this.result = id % 2 ? id : 0; // [!code ++]
+  }
+}
+```
+
+### computed-name
+
+属性名到运行时才知道，所以每次访问都要查找。`Map` 同样会查找键，但可能更快，尤其在键较多时。
+
+```ts
+counts[word] = (counts[word] ?? 0) + 1; // [!code --]
+counts.set(word, (counts.get(word) ?? 0) + 1); // [!code ++]
+```
+
+`handlers[name]()`、`cache[key] = object` 和 `delete cache[key]` 也同样需要查找。
+
+### inheritance
+
+类继承自 `Array`、`Error` 或 `EventEmitter` 等内置类，或编译器无法看到的类，因此字段没有固定位置。可改用字段存放该类的对象。如果是错误类，可以保持原样。
+
+```ts
+class Stack extends Array<number> {} // [!code --]
+class Stack {
+  items: number[] = [];
+} // [!code ++]
+```
+
+### decorator
+
+装饰器可取得并替换类或其成员，所以编译器无法信任源码中声明的字段和方法。可将循环用到的内容移到未使用装饰器的类，并在需要带装饰器的对象时把值复制进去。
+
+```ts
+@entity // [!code --]
+class Point {
+  x = 0;
+}
+```
+
+### checked-element
+
+索引可能超出数组末尾，或数组中可能有空槽。此检查开销较小。可用 `push()` 填充数组，并通过 `for...of` 或从 0 到长度范围内遍历。
+
+### checked-result
+
+`pop()` 或 `find()` 等内置函数通常返回预期结果，但编译器无法证明这一点。检查开销较小。改用循环、索引或直接赋值可省去它。
+
+### checked-keys
+
+展开会复制所有属性；对象可能含有超出类型声明的属性。检查开销较小。若要省去，可以明确列出属性：`{ x: point.x, y: point.y }`。
+
+### static-field
+
+创建类时会向类添加静态字段。位于文件顶层的类仅创建一次。循环内部的类每次迭代都会创建，可将类移出循环。
+
+### unknown
+
+编译器没有记录原因，属于 Bun 的缺陷。请附上该条目[提交问题](https://github.com/oven-sh/bun/issues)。

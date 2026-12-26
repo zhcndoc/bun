@@ -42,7 +42,7 @@ Bun 采用“默认安全”策略：它只会为允许列表中的包运行生�
 }
 ```
 
-将包添加到 `trustedDependencies` 后，安装或重新安装该包。Bun 会读取此字段并运行其生命周期脚本。
+将软件包加入 `trustedDependencies` 后，运行 `bun install`。Bun 会读取该字段，运行其生命周期脚本，并将名称记录在锁文件中。`bun install --frozen-lockfile` 和 `bun ci` 仅为此次安装的软件包运行这些脚本，不会为已经位于 `node_modules` 内的包执行。通过另一个名称安装的依赖（`"alias": "npm:node-sass@^6.0.1"`），应列出实际软件包名称。
 
 默认情况下，系统允许一个精选的、包含生命周期脚本的常用 npm 包列表。请参阅[完整列表](https://github.com/oven-sh/bun/blob/main/src/install/default-trusted-dependencies.txt)。
 
@@ -50,17 +50,21 @@ Bun 采用“默认安全”策略：它只会为允许列表中的包运行生�
   默认信任的依赖列表仅适用于从 npm 安装的包。对于来自其他来源的包（例如 `file:`、`link:`、`git:` 或 `github:` 依赖），即使包名匹配默认列表中的条目，也必须显式将其添加到 `trustedDependencies` 中才能运行它们的生命周期脚本。这样可以防止恶意包通过本地文件路径或 git 仓库伪装成受信任包。
 </Note>
 
+<a id="behavior-of-the-trusteddependencies-field" />
+
 ### `trustedDependencies` 字段的行为
 
 在 `package.json` 中定义 `trustedDependencies` 会**替换**默认列表，而不是在其基础上扩展。每个项目只会应用以下三种模式中的一种：
 
 | `package.json`                        | 允许运行生命周期脚本的包                              |
-| ------------------------------------- | ----------------------------------------------------- |
+| ------------------------------------- | ---------------------------------------------------------- |
 | 省略 `trustedDependencies`            | Bun 内置列表中的包（仅限 npm 来源）。                 |
 | `trustedDependencies: ["pkg-a", ...]` | **仅**列出的包。默认列表会被忽略。                    |
 | `trustedDependencies: []`             | **没有**任何包，包括默认列表中的包。                 |
 
-如果你想完全退出默认允许列表，又不想在每次安装时都传入 `--ignore-scripts`，请设置 `trustedDependencies: []`。如果你使用显式列表定义了 `trustedDependencies`，请将默认列表中仍需要运行其生命周期脚本的包（例如 `sharp` 或 `esbuild`）加入其中。Bun 将不再默认信任这些包。
+如果你想完全退出默认允许列表，又不想在每次安装时都传入 `--ignore-scripts`，请设置 `trustedDependencies: []`。如果你使用显式列表定义了 `trustedDependencies`，请将[默认列表](https://github.com/oven-sh/bun/blob/main/src/install/default-trusted-dependencies.txt)中仍需要运行其生命周期脚本的包（例如 `sharp` 或 `esbuild`）加入其中。Bun 将不再默认信任这些包。
+
+即使列表为空，锁文件也会记录它。在缺少声明列表的工作区的检出中（例如在 Docker 构建层里），`bun install --frozen-lockfile` 仍忽略默认列表，只有锁文件列出的软件包可以运行脚本。
 
 ---
 
@@ -84,3 +88,27 @@ ignoreScripts = true
 ```ini .npmrc icon="npm"
 ignore-scripts=true
 ```
+
+也可使用 npm 的环境变量，例如在 CI 作业中：
+
+```bash terminal icon="terminal"
+NPM_CONFIG_IGNORE_SCRIPTS=true bun install
+```
+
+Bun 按 `.npmrc` 中 `ignore-scripts=<value>` 的方式读取值，并忽略空值。该变量只能关闭脚本，设为 `false` 或 `0` 不会覆盖配置文件中的禁用设置。Bun 不会从 `.env` 文件读取该变量。
+
+---
+
+<a id="environment-variables" />
+
+## 环境变量
+
+Bun 与 npm 一样，为每个生命周期脚本设置以下变量：
+
+| 变量 | 值 |
+| ------------------------------------------------------------- | ------------------------------------------------------- |
+| `npm_lifecycle_event` | 脚本名称，例如 `postinstall` |
+| `npm_lifecycle_script` | 脚本的命令 |
+| `npm_package_json`、`npm_package_name`、`npm_package_version` | 来自脚本所属软件包的 `package.json` |
+| `npm_package_config_<key>` | 该 `package.json` 的 `config` 中的字符串 |
+| `npm_config_local_prefix`、`INIT_CWD` | 项目目录，以及运行 `bun install` 的位置 |

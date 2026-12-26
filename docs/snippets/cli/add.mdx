@@ -30,6 +30,10 @@ bun add <package> <@version>
   添加依赖到 <code>peerDependencies</code>
 </ParamField>
 
+<ParamField path="--save-prod" type="boolean">
+  将依赖项加入 <code>dependencies</code>，即使其他分组已列出该依赖项
+</ParamField>
+
 <ParamField path="--exact" type="boolean">
   添加精确版本，而非 <code>^</code> 范围。别名：<code>-E</code>
 </ParamField>
@@ -80,7 +84,7 @@ bun add <package> <@version>
 ### 安装控制
 
 <ParamField path="--dry-run" type="boolean">
-  解析软件包，但不安装它们、不更新 <code>package.json</code>，也不保存锁文件（项目自身的生命周期脚本仍会运行）
+  只解析包，跳过安装、更新现有 <code>package.json</code>、保存锁文件和运行项目的生命周期脚本
 </ParamField>
 
 <ParamField path="--force" type="boolean">
@@ -109,11 +113,23 @@ bun add <package> <@version>
   与 <code>--ca</code> 相同，但通过证书文件路径提供
 </ParamField>
 
+<ParamField path="--use-system-ca" type="boolean">
+  使用系统的受信任证书颁发机构
+</ParamField>
+
+<ParamField path="--use-openssl-ca" type="boolean">
+  使用 OpenSSL 的默认 CA 存储
+</ParamField>
+
+<ParamField path="--use-bundled-ca" type="boolean">
+  使用捆绑的 CA 存储
+</ParamField>
+
 <ParamField path="--registry" type="string">
   默认使用指定注册表，覆盖 <code>.npmrc</code>、<code>bunfig.toml</code> 和环境变量
 </ParamField>
 
-<ParamField path="--network-concurrency" type="number" default="48">
+<ParamField path="--network-concurrency" type="number" default="64">
   最大并发网络请求数
 </ParamField>
 
@@ -163,6 +179,14 @@ bun add <package> <@version>
 
 <ParamField path="--cwd" type="string">
   设置当前工作目录
+</ParamField>
+
+<ParamField path="--env-file" type="string">
+  从指定文件加载环境变量
+</ParamField>
+
+<ParamField path="--no-env-file" type="boolean">
+  禁用 .env 文件的自动加载
 </ParamField>
 
 ### 帮助

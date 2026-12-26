@@ -1,0 +1,101 @@
+# 命令行用法
+
+```bash
+bun lint [flags] [files, directories, or globs]
+```
+
+### 规则
+
+<ParamField path="--rule" type="string">
+  为本次运行设置规则，例如 <code>--rule 'eqeqeq: [error, smart]'</code>。可以通过{" "} <code>--rule 'unicorn/*: off'</code> 关闭一个插件
+</ParamField>
+
+<ParamField path="--type-aware" type="boolean">
+  同时执行需要类型信息的规则
+</ParamField>
+
+<ParamField path="--rules" type="boolean">
+  列出所有内置规则。添加 <code>-f json</code> 以获取机器可读的输出
+</ParamField>
+
+<ParamField path="--explain" type="string">
+  输出对应规则的文档
+</ParamField>
+
+<ParamField path="--init" type="boolean">
+  在 <code>bunfig.toml</code> 中添加 <code>[lint]</code> 节
+</ParamField>
+
+### 修复
+
+<ParamField path="--fix" type="boolean">
+  应用修复并写入文件
+</ParamField>
+
+<ParamField path="--fix-suggestions" type="boolean">
+  同时应用建议，可能改变代码行为
+</ParamField>
+
+<ParamField path="--fix-dry-run" type="boolean">
+  计算修复而无须写入文件。<code>json</code> 格式的输出包含修复后的代码
+</ParamField>
+
+### 文件
+
+<ParamField path="--staged" type="boolean">
+  只检查 Git 中已暂存的文件
+</ParamField>
+
+<ParamField path="--changed" type="string">
+  只检查相对于指定 Git 引用有变化的文件。默认使用默认分支
+</ParamField>
+
+<ParamField path="--ignore-pattern" type="string">
+  跳过匹配此 glob 的文件。可多次指定
+</ParamField>
+
+<ParamField path="--no-ignore" type="boolean">
+  同时检查被忽略的文件
+</ParamField>
+
+### 输出
+
+<ParamField path="-f, --format" type="string" default="pretty">
+  <code>pretty</code>、<code>stylish</code>、<code>json</code>、<code>unix</code>、<code>github</code>、{" "} <code>junit</code>、<code>checkstyle</code>、<code>gitlab</code>、<code>sarif</code> 或 <code>agent</code>
+</ParamField>
+
+<ParamField path="-o, --output-file" type="string">
+  将报告写入文件
+</ParamField>
+
+<ParamField path="--quiet" type="boolean">
+  仅报告错误
+</ParamField>
+
+<ParamField path="--verbose" type="boolean">
+  显示所有提示，即使此次运行通过
+</ParamField>
+
+<ParamField path="--max-warnings" type="number">
+  如果警告数量超过指定值，则以状态码 1 退出
+</ParamField>
+
+<ParamField path="--all" type="boolean">
+  显示所有问题。默认将超过 50 个相同的问题合并显示
+</ParamField>
+
+### 工具
+
+<ParamField path="--doctor" type="boolean">
+  显示 ESLint 或 oxlint 配置中的哪些规则可以原生运行，以及哪些包可以移除
+</ParamField>
+
+<ParamField path="--print-config" type="string">
+  输出解析得到的文件配置
+</ParamField>
+
+<ParamField path="--no-script" type="boolean">
+  即使项目有 <code>lint</code> 脚本，也运行检查工具
+</ParamField>
+
+`bun lint` 也接受 ESLint 和 oxlint 的标志。通过 `bun lint --help --all` 可查看这些标志。

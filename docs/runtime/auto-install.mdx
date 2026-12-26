@@ -3,7 +3,7 @@ title: "自动安装"
 description: "Bun 的自动包安装功能，用于独立脚本执行"
 ---
 
-如果 Bun 在工作目录或其上级目录中找不到 `node_modules` 目录，它会放弃 Node.js 风格的模块解析，转而使用 **Bun 模块解析算法**。
+如果 Bun 在导入文件所在的目录及其上层都找不到 `node_modules`，则从 Node.js 风格的模块解析切换为 **Bun 模块解析算法**。
 
 在 Bun 风格的模块解析中，Bun 会在执行期间将每个导入的包自动安装到[全局模块缓存](/pm/global-cache)中。 [`bun install`](/pm/cli/install) 使用相同的缓存。
 
@@ -15,17 +15,46 @@ foo();
 
 首次运行此脚本时，Bun 会自动安装 `"foo"` 并将其缓存。之后的运行会使用缓存的版本。
 
+如果在全局 `.bunfig.toml` 或[项目](/runtime/bunfig#install-security-scanner)的 `bunfig.toml` 中配置了[安全扫描器](#project-root)，自动安装会关闭。如果 Bun 无法解析其中任一文件，或无法读取或解析用于定位项目的 `package.json`，同样会关闭。`-i` 和 `--install` 无法重新启用。导入会失败，并要求运行 `bun install`。
+
 ---
+
+<a id="project-root" />
+
+## 项目根目录
+
+自动安装从导入文件所属的项目读取该项目的锁文件及设置：
+
+1. 当前文件所在目录或其上级目录中，距离最近且具有包含 `name`、`workspaces` 或依赖的 `package.json` 的目录。如果 `package.json` 不含上述内容，例如 `{ "type": "commonjs" }`，它属于其上层的项目。
+2. 如果该目录是工作区的成员，则为工作区根目录。
+3. 如果所有 `package.json` 都没有 `name`、`workspaces` 或依赖，则为拥有该文件的最高层目录。
+4. 如果没有 `package.json`，则为文件所在目录。
+
+`node_modules` 中的文件属于其 `node_modules` 所在的项目。Bun 只读取项目根目录的锁文件。它还会读取从项目根目录到导入文件的每个目录中，以及启动 `bun` 的目录中的 `.npmrc` 和 `bunfig.toml` 的 `[install]` 设置。
+
+第一个需要自动安装的导入决定本次进程余下时间使用的项目。
+
+---
+
+<a id="version-resolution" />
 
 ## 版本解析
 
 Bun 按照以下方式确定要安装的版本：
 
-1. 检查项目根目录中是否存在 `bun.lock` 文件。如果存在，则使用锁文件中指定的版本。
-2. 否则，向上遍历目录查找包含 `"foo"` 作为依赖项的 `package.json` 文件。如果找到，则使用指定的语义版本或版本范围。
-3. 否则，使用 `latest`。
+1. 沿目录树向上查找在 `dependencies`、`devDependencies`、`optionalDependencies` 或 `peerDependencies` 中列出 `"foo"` 的 `package.json`。如果找到，就使用指定的 semver 版本或范围。
+2. 否则使用 `latest`。
+3. 在[项目根目录](#project-root)查找 `bun.lock` 文件。如果锁文件有符合范围的 `"foo"` 版本，则使用它。
+
+来自锁文件的软件包的依赖也会按锁文件中的版本加载。
+
+`workspace:`、`file:` 或 `link:` 依赖从磁盘上的对应目录加载，匹配版本范围的工作区软件包同样直接加载。不会复制文件。压缩包（`file:` 路径或 URL）会解压到缓存。
+
+如果没有锁文件，Bun 从项目根目录的 `package.json` 读取 `overrides`、`resolutions`、`catalog`、`catalogs` 和 `workspaces`。自动安装的软件包的同级依赖，会采用此 `package.json` 中列出的版本（如果有）。
 
 ---
+
+<a id="cache-behavior" />
 
 ## 缓存行为
 
@@ -33,13 +62,47 @@ Bun 按照以下方式确定要安装的版本：
 
 1. 检查模块缓存中是否存在兼容版本。如果存在，则使用该版本。
 2. 解析 `latest` 时，检查 `package@latest` 是否在过去 _24 小时_ 内下载并缓存过。如果是，则使用该版本。
-3. 否则，从 `npm` 注册表下载并安装适当的版本。
+3. 否则从注册表下载并安装相应版本。
+
+使用 `bun --prefer-offline`（或 [`install.prefer = "offline"`](/runtime/bunfig#install-prefer)）时，Bun 根据已缓存的注册表元数据解析版本及标签，不受缓存年龄影响，只有缓存中不存在的软件包才会向注册表查询。
+
+- 第一次导入未缓存的软件包时，线程会阻塞直到下载完成。
+- 注册表约 30 秒未发送任何内容时，导入会失败。`BUN_CONFIG_HTTP_IDLE_TIMEOUT` 可以调整上限。
+- 对于注册表返回不存在（404）的软件包，Bun 会在 5 分钟内不再请求。如果响应的 `Cache-Control` 指定更短期限，则采用该期限。对于其他失败，比如 500 或连接中断，会重试几次（501 除外），并且后续事件循环中的导入还会再次尝试。
+- 如果 Bun 无法写入缓存，例如遇到只读文件系统，已缓存的软件包仍可加载。需要下载的导入会失败，并用提示说明原因。
 
 ---
+
+<a id="registries" />
+
+## 注册表
+
+除非另有配置，Bun 从 npm 注册表（`https://registry.npmjs.org/`）下载软件包。自动安装会从 [`bunfig.toml`](/runtime/bunfig#install-registry) 和 [`.npmrc`](/pm/npmrc) 读取默认注册表、各作用域的注册表及其凭据。
+
+```ini .npmrc icon="npm"
+@myorg:registry=https://npm.myorg.com/
+//npm.myorg.com/:_authToken=${NPM_TOKEN}
+```
+
+Bun 先读取用户的 `.npmrc`，再读取启动 `bun` 的目录中的 `.npmrc`，接着读取从[项目根目录](#project-root)到导入文件之间的每个 `.npmrc`。如果从其中某个文件夹启动 `bun`，则该文件夹的 `.npmrc` 会沿用原本在目录列表中的顺序，无需提到第二位。
+
+然后，Bun 按相同顺序读取这些目录内各 `bunfig.toml` 的 `[install]` 区段。距离导入文件最近的配置优先。`install.auto` 和 `install.prefer` 仅在启动 `bun` 的文件夹中生效。
+
+在这些文件中，`${NAME}` 来自脚本环境，包括它的 `.env` 文件。`bun install` 可能采用不同配置，例如安装时读取 `.env.production`，而脚本读取 `.env.development`。
+
+---
+
+<a id="installation" />
 
 ## 安装
 
 Bun 会将包安装并缓存到 `<cache>/<pkg>@<version>`，因此可以同时缓存同一个包的多个版本。它还会在 `<cache>/<pkg>/<version>` 下创建一个符号链接，以加快查找包的所有缓存版本的速度。
+
+如果软件包的压缩包自带 `node_modules` 文件夹（`bundledDependencies`），会直接从该文件夹加载其中的软件包，其他依赖则从缓存加载。
+
+---
+
+<a id="version-specifiers" />
 
 ## 版本说明符
 
@@ -53,6 +116,8 @@ import { z } from "zod@^3.20.0"; // 语义版本范围
 
 ---
 
+<a id="benefits" />
+
 ## 优势
 
 - **空间效率** — 每个依赖版本在磁盘上仅存在一份。与每个项目重复安装相比，这样可以节省空间和时间。
@@ -62,12 +127,19 @@ import { z } from "zod@^3.20.0"; // 语义版本范围
 
 ---
 
+<a id="limitations" />
+
 ## 限制
 
 - 无 IntelliSense。IDE 中的 TypeScript 自动补全依赖于 `node_modules` 内的类型声明文件。我们正在研究解决方案。
 - 不支持 [patch-package](https://github.com/ds300/patch-package)
+- 自动安装不支持 Git 依赖。如果依赖 Git URL，请运行 `bun install`。
+- `overrides` 或 `resolutions` 条目仅在指定版本、范围、发行标签、`npm:` 别名或 `catalog:` 时生效。指向文件夹（`file:`、`link:`）、压缩包或 Git 仓库的条目不会生效。对于这些依赖，请运行 `bun install`。
+- 每个进程只使用一个项目。即使进程从其他项目导入文件，也不会采用那个项目的注册表、`overrides`、`resolutions` 或目录配置。
 
 ---
+
+<a id="faq" />
 
 ## 常见问题解答
 

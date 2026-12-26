@@ -12,18 +12,18 @@ bun init my-app
 ```
 
 ```txt
-? 选择一个项目模板 - 按回车键确认。
-❯ 空白
+? Select a project template - Press return to submit.
+❯ Blank
   React
-  库
+  Library
 
-✓ 选择的项目模板：空白
+✓ Select a project template: Blank
 
  + .gitignore
  + CLAUDE.md
  + .cursor/rules/use-bun-instead-of-node-vite-npm-pnpm.mdc -> CLAUDE.md
  + index.ts
- + tsconfig.json（用于编辑器自动补全）
+ + tsconfig.json (for bun check and editor autocomplete)
  + README.md
 ```
 
@@ -39,7 +39,7 @@ bun init my-app
 
 它会创建：
 
-- 一个 `package.json` 文件，其名称默认为当前目录名
+- 一个 `package.json` 文件，名称默认采用当前目录名，并包含一个运行 [`bun check`](/runtime/check) 的 `typecheck` 脚本
 - 一个 `tsconfig.json` 或 `jsconfig.json` 文件，具体取决于入口文件是否为 TypeScript 文件
 - 一个入口文件，默认为 `index.ts`，除非存在 `index.{tsx, jsx, js, mts, mjs}` 中的任意一个文件，或者 `package.json` 指定了 `module` 或 `main` 字段
 - 一个 `README.md` 文件
@@ -51,7 +51,7 @@ AI Agent 规则（可通过设置环境变量 `$BUN_AGENT_RULE_DISABLED=1` 禁�
 
 传递 `-y` 或 `--yes`，即可在不显示提示的情况下接受默认值。
 
-最后，会运行 `bun install` 来安装 `@types/bun`。
+最后，Bun 会运行 `bun install` 安装 `@types/bun` 和 `typescript`。[`bun check`](/runtime/check) 和编辑器读取前者，编辑器使用后者。
 
 ---
 

@@ -1,0 +1,125 @@
+---
+title: "bun compile 如何使用类型"
+sidebarTitle: "类型"
+description: "TypeScript 类型在已编译程序中如何发挥作用，以及如何编写便于编译的代码"
+---
+
+<Warning>提前编译是实验性功能。</Warning>
+
+[`bun compile`](/compiler/aot) 读取 TypeScript 类型并以此生成机器码。[类型错误](/compiler/aot#type-errors-stop-the-build)会终止构建。
+
+代码仍遵循普通 TypeScript 规则。类型不会在运行时抛错或转换值。若值不符合类型，结果与 `bun run` 相同，但执行较慢。
+
+<a id="what-types-get-you" />
+
+## 类型带来的收益
+
+```ts account.ts icon="/icons/typescript.svg"
+class Account {
+  balance = 0;
+}
+
+function total(accounts: Account[]): number {
+  let sum = 0;
+  for (const account of accounts) sum += account.balance;
+  return sum;
+}
+```
+
+每个 `Account` 的字段及位置均相同，就像 Go 或 Rust 的结构体，所以 `account.balance` 可以从固定偏移量读一次。对 `total` 的调用也是直接调用，编译器可以将其内联。
+
+无需对所有内容标注类型。编译器会跟踪对象从创建到使用的路径，也适用于 `.js` 文件。无法跟踪时，标注会有帮助，例如 `JSON.parse` 的返回值或路由处理函数的参数。如果没有标注，访问属性时会在运行时查找，速度较慢。
+
+<a id="when-a-value-doesnt-match-its-type" />
+
+## 值不符合类型时
+
+```ts visits.ts icon="/icons/typescript.svg"
+function double(n: number): number {
+  return n * 2;
+}
+
+const body: any = JSON.parse('{"visits":"3"}');
+console.log(double(body.visits));
+```
+
+```bash terminal icon="terminal"
+bun compile ./visits.ts && ./visits
+```
+
+```txt
+6
+```
+
+`bun run` 也会打印 `6`。借助 `number`、`any`、`as`、`!`、`JSON.parse` 或 `.d.ts` 文件，TypeScript 可让非数字值通过为数字。编译代码在依赖声明类型之前会先检查值，这个检查称为守卫。
+
+此处守卫检测到值是字符串，因此调用转入 `double` 中按普通 JavaScript 行为执行的较慢版本。不抛出错误，字符串也保持原类型。
+
+<a id="write-code-that-compiles-well" />
+
+## 编写易于编译的代码
+
+[`bun compile --explain`](/compiler/explain) 会找出程序的慢速位置。以下是常见情形。
+
+### 将值转换成目标类型
+
+```ts
+const query: any = { page: "2" };
+const page = query.page as number; // [!code --]
+const page = Number(query.page); // [!code ++]
+console.log(page + 1);
+```
+
+`as`、`any` 和 `!` 在运行时不执行任何操作。使用断言时，`page` 仍为字符串，无论是否编译都输出 `21`。采用转换后，编译器知道 `page` 为数字，因此不需要可能失败的守卫。
+
+<a id="build-your-own-objects-from-what-you-parse" />
+
+### 用解析结果构造自己的对象
+
+```ts
+const user: User = JSON.parse(text); // [!code --]
+const { id, name } = JSON.parse(text); // [!code ++]
+const user: User = { id, name }; // [!code ++]
+```
+
+无论声明何种返回类型，`JSON.parse`、`response.json()` 和 `request.json()` 都返回普通对象。它们没有 `User` 的固定布局，因此每次读取属性都要查找。[自己代码创建](/compiler/explain#unknown-object)的对象具有该布局。
+
+<a id="keep-computed-keys-in-a-map" />
+
+### 用 `Map` 存储计算所得的键
+
+```ts
+class Counter {
+  count = 0;
+  labels = new Map<string, string>(); // [!code ++]
+}
+(counter as any)[key] = "visits"; // [!code --]
+counter.labels.set(key, "visits"); // [!code ++]
+```
+
+使用计算所得的键写入时可能改变对象形状，`Object.defineProperty` 和 `Object.setPrototypeOf` 也可能如此。编译器无法区分改变了哪个 `Counter`，从而会拖慢对任何 `Counter` 实例的访问。
+
+<a id="32-bit-integers" />
+
+## 32 位整数
+
+在 TypeScript 和 `bun run` 下，`int32` 是 `number`。在可执行文件中，它只占 4 字节，进行算术运算时无需检查小数。适合用于大量创建的对象中的字段。
+
+```ts cursor.ts icon="/icons/typescript.svg"
+import type { int32 } from "bun";
+
+class Cursor {
+  column: int32 = 0;
+
+  advance(by: int32) {
+    this.column = this.column + by; // [!code --]
+    this.column = (this.column + by) | 0; // [!code ++]
+  }
+}
+```
+
+构建需要证明存入 `int32` 的每个值都是范围内的整数。无法证明时，以 `TS100031` 停止，并提示所需写法，通常是 `| 0`。
+
+与 TypeScript 一样，构建信任 `value as 1 | 2` 和 `value!` 等断言。如果运行时不符合断言，变量或字段会保留取得的值，与 `bun run` 的行为一致。
+
+`int32` 仅在充当变量、字段、参数或返回值的完整类型时生效。在 `int32[]` 或 `Map<string, int32>` 内，它仍是 `number`。

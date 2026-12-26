@@ -5,9 +5,13 @@ description: "如何为 TypeScript 6.0 和 7.0 配置 Bun 的类型定义，这�
 
 TypeScript 6.0 改变了发现类型定义的方式。如果你升级了 TypeScript，而编辑器不再识别 `@types/bun` 中的 `Bun`、`Request` 或其他全局变量，以下是修复方法。
 
+<a id="what-changed" />
+
 ## 变化内容
 
 从 TypeScript 6.0 开始，`compilerOptions` 中的 `types` 字段默认变为空数组，而不是包含所有的 `@types/*` 包。现在你需要显式列出你使用的类型包。
+
+<a id="add-types-bun-to-your-tsconfig" />
 
 ## 在 tsconfig 中添加 `"types": ["bun"]`
 
@@ -36,6 +40,8 @@ TypeScript 6.0 改变了发现类型定义的方式。如果你升级了 TypeScr
 ```sh terminal icon="terminal"
 bun add -d @types/bun
 ```
+
+<a id="full-recommended-tsconfig-json" />
 
 ## 完整的推荐 tsconfig.json
 
@@ -74,6 +80,14 @@ bun add -d @types/bun
 }
 ```
 
+<a id="does-this-apply-to-typescript-7" />
+
 ## 这是否适用于 TypeScript 7？
 
 是的。TypeScript 7 延续了相同的默认行为。如果你直接从 TypeScript 5 升级到 7，同样的修复方法适用——向你的 `compilerOptions` 添加 `"types": ["bun"]`。
+
+<a id="does-this-apply-to-bun-check" />
+
+## 这适用于 `bun check` 吗？
+
+是的。无论你安装哪个版本的 `typescript`，[`bun check`](/runtime/check) 的行为都与 TypeScript 7.1 一致。其他默认值和选项的变化请参阅[从 TypeScript 5 迁移](/runtime/check#coming-from-typescript-5)。

@@ -5,6 +5,8 @@ description: 使用 Bun 调度和解析 cron 任务
 
 Bun 内置了对 cron 的支持——解析表达式，在进程内部按计划运行回调，或注册能够跨重启存活的操作系统级任务。
 
+<a id="quickstart" />
+
 ## 快速开始
 
 **在当前进程中按计划运行回调：**
@@ -39,6 +41,8 @@ const next = Bun.cron.parse("*/15 * * * *");
 console.log(next); // => 下一个一刻钟边界
 ```
 
+<a id="parameters" />
+
 ### 参数
 
 | 参数           | 类型              | 描述                                                                         |
@@ -47,9 +51,13 @@ console.log(next); // => 下一个一刻钟边界
 | `relativeDate` | `Date \| number`  | 搜索的起始点（默认为 `Date.now()`）                                           |
 | `options`      | `{ tz?: string }` | 用于解释计划的 IANA 时区名称（默认为系统时区）                                 |
 
+<a id="returns" />
+
 ### 返回值
 
 `Date | null` — 下一个匹配的时间；如果在 8 年内不存在匹配项，则返回 `null`（例如 2 月 30 日）。
+
+<a id="chaining-calls" />
 
 ### 链式调用
 
@@ -65,6 +73,8 @@ for (let i = 0; i < 3; i++) {
 
 ---
 
+<a id="cron-expression-syntax" />
+
 ## Cron 表达式语法
 
 标准 5 字段格式：`minute hour day-of-month month day-of-week`
@@ -77,6 +87,8 @@ for (let i = 0; i < 3; i++) {
 | 月份        | `1`–`12` 或 `JAN`–`DEC` | `*` `,` `-` `/`    |
 | 星期几  | `0`–`7` 或 `SUN`–`SAT`  | `*` `,` `-` `/`    |
 
+<a id="special-characters" />
+
 ### 特殊字符
 
 | 字符 | 说明 | 示例                               |
@@ -85,6 +97,8 @@ for (let i = 0; i < 3; i++) {
 | `,`       | 列表        | `1,15 * * * *` — 第 1 和第 15 分钟      |
 | `-`       | 范围       | `9-17 * * * *` — 第 9 到 17 分钟 |
 | `/`       | 步长        | `*/15 * * * *` — 每 15 分钟     |
+
+<a id="named-values" />
 
 ### 命名值
 
@@ -102,6 +116,8 @@ Bun.cron.parse("0 0 1 January *");
 
 在星期字段中，`0` 和 `7` 都表示星期日。
 
+<a id="predefined-nicknames" />
+
 ### 预定义别名
 
 | 别名                | 等效表达式  | 说明               |
@@ -116,6 +132,8 @@ Bun.cron.parse("0 0 1 January *");
 const next = Bun.cron.parse("@daily");
 console.log(next); // => 下一个本地午夜
 ```
+
+<a id="time-zone" />
 
 ### 时区
 
@@ -135,6 +153,8 @@ Bun.cron("0 9 * * *", handler, { tz: "America/New_York" });
 
 - **春季调快** — 如果计划任务落在缺失的小时内，则会在当天触发，并因时间间隔而顺延（例如，`30 2 * * *` 会在春季调快当天的 3:30 运行）。对于缺失小时内的多分钟模式（`*/15 2 * * *`），只有第一个匹配项会触发。
 - **秋季调慢** — 在重复小时内的固定时间计划（`30 1 * * *`）只会触发一次，即在第一次出现时触发。分钟或小时字段为 `*` 的计划（`0 * * * *`、`* * * * *`）会经过**两次**出现的时间——每个实际时间分钟触发一次，与 Linux 上的 crontab 行为一致。
+
+<a id="day-of-month-and-day-of-week-interaction" />
 
 ### 月份中的日期与星期交互
 
@@ -169,6 +189,8 @@ const job = Bun.cron("*/5 * * * *", async () => {
 | Windows 表达式限制          | 无                             | [48 个触发器上限](#trigger-limit)                   |
 | 返回类型                  | [`CronJob`](#the-cronjob-handle) | `Promise<void>`                                    |
 
+<a id="parameters-2" />
+
 ### 参数
 
 | 参数  | 类型                         | 描述                                                                                                                                                                  |
@@ -179,9 +201,13 @@ const job = Bun.cron("*/5 * * * *", async () => {
 
 同步返回一个 [`CronJob`](#the-cronjob-handle)。如果表达式无效、时区名称未知，或者表达式没有未来的发生时间（例如 `"0 0 30 2 *"`，即 2 月 30 日），则抛出 `TypeError`。
 
+<a id="no-overlap-guarantee" />
+
 ### 不重叠保证
 
 Bun 仅在处理程序及其返回的 `Promise` 完成后才计算下一次触发时间。如果你的处理程序需要 90 秒，而计划是 `* * * * *`，那么第二次触发会在处理程序完成后的第一个分钟边界发生，而不是在第一次触发后 60 秒发生。调用不会堆叠。
+
+<a id="error-handling" />
 
 ### 错误处理
 
@@ -204,6 +230,8 @@ Bun.cron("* * * * *", async () => {
 
 在 `bun --hot` 模式下，Bun 会在模块图重新求值之前立即停止所有进程内 cron 任务。随后，源码中仍存在的每个 `Bun.cron()` 调用都会重新注册。无论是编辑计划、编辑处理程序，还是完全删除该行，保存后都会立即生效，且不会泄漏定时器。
 
+<a id="the-cronjob-handle" />
+
 ### `CronJob` 句柄
 
 ```ts
@@ -217,11 +245,15 @@ job.ref(); // 保持进程运行（默认）
 
 `CronJob` 是 [`Disposable`](https://github.com/tc39/proposal-explicit-resource-management) —— `using job = Bun.cron(...)` 会在作用域退出时自动停止。`stop()`、`ref()` 和 `unref()` 都会返回该 job 以便链式调用。
 
+<a id="fake-timers" />
+
 ### 假定时器
 
 进程内 cron 支持 `jest.useFakeTimers()`。`setSystemTime()`、`advanceTimersByTime()` 和 `runAllTimers()` 控制其触发时间，因此你可以无需等待真实时钟即可测试计划回调。
 
 ---
+
+<a id="bun-cron-path-schedule-title-os-level" />
 
 ## `Bun.cron(path, schedule, title)` — 操作系统级别
 
@@ -231,13 +263,20 @@ job.ref(); // 保持进程运行（默认）
 await Bun.cron("./worker.ts", "30 2 * * MON", "weekly-report");
 ```
 
+<a id="parameters-3" />
+
 ### 参数
 
 | 参数  | 类型     | 描述                                                |
-| ---------- | -------- | ---------------------------------------------------------- |
-| `path`     | `string` | 脚本路径（相对于调用者解析）           |
+| ---------- | --------------- | -------------------------------------------------------------------- |
+| `path` | `string \| URL` | 脚本路径（相对于调用方解析），或 `file://` URL |
 | `schedule` | `string` | Cron 表达式或别名                                |
 | `title`    | `string` | 唯一任务标识符（字母数字、连字符、下划线） |
+
+```ts
+await Bun.cron(import.meta.resolve("./worker.ts"), "@daily", "my-job");
+await Bun.cron(new URL("./worker.ts", import.meta.url), "@daily", "my-job");
+```
 
 使用相同的 `title` 重新注册会就地覆盖现有任务。Bun 会替换旧计划，而不是创建重复任务。
 
@@ -245,6 +284,10 @@ await Bun.cron("./worker.ts", "30 2 * * MON", "weekly-report");
 await Bun.cron("./worker.ts", "0 * * * *", "my-job"); // 每小时
 await Bun.cron("./worker.ts", "*/15 * * * *", "my-job"); // 替换为：每 15 分钟
 ```
+
+在[独立可执行文件](/compiler/executables)中，这个调用会抛出异常，因为作业会重新启动你的程序，而不会运行脚本。可在其中使用 `Bun.cron(schedule, handler)`，或通过 `bun` 注册脚本。`Bun.cron.remove()` 在两种方式下都可使用。
+
+<a id="the-scheduled-handler" />
 
 ### `scheduled()` 处理程序
 
@@ -263,6 +306,8 @@ export default {
 处理程序可以是 `async`。Bun 会等待返回的 promise 完成后再退出。
 
 ---
+
+<a id="how-it-works-per-platform" />
 
 ## 各平台的工作原理
 
@@ -324,18 +369,18 @@ plist 使用 `StartCalendarInterval` 定义计划。支持带范围、列表或�
 launchctl list | grep bun.cron
 ```
 
-**日志：** stdout 和 stderr 写入到：
+**日志：** 标准输出和标准错误会写入临时目录：
 
 ```
-/tmp/bun.cron.<title>.stdout.log
-/tmp/bun.cron.<title>.stderr.log
+$(getconf DARWIN_USER_TEMP_DIR)bun.cron.<title>.stdout.log
+$(getconf DARWIN_USER_TEMP_DIR)bun.cron.<title>.stderr.log
 ```
 
 例如，一个标题为 `weekly-report` 的任务：
 
 ```sh
-cat /tmp/bun.cron.weekly-report.stdout.log
-tail -f /tmp/bun.cron.weekly-report.stderr.log
+cat $(getconf DARWIN_USER_TEMP_DIR)bun.cron.weekly-report.stdout.log
+tail -f $(getconf DARWIN_USER_TEMP_DIR)bun.cron.weekly-report.stderr.log
 ```
 
 **无需代码手动卸载：**
@@ -358,6 +403,8 @@ Bun 使用 [Windows Task Scheduler](https://learn.microsoft.com/en-us/windows/wi
 
 大多数 cron 表达式都得到完全支持，包括 `@daily`、`@weekly`、`@monthly`、`@yearly`、范围 (`1-5`)、列表 (`1,15`)、命名日/月和日期模式。
 
+<a id="user-context" />
+
 #### 用户上下文
 
 Bun 使用 [`S4U`（Service-for-User）](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskschedulerschema-logontype-simpletype)登录类型注册任务，即使用户未登录，任务也会以注册用户的身份运行。Linux `crontab` 的行为相同。不会存储密码。
@@ -365,6 +412,8 @@ Bun 使用 [`S4U`（Service-for-User）](https://learn.microsoft.com/en-us/windo
 TCP/IP 网络（`fetch()`、HTTP、WebSocket、数据库连接）正常工作。唯一的限制是 S4U 任务无法访问[使用 Windows 身份验证的网络资源](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks)（SMB 文件共享、映射驱动器、Kerberos/NTLM 服务）。
 
 在某些无头服务器和 CI 环境中，无法解析当前用户的[安全标识符（SID）](https://learn.microsoft.com/en-us/windows/security/identity-protection/access-control/security-identifiers)，例如由 [NSSM](https://nssm.cc/) 或类似工具创建的服务帐户。在这种情况下，`Bun.cron()` 会失败并显示说明问题的错误。要解决此问题，可以将 Bun 作为普通用户帐户运行，或者使用 `schtasks /create /xml <file> /tn <name> /ru SYSTEM /f` 手动创建计划任务。
+
+<a id="trigger-limit" />
 
 #### 触发器限制
 
@@ -410,6 +459,8 @@ await Bun.cron("./job.ts", "*/7 9-13 * * *", "my-job");
 await Bun.cron("./job.ts", "*/5 * * * *", "my-job");
 ```
 
+<a id="windows-containers" />
+
 #### Windows 容器
 
 <Warning>
@@ -449,7 +500,7 @@ await Bun.cron.remove("weekly-report");
 这会撤销 `Bun.cron()` 的操作：
 
 | 平台 | `remove()` 的操作 |
-| ---- | ----------------- |
+| -------- | -------------------------------------------------------- |
 | Linux | 编辑 crontab 以移除该条目及其标记注释 |
 | macOS | 运行 `launchctl bootout` 并删除 plist 文件 |
 | Windows | 运行 `schtasks /delete` 以移除计划任务 |

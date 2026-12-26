@@ -7,7 +7,7 @@ description: Bun 提供了快速的原生绑定，用于与兼容 S3 的对象�
 
 ### Bun 的 S3 API 很快
 
-<Frame caption="左：Bun v1.1.44。右：Node.js v23.6.0">
+<Frame caption="Left: Bun v1.1.44. Right: Node.js v23.6.0">
   <img src="/images/bun-s3-node.gif" alt="Bun 的 S3 API 很快" />
 </Frame>
 
@@ -45,6 +45,8 @@ S3 是[事实上的标准](https://en.wikipedia.org/wiki/De_facto_standard)互�
 - Backblaze B2
 - …以及其他任何兼容 S3 的存储服务。
 
+<a id="basic-usage" />
+
 ## 基本用法
 
 ### `Bun.S3Client` & `Bun.s3`
@@ -71,16 +73,22 @@ const client = new S3Client({
 // Bun.s3 是一个全局单例，等同于 `new Bun.S3Client()`
 ```
 
+<a id="working-with-s3-files" />
+
 ### 处理 S3 文件
 
 `S3Client` 中的 **`file`** 方法返回对 S3 上文件的 **惰性引用**。
 
 ```ts s3.ts icon="/icons/typescript.svg"
-// 对 S3 上文件的惰性引用
+import type { S3File } from "bun";
+
+// A lazy reference to a file on S3
 const s3file: S3File = client.file("123.json");
 ```
 
 与 `Bun.file(path)` 类似，`S3Client` 的 `file` 方法是同步的。在调用需要网络请求的方法之前，它不会发起任何网络请求。
+
+<a id="reading-files-from-s3" />
 
 ### 从 S3 读取文件
 
@@ -105,6 +113,8 @@ for await (const chunk of stream) {
   console.log(chunk);
 }
 ```
+
+<a id="memory-optimization" />
 
 #### 内存优化
 
@@ -153,6 +163,8 @@ await writer.end();
 await Bun.write(s3file, "Hello World!");
 ```
 
+<a id="working-with-large-files-streams" />
+
 ### 处理大文件（流）
 
 Bun 会自动为大文件处理分段上传，并支持流式传输。适用于本地文件的同一套 API 也适用于 S3 文件。
@@ -178,6 +190,8 @@ await writer.end();
 ```
 
 ---
+
+<a id="presigning-urls" />
 
 ## 预签名 URL
 
@@ -213,6 +227,8 @@ const presignedFile = myFile.presign({
 });
 ```
 
+<a id="setting-acls" />
+
 ### 设置 ACL
 
 要为预签名 URL 设置 ACL（访问控制列表），传入 `acl` 选项：
@@ -227,7 +243,7 @@ const url = s3file.presign({
 你可以传入以下 ACL：
 
 | ACL                           | 说明                                                                  |
-| ----------------------------- | --------------------------------------------------------------------- |
+| ----------------------------- | ------------------------------------------------------------------- |
 | `"public-read"`               | 对象可被公开读取。                                                    |
 | `"private"`                   | 对象仅桶所有者可读取。                                                |
 | `"public-read-write"`         | 对象可被公开读取和写入。                                              |
@@ -236,6 +252,8 @@ const url = s3file.presign({
 | `"bucket-owner-read"`         | 桶所有者可读取对象。                                                  |
 | `"bucket-owner-full-control"` | 桶所有者可读写对象。                                                  |
 | `"log-delivery-write"`        | AWS 用于日志传递的服务可以写入对象。                                  |
+
+<a id="expiring-urls" />
 
 ### 设置 URL 过期时间
 
@@ -295,6 +313,8 @@ Response (0 KB) {
 ```
 
 ---
+
+<a id="support-for-s3-compatible-services" />
 
 ## 对兼容 S3 服务的支持
 
@@ -439,35 +459,43 @@ const r2WithEndpoint = new S3Client({
 
 ---
 
+<a id="credentials" />
+
 ## 凭据
 
 默认情况下，Bun 会读取以下环境变量作为凭据。
 
 | 选项名称           | 环境变量              |
-| ------------------ | --------------------- |
-| `accessKeyId`      | `S3_ACCESS_KEY_ID`    |
-| `secretAccessKey`  | `S3_SECRET_ACCESS_KEY`|
-| `region`           | `S3_REGION`           |
-| `endpoint`         | `S3_ENDPOINT`         |
-| `bucket`           | `S3_BUCKET`           |
-| `sessionToken`     | `S3_SESSION_TOKEN`    |
+| ----------------- | ---------------------- |
+| `accessKeyId`     | `S3_ACCESS_KEY_ID`     |
+| `secretAccessKey` | `S3_SECRET_ACCESS_KEY` |
+| `region`          | `S3_REGION`            |
+| `endpoint`        | `S3_ENDPOINT`          |
+| `bucket`          | `S3_BUCKET`            |
+| `sessionToken`    | `S3_SESSION_TOKEN`     |
 
 对于每个选项，如果未设置 `S3_*` 环境变量，Bun 会回退使用对应的 `AWS_*` 环境变量。
 
 | 选项名称           | 备用环境变量           |
-| ------------------ | ---------------------- |
-| `accessKeyId`      | `AWS_ACCESS_KEY_ID`    |
-| `secretAccessKey`  | `AWS_SECRET_ACCESS_KEY`|
-| `region`           | `AWS_REGION`           |
-| `endpoint`         | `AWS_ENDPOINT`         |
-| `bucket`           | `AWS_BUCKET`           |
-| `sessionToken`     | `AWS_SESSION_TOKEN`    |
+| ----------------- | ----------------------------- |
+| `accessKeyId`     | `AWS_ACCESS_KEY_ID`           |
+| `secretAccessKey` | `AWS_SECRET_ACCESS_KEY`       |
+| `region`          | `AWS_REGION`                  |
+| `endpoint`        | `AWS_ENDPOINT`                |
+| `bucket`          | `AWS_BUCKET`                  |
+| `sessionToken`    | `AWS_SESSION_TOKEN`           |
 
 Bun 会在初始化时从 [`.env` 文件](/runtime/environment-variables)或进程环境中读取这些环境变量（Bun 不会为此使用 `process.env`）。
 
 你传递给 `s3.file(credentials)`、`new Bun.S3Client(credentials)` 或任何接受凭据的方法的选项会覆盖这些默认值。因此，如果你对不同的存储桶使用相同的凭据，可以在 `.env` 文件中设置一次凭据，然后只将 `bucket: "my-bucket"` 传递给 `s3.file()`。
 
+空的 `S3_ENDPOINT` 或 `AWS_ENDPOINT` 表示没有指定端点，Bun 会使用 AWS。双引号对或单引号对（`""` 或 `''`）也视为空。如果值仅包含环境变量引用，例如 `S3_ENDPOINT=${MINIO_URL}`，且变量展开后没有内容，也视为空。
+
+如果端点已设置但无法读出主机，例如 `http://`、以空格开头的值或 `<your-endpoint>`，Bun 不会改用 AWS。例如 `${MINIO_HOST}` 展开为空时，`S3_ENDPOINT=http://${MINIO_HOST}` 的值就是 `http://`。遇到这类值，Bun 不发送请求。错误码为 `ERR_S3_INVALID_ENDPOINT`。`presign()` 和 `writer()` 会抛出该错误，`text()` 与 `write()` 会以该错误拒绝。错误消息会给出变量名和内容的开头，值含有 `@` 时不会显示内容。请修正变量、将值设置为空，或传入 `endpoint` 选项。
+
 Bun 会通过 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 和 `NO_PROXY` 为 endpoint 选择的代理发送 S3 请求，方式与 [`fetch`](/runtime/networking/fetch#proxying-requests) 相同。
+
+<a id="s3client-objects" />
 
 ### `S3Client` 对象
 
@@ -601,6 +629,8 @@ interface S3File extends Blob {
 
 由于 `S3File` 继承自 `Blob`，`S3File` 实例可与 `fetch()`、`Response` 以及其他接受 `Blob` 实例的 Web API 配合使用。
 
+<a id="partial-reads-with-slice" />
+
 ### 使用 `slice` 部分读取
 
 要读取文件的部分范围，请使用 `slice` 方法。
@@ -617,6 +647,8 @@ const text = await partial.text();
 
 在内部，Bun 使用 HTTP `Range` 标头来请求所需的字节。此 `slice` 方法与 [`Blob.prototype.slice`](https://developer.mozilla.org/en-US/docs/Web/API/Blob/slice) 相同。
 
+<a id="deleting-files-from-s3" />
+
 ### 从 S3 删除文件
 
 要从 S3 删除文件，请使用 `delete` 方法。
@@ -627,6 +659,8 @@ await s3file.delete();
 ```
 
 `delete` 与 `unlink` 同义。
+
+<a id="error-codes" />
 
 ## 错误代码
 
@@ -641,9 +675,13 @@ await s3file.delete();
 
 当 S3 服务本身返回错误时（也就是说，不是 Bun 返回的错误），该错误是一个 `S3Error` 实例：一个名称为 `"S3Error"` 的 `Error` 实例。
 
+<a id="s3client-static-methods" />
+
 ## `S3Client` 静态方法
 
 `S3Client` 类提供了多个静态方法用于操作 S3。
+
+<a id="s3client-write-static" />
 
 ### 静态方法 `S3Client.write`
 
@@ -683,6 +721,8 @@ await S3Client.write("public.html", html, {
 
 这等价于调用 `new S3Client(credentials).write("my-file.txt", "Hello World")`。
 
+<a id="s3client-presign-static" />
+
 ### 静态方法 `S3Client.presign`
 
 要为 S3 文件生成预签名 URL，请使用 `S3Client.presign` 静态方法。
@@ -705,6 +745,8 @@ const url = S3Client.presign("my-file.txt", {
 ```
 
 这等价于调用 `new S3Client(credentials).presign("my-file.txt", { expiresIn: 3600 })`。
+
+<a id="s3client-list-static" />
 
 ### 静态方法 `S3Client.list`
 
@@ -751,6 +793,8 @@ if (uploads.isTruncated) {
 
 这等价于调用 `new S3Client(credentials).list()`。
 
+<a id="s3client-exists-static" />
+
 ### 静态方法 `S3Client.exists`
 
 要检查 S3 文件是否存在，请使用 `S3Client.exists` 静态方法。
@@ -781,6 +825,8 @@ const s3file = s3.file("my-file.txt", {
 const exists = await s3file.exists();
 ```
 
+<a id="s3client-size-static" />
+
 ### 静态方法 `S3Client.size`
 
 要在不下载 S3 文件的情况下检查其大小，请使用 `S3Client.size` 静态方法。
@@ -800,6 +846,8 @@ const bytes = await S3Client.size("my-file.txt", credentials);
 ```
 
 这等价于调用 `new S3Client(credentials).size("my-file.txt")`。
+
+<a id="s3client-stat-static" />
 
 ### 静态方法 `S3Client.stat`
 
@@ -828,6 +876,8 @@ const stat = await S3Client.stat("my-file.txt", credentials);
 }
 ```
 
+<a id="s3client-delete-static" />
+
 ### 静态方法 `S3Client.delete`
 
 要删除 S3 文件，请使用 `S3Client.delete` 静态方法。
@@ -849,6 +899,8 @@ await S3Client.delete("my-file.txt", credentials);
 // S3Client.unlink 是 S3Client.delete 的别名
 await S3Client.unlink("my-file.txt", credentials);
 ```
+
+<a id="s3//-protocol" />
 
 ## `s3://` 协议
 
@@ -873,6 +925,8 @@ const response = await fetch("s3://my-bucket/my-file.txt", {
   },
 });
 ```
+
+<a id="utf-8-utf-16-and-bom-byte-order-mark" />
 
 ### UTF-8、UTF-16 和 BOM（字节顺序标记）
 

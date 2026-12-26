@@ -1,0 +1,344 @@
+---
+title: "代码检查工具"
+description: "Bun 内置的快速代码检查工具，适用于 JavaScript、TypeScript 和 JSX"
+---
+
+import Lint from "/snippets/cli/lint.mdx";
+
+Bun 内置快速的代码检查工具，开箱即用。
+
+- 提供来自 ESLint、typescript-eslint、React、import、unicorn、jsx-a11y、Jest 和 Vitest 等的 1,000 多条规则
+- 无需 `typescript` 包的类型感知规则
+- 通过 `--fix` 自动修复
+- 兼容已有的 ESLint 或 oxlint 配置
+
+<a id="run-the-linter" />
+
+## 运行代码检查工具
+
+```bash terminal icon="terminal"
+bun lint
+```
+
+```txt
+1 | export function total(prices: number[]) {
+2 |   let sum = 0;
+3 |   for (let i = 0; i < prices.length; i--) {
+      ^
+error: The update clause in this loop moves the variable in the wrong direction.  for-direction
+    at src/cart.ts:3:3
+
+5 |   }
+6 |
+7 |   let tax = 0.2;
+          ^
+warn: 'tax' is never reassigned. Use 'const' instead.  prefer-const
+   at src/cart.ts:7:7
+
+2 problems (1 error, 1 warning)
+1 can be fixed with --fix
+Linted 1 file [5.17ms]
+```
+
+`bun lint` 检查当前目录内的 `.js`、`.jsx`、`.ts` 和 `.tsx` 文件，以及 `.mjs`、`.cjs`、`.mts`、`.cts` 变体。它会跳过 `node_modules` 及 `.gitignore` 或 `.git/info/exclude` 列出的内容。
+
+要检查指定文件，可传入路径或 Glob。
+
+```bash terminal icon="terminal"
+bun lint src "test/**/*.test.ts"
+```
+
+与 `bun fmt` 一样，开头为 `!` 的参数会从其他参数选中的文件中排除匹配项。使用 ESLint 或 oxlint 配置时也适用。
+
+```bash terminal icon="terminal"
+bun lint src "!src/generated" "!**/*.test.ts"
+```
+
+有错误时退出码为 `1`，只有警告时为 `0`。
+
+<a id="fix-problems" />
+
+## 修复问题
+
+许多规则可自动修复报告的问题。`--fix` 会应用修复并写回文件。
+
+```bash terminal icon="terminal"
+bun lint --fix
+```
+
+`--fix` 只应用保持程序行为和注释的更改。已知会改变行为或删除注释的修复，仍会报告问题，但必须用 `--fix-suggestions` 或 `--fix-dangerously` 才会修复，即便 ESLint 或 oxlint 会用 `--fix` 执行该修复。每条规则的页面会说明所需标志。
+
+<a id="default-rules" />
+
+## 默认规则
+
+没有配置时，`bun lint` 会开启能发现实际缺陷的规则。
+
+- **所有文件**使用 ESLint 的推荐规则。
+- **TypeScript** 使用 typescript-eslint 的推荐规则。
+- **React** 项目在 `package.json` 中列出 `react` 时，使用 `rules-of-hooks`、`exhaustive-deps` 和 `jsx-key`。
+- **测试**文件从 `bun:test` 导入时，会检查未移除的 `test.only`、没有匹配器的 `expect()`、未等待的 `.resolves` 等问题。
+
+潜在缺陷视为错误。未使用的代码、风格建议，以及 `while (match = re.exec(text))` 等经常故意写成这种形式的代码视为警告。仅有警告不会导致运行失败。
+
+部分默认值与 ESLint 不同，以免报告常见的有效代码。
+
+- TypeScript 文件可以使用 `require()`。Bun 支持在同一文件运行 `import` 和 `require()`。
+- 以 `_` 开头的名称允许未被使用。
+- `done && done();` 和 `ok ? resolve() : reject();` 可作为语句。
+- 不换行空格和全角空格只在代码中报告，文本、注释及 JSX 中无需报告。
+- `process.exit()` 会结束 `case` 分支。可用 `// fall-through` 或 `// no break` 标记继续执行下一分支。
+- 可用 `{false && <Debug />}` 临时关掉部分界面。
+- JSX 元素数组只有由 React 渲染成列表时才需要键。
+- 在含 JSX 的文件中，`import React` 视为已使用。
+
+各规则的页面会说明差异及更改方法。
+
+- `.d.ts` 文件中只运行错误级规则。
+- 规则已经关闭时，对应的 `eslint-disable` 注释会保持原样。
+
+<a id="configure-rules" />
+
+## 配置规则
+
+规则写在 `bunfig.toml`。各内置规则可直接使用，配置方法一致。[JSON 和 Markdown](/lint/plugins#other-languages) 规则需要 ESLint 配置。
+
+```toml bunfig.toml icon="settings"
+[lint.rules]
+"no-console" = "warn"
+"prefer-const" = "off"
+"eqeqeq" = ["error", "smart"] # with options
+"unicorn/prefer-node-protocol" = "error"
+"@typescript-eslint/no-explicit-any" = "off"
+```
+
+未设置的选项采用默认值。
+
+运行 `bun lint --init` 可创建相应配置节。
+
+配置拼写错误时会报错。
+
+```txt
+2 | "no-consle" = "warn"
+    ^
+error: Unknown rule "no-consle"
+  Did you mean "no-console"?
+    at bunfig.toml:2:1
+```
+
+<a id="find-a-rule" />
+
+### 查找规则
+
+可浏览[所有规则](/lint/rules)，也可从终端查找。大多数终端中也能点击报告里的规则名。
+
+```bash terminal icon="terminal"
+bun lint --rules                 # list every rule
+bun lint --explain prefer-const  # what it does, examples, options
+```
+
+<a id="add-an-eslint-plugin" />
+
+### 添加 ESLint 插件
+
+如需要内置规则以外的规则，可加载 npm 中或自行编写的 [ESLint 插件](/lint/plugins)。默认规则仍开启。
+
+```toml bunfig.toml icon="settings"
+[lint]
+plugins = ["eslint-plugin-perfectionist", "./lint/plugin.js"]
+
+[lint.rules]
+"perfectionist/sort-imports" = "error"
+"local/no-todo" = "warn"
+```
+
+<a id="turn-on-a-group-of-rules" />
+
+### 启用一组规则
+
+可通过规则类别批量启用规则，包括 `correctness`、`suspicious`、`pedantic`、`perf`、`style`、`restriction`、`nursery`。
+
+```toml bunfig.toml icon="settings"
+[lint.categories]
+suspicious = "warn"
+perf = "warn"
+```
+
+只有 `package.json` 中列出对应包，类别才会包含 React、Next.js、Jest 或 Vitest 规则。参见 [`lint.categories`](/runtime/bunfig#lint-categories)。
+
+<a id="turn-a-plugin-off" />
+
+### 关闭插件的规则
+
+将 `*` 用作规则名可关闭某插件的全部规则。单个规则的配置优先。
+
+```toml bunfig.toml icon="settings"
+[lint.rules]
+"jsx-a11y/*" = "off"
+"unicorn/*" = "off"
+"unicorn/no-null" = "warn"
+```
+
+<a id="ignore-files" />
+
+## 忽略文件
+
+```toml bunfig.toml icon="settings"
+[lint]
+ignorePatterns = ["vendor/", "**/*.gen.ts"]
+```
+
+模式使用 `.gitignore` 语法，路径相对于 `bunfig.toml`。若有 `eslint.config.*` 文件，则采用 [ESLint `ignores` 写法](/runtime/bunfig#lint-ignorepatterns)。
+
+<a id="es-modules-and-commonjs" />
+
+## ES 模块和 CommonJS
+
+`bun lint` 像 Node.js 一样根据文件本身确定采用 ES 模块还是 CommonJS。
+
+- `.mjs` 和 `.mts` 文件是 ES 模块。`.cjs` 和 `.cts` 文件是 CommonJS。
+- 对其他文件，如果最近的 `package.json` 设置了 `"type": "module"`，则视为 ES 模块。
+- 否则，含有 `import`、`export`、`import.meta` 或顶层 `await` 的文件视为 ES 模块。都不含则视为 CommonJS。
+
+CommonJS 文件可在顶层 `return`，并仅在以 `"use strict"` 开头时采用严格模式。
+
+若要手动指定各文件类型，可将 `sourceType` 设为 `"module"`、`"commonjs"` 或 `"script"`。
+
+```toml bunfig.toml icon="settings"
+[lint.parserOptions]
+sourceType = "commonjs"
+```
+
+在 `eslint.config.js` 所适用的位置，按 ESLint 默认设置判定。`.js` 和 `.mjs` 文件为 ES 模块，`.cjs` 文件为 CommonJS，除非 `languageOptions.sourceType` 另有指定。
+
+<a id="disable-a-rule-in-code" />
+
+## 在代码中禁用规则
+
+`bun lint` 沿用 ESLint 注释，因此既有注释保持有效。oxlint 的 `oxlint-disable` 注释含义也相同，但在 ESLint 配置适用的位置会像 ESLint 一样当作普通注释处理。
+
+```ts
+// eslint-disable-next-line no-console -- the CLI prints its version
+console.log(version);
+
+/* eslint-disable no-console */
+console.log("off until the end of the file");
+```
+
+若一条注释已不再禁用任何规则，Bun 会发出警告，`--fix` 可删除它。
+
+<a id="type-aware-rules" />
+
+## 类型感知规则
+
+有些缺陷需要借助类型才能发现，比如未等待的 Promise。`--type-aware` 开启使用类型的推荐规则。
+
+```bash terminal icon="terminal"
+bun lint --type-aware
+```
+
+```txt
+5 | export function onClick() {
+6 |   save("hello");
+      ^
+error: Promises must be awaited, end with a call to .catch, ...  @typescript-eslint/no-floating-promises
+    at src/save.ts:6:3
+```
+
+类型来自 Bun 内置类型检查器 [`bun check`](/runtime/check)。因为先检查类型，耗时比普通检查更长。可以在配置中默认启用。
+
+```toml bunfig.toml icon="settings"
+[lint]
+typeAware = true
+```
+
+如只需其中一条规则，按其他规则的方式开启即可，无需 `typeAware`。
+
+```toml bunfig.toml icon="settings"
+[lint.rules]
+"@typescript-eslint/no-floating-promises" = "error"
+```
+
+如果要像 `bun check` 一样报告类型错误，可配置 `typeCheck = true` 或传入 `--type-check`。
+
+### 选择 `tsconfig.json`
+
+每个文件使用与编辑器相同的 `tsconfig.json` 做类型检查。要让整次运行共用一个 `tsconfig.json`，请传入 `--tsconfig`。
+
+```bash terminal icon="terminal"
+bun lint --type-aware --tsconfig tsconfig.lint.json
+```
+
+未写 `"include"` 的 `tsconfig.json` 会包含其目录下的所有文件。因此，在 monorepo 根目录中，检查一个包可能会加载整个仓库。Bun 遇到此情况会给出警告。
+
+```txt
+warn: Loaded 10,114 files in 1.4s to lint vite.config.ts
+  ../../tsconfig.json has no "include", so it covers every file under it.
+  To speed this up, add "include" to it or pass --tsconfig.
+```
+
+使用 oxlint 配置时，`--tsconfig` 的行为与 oxlint 一致。它为 `import` 规则设置解析导入时所用的 `tsconfig.json`，以读取其中的 `paths`。它不会影响文件类型检查所用的 `tsconfig.json`，因此警告只建议设置 `"include"`。
+
+<a id="git-hooks" />
+
+## Git 钩子
+
+`--staged` 仅检查即将提交的文件，可省去 `lint-staged`。
+
+```sh .git/hooks/pre-commit icon="terminal"
+#!/bin/sh
+bun lint --staged --fix
+```
+
+若文件同时有暂存和未暂存的修改，Bun 检查要提交的暂存版本。`--fix` 不会写回该文件，以免一并暂存其他修改。如果存在待修复问题，Bun 会打印文件名并以 `2` 退出。
+
+类型感知规则和 `import` 规则读取暂存文件导入的其他文件时，也采用该逻辑。暂存后又删除的文件仍会检查。`bunfig.toml` 和 `eslint.config.js` 等配置文件从磁盘读取。
+
+`--changed` 检查与默认分支不同的文件。传入 ref 可指定其他比较基准。
+
+```bash terminal icon="terminal"
+bun lint --changed
+bun lint --changed=origin/dev
+```
+
+## CI
+
+在 GitHub Actions 中，`bun lint` 会自动给拉取请求的差异添加注解。
+
+```yaml .github/workflows/lint.yml icon="file-code"
+steps:
+  - uses: actions/checkout@v4
+  - uses: oven-sh/setup-bun@v2
+  - run: bun lint --max-warnings 0 # fail on warnings too
+```
+
+在其他系统中，可用 `--format` 指定报告格式，包括 `json`、`junit`、`checkstyle`、`gitlab`、`sarif` 和 `unix`。
+
+<a id="migrate-from-eslint-or-oxlint" />
+
+## 从 ESLint 或 oxlint 迁移
+
+如果已有 `eslint.config.js`、`.eslintrc` 或 `.oxlintrc.json`，`bun lint` 会读取该配置并生成与对应工具一致的报告。只需更新脚本命令。
+
+```json package.json icon="file-json"
+{
+  "scripts": {
+    "lint": "eslint ." // [!code --]
+    "lint": "bun lint" // [!code ++]
+  }
+}
+```
+
+若 `package.json` 中有 `lint` 脚本，`bun lint` 会执行该脚本。在脚本中调用 `bun lint` 时会直接运行代码检查工具。若 `package.json` 中出现 `"lint"` 但文件无法解析（例如合并期间），`bun lint` 无法确定它是否是脚本，不执行检查并以退出码 2 结束。
+
+如果工具会在他人的项目里调用 Bun，请传入 `--no-script`。`bun lint --no-script` 始终直接运行代码检查工具。
+
+内置插件的规则以原生实现运行，其他 ESLint 插件仍可通过 JavaScript 运行。可查看各规则的运行方式及可移除的包。
+
+```bash terminal icon="terminal"
+bun lint --doctor
+```
+
+参见[从 ESLint 迁移](/guides/lint/migrate-from-eslint)和[从 oxlint 迁移](/guides/lint/migrate-from-oxlint)。编写自定义规则请见 [ESLint 插件](/lint/plugins)。
+
+<Lint />

@@ -11,6 +11,8 @@ description: 通过运行时 API 和打包器集成，使用 Bun 对 TOML 文件
 
 ---
 
+<a id="runtime-api" />
+
 ## 运行时 API
 
 ### `Bun.TOML.parse()`
@@ -42,6 +44,8 @@ console.log(data);
 //   features: { tags: ["web", "api"] }
 // }
 ```
+
+<a id="supported-toml-features" />
 
 #### 支持的 TOML 特性
 
@@ -81,6 +85,8 @@ role = "backend"
 `);
 ```
 
+<a id="date/times" />
+
 #### 日期/时间
 
 TOML 的四种日期/时间类型分别一一对应一种 Temporal 类型。Temporal 支持纳秒精度；按照 TOML 规范的允许范围，超过九位数的小数秒会被截断：
@@ -100,6 +106,8 @@ doc.birthday; // Temporal.PlainDate
 doc.opens; // Temporal.PlainTime
 ```
 
+<a id="error-handling" />
+
 #### 错误处理
 
 如果 TOML 无效，`Bun.TOML.parse()` 会抛出 `SyntaxError`：
@@ -107,9 +115,9 @@ doc.opens; // Temporal.PlainTime
 ```ts
 try {
   Bun.TOML.parse("invalid = = =");
-} catch (error) {
+} catch (error: any) {
   console.error("Failed to parse TOML:", error.message);
-  // 解析 TOML 失败：TOML 解析错误：应为值，但发现了 '='
+  // Failed to parse TOML: TOML Parse error: Expected a value but found '='
 }
 ```
 
@@ -136,11 +144,24 @@ Bun.TOML.stringify({
 // x = 2
 ```
 
-顶层值必须是一个对象——TOML 文档是一个表。`Temporal.Instant`、`Temporal.PlainDateTime`、`Temporal.PlainDate` 和 `Temporal.PlainTime` 值会转换为对应的 TOML 日期/时间字面量，因此 `stringify(parse(doc))` 可以往返保留日期/时间类型。`Temporal.ZonedDateTime` 会转换为带偏移量的日期时间，`Date` 会转换为 UTC 时区中的带偏移量日期时间。TOML 没有用于时区或日历注解的语法，因此这些注解会被丢弃（写入 ISO 字段）；其年份为四位数，因此超出 0000–9999 范围的日期值和无效的 `Date` 会抛出错误。由于 TOML 无法表示这些值，`null` 值、`BigInt`、循环结构、`Temporal.PlainYearMonth`、`Temporal.PlainMonthDay` 和 `Temporal.Duration` 也会抛出错误；`undefined`、函数和 symbol 属性会被跳过（在数组中会抛出错误，因为 TOML 数组不能有空位），将其中任意一种作为顶层值传入时会返回 `undefined`，与 `JSON.stringify` 的行为相同。
+TOML 文档是一张表，因此顶层值必须是对象。在顶层传入 `undefined`、函数或符号时，`stringify` 会像 `undefined` 一样返回 `JSON.stringify`。如果传入 TOML 无法表示的值，Bun 会抛出错误并指出对应的值。
+
+| 值 | 写入形式 |
+| ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `Temporal.Instant`、`PlainDateTime`、`PlainDate`、`PlainTime` | 对应的 TOML 日期或时间，因此 `stringify(parse(doc))` 会保留其类型 |
+| `Temporal.ZonedDateTime` | 带偏移量的日期时间。时区和日历信息会丢失 |
+| `Date` | UTC 时区下带偏移量的日期时间 |
+| 年份不在 0000 至 9999 之间的日期，或无效的 `Date` | 抛出错误 |
+| `null`、`BigInt`、循环结构、`PlainYearMonth`、`PlainMonthDay`、`Duration` | 抛出错误 |
+| 值为 `undefined`、函数或符号的属性 | 像 `JSON.stringify` 一样跳过。出现在数组中则会抛出错误 |
 
 ---
 
+<a id="module-import" />
+
 ## 模块导入
+
+<a id="es-modules" />
 
 ### ES 模块
 
@@ -162,6 +183,8 @@ rateLimit = true
 analytics = false
 ```
 
+<a id="default-import" />
+
 #### 默认导入
 
 ```ts app.ts icon="/icons/typescript.svg"
@@ -170,6 +193,8 @@ import config from "./config.toml";
 console.log(config.database.host); // "localhost"
 console.log(config.redis.port); // 6379
 ```
+
+<a id="named-imports" />
 
 #### 命名导入
 
@@ -197,6 +222,8 @@ if (features.rateLimit) {
 }
 ```
 
+<a id="import-attributes" />
+
 #### 导入属性
 
 使用导入属性将任意文件作为 TOML 加载：
@@ -219,6 +246,8 @@ console.log(database.port); // 5432
 ```
 
 ---
+
+<a id="hot-reloading-with-toml" />
 
 ## TOML 热重载
 
@@ -259,6 +288,8 @@ bun --hot server.ts
 
 ---
 
+<a id="bundler-integration" />
+
 ## 打包器集成
 
 使用 Bun 进行打包时，打包器会在构建时解析导入的 TOML，并将其作为 JavaScript 模块包含在内：
@@ -272,6 +303,8 @@ bun build app.ts --outdir=dist
 - 生产环境中无需承担 TOML 运行时解析开销
 - 更小的打包体积
 - 对未使用的属性进行 Tree Shaking（命名导入）
+
+<a id="dynamic-imports" />
 
 ### 动态导入
 

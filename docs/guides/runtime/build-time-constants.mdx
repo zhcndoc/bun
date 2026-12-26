@@ -12,6 +12,8 @@ bun build --compile --define BUILD_VERSION='"1.2.3"' --define BUILD_TIME='"2024-
 
 ---
 
+<a id="why-use-build-time-constants" />
+
 ## 为什么使用构建时常量？
 
 Bun 会将构建时常量直接嵌入编译后的代码中，使其具有以下特点：
@@ -25,7 +27,11 @@ Bun 会将构建时常量直接嵌入编译后的代码中，使其具有以下�
 
 ---
 
+<a id="basic-usage" />
+
 ## 基本用法
+
+<a id="with-bun-build" />
 
 ### 使用 `bun build`
 
@@ -33,6 +39,8 @@ Bun 会将构建时常量直接嵌入编译后的代码中，使其具有以下�
 # 带构建时常量打包
 bun build --define BUILD_VERSION='"1.0.0"' --define NODE_ENV='"production"' src/index.ts --outdir ./dist
 ```
+
+<a id="with-bun-build-compile" />
 
 ### 使用 `bun build --compile`
 
@@ -57,7 +65,11 @@ await Bun.build({
 
 ---
 
+<a id="common-use-cases" />
+
 ## 常见用例
+
+<a id="version-information" />
 
 ### 版本信息
 
@@ -90,6 +102,8 @@ bun build --compile \
 
 </CodeGroup>
 
+<a id="feature-flags" />
+
 ### 功能开关
 
 使用构建时常量启用或禁用功能：
@@ -112,12 +126,14 @@ if (ENABLE_DEBUG) {
 ```
 
 ```sh
-# 生产环境构建 - 启用分析，关闭调试
+# Production build - analytics enabled, debug disabled
 bun build --compile --define ENABLE_ANALYTICS=true --define ENABLE_DEBUG=false src/app.ts --outfile app-prod
 
 # Development build - analytics disabled, debug enabled
-bun build --compile --define ENABLE_ANALYTICS=false --define ENABLE_DEBUG=true src/app.ts --outfile app-dev
+bun build --compile --development --define ENABLE_ANALYTICS=false --define ENABLE_DEBUG=true src/app.ts --outfile app-dev
 ```
+
+<a id="configuration" />
 
 ### 配置
 
@@ -142,7 +158,11 @@ bun build --compile --define 'CONFIG={"apiUrl":"https://api.example.com","timeou
 
 ---
 
+<a id="advanced-patterns" />
+
 ## 高级用法
+
+<a id="environment-specific-builds" />
 
 ### 不同环境的构建
 
@@ -151,12 +171,14 @@ bun build --compile --define 'CONFIG={"apiUrl":"https://api.example.com","timeou
 ```json
 {
   "scripts": {
-    "build:dev": "bun build --compile --define NODE_ENV='\"development\"' --define API_URL='\"http://localhost:3000\"' src/app.ts --outfile app-dev",
+    "build:dev": "bun build --compile --development --define NODE_ENV='\"development\"' --define API_URL='\"http://localhost:3000\"' src/app.ts --outfile app-dev",
     "build:staging": "bun build --compile --define NODE_ENV='\"staging\"' --define API_URL='\"https://staging.example.com\"' src/app.ts --outfile app-staging",
     "build:prod": "bun build --compile --define NODE_ENV='\"production\"' --define API_URL='\"https://api.example.com\"' src/app.ts --outfile app-prod"
   }
 }
 ```
+
+<a id="using-shell-commands-for-dynamic-values" />
 
 ### 使用 Shell 命令生成动态值
 
@@ -170,6 +192,8 @@ bun build --compile \
   --define GIT_COMMIT="\"$(git rev-parse HEAD)\"" \
   src/cli.ts --outfile mycli
 ```
+
+<a id="build-automation-script" />
 
 ### 构建自动化脚本
 
@@ -198,7 +222,11 @@ console.log(`构建版本为 ${version.trim()}`);
 
 ---
 
+<a id="important-considerations" />
+
 ## 重要注意事项
+
+<a id="value-format" />
 
 ### 值的格式
 
@@ -223,6 +251,8 @@ console.log(`构建版本为 ${version.trim()}`);
 # ❌ 以下写法无效 - 字符串缺少引号
 --define VERSION=1.0.0
 ```
+
+<a id="property-keys" />
 
 ### 属性键名
 
@@ -256,6 +286,8 @@ if ("production" === "production") {
 console.log("生产模式");
 ```
 
+<a id="typescript-declarations" />
+
 ### TypeScript 声明
 
 对于 TypeScript 项目，声明常量以避免类型错误：
@@ -267,6 +299,8 @@ declare const BUILD_TIME: string;
 declare const NODE_ENV: "development" | "staging" | "production";
 declare const DEBUG: boolean;
 ```
+
+<a id="cross-platform-compatibility" />
 
 ### 跨平台兼容性
 
@@ -285,8 +319,10 @@ bun build --compile --target=bun-windows-x64 --define PLATFORM='"windows"' src/a
 
 ---
 
+<a id="related" />
+
 ## 相关链接
 
 - [运行时定义常量](/guides/runtime/define-constant) - 在 `bun run` 中使用 `--define`
-- [构建可执行文件](/bundler/executables) - `bun build --compile` 完整指南
+- [构建可执行文件](/compiler/executables)，`bun build --compile` 的完整指南。
 - [打包器 API](/bundler) - 包含 `define` 选项的完整打包器文档。

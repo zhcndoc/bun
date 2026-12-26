@@ -1,0 +1,228 @@
+---
+title: "提前编译"
+description: "使用 bun compile 在构建时将 TypeScript 和 JavaScript 编译为机器码"
+---
+
+import Compile from "/snippets/cli/compile.mdx";
+
+<Warning>提前编译是实验性功能。</Warning>
+
+`bun compile` 在构建时将程序编译为机器码，输出单个可执行文件。无需目标机器预装 Bun。可在 Linux、macOS 和 Windows 上构建，支持 x64 和 arm64。
+
+```bash terminal icon="terminal"
+bun compile ./server.ts
+./server
+```
+
+TypeScript、JavaScript 和 npm 包都可以编译，无需新语法或标注。代码含类型时，编译器会[使用这些类型](/compiler/types)生成更快的代码。
+
+<a id="what-to-expect" />
+
+## 编译行为
+
+使用 `bun run` 或 [`bun build --compile`](/compiler/executables) 时，代码从解释器开始执行，JIT 在程序运行期间编译热点函数。`bun compile` 会在构建时完成这些工作：
+
+1. 沿入口的导入查找文件，并对 TypeScript 做类型检查。
+2. 确定哪些对象可以传给各变量，以及每次调用会触及哪个函数。
+3. 为程序能够触及的每个函数生成机器码，包含 npm 包中的函数，再把机器码加入 Bun 运行时副本。
+
+可执行文件无需 JIT 即可运行。
+
+可获得以下收益：
+
+- 程序启动更快。无需解析源代码或预热。
+- 大型应用占用内存更少，因为进程不再持有字节码、JIT 生成的代码和性能分析数据。小型程序的内存基本不变。
+- 带类型的代码运行更快。读取属性可直接从固定偏移量加载，就像访问 Go 或 Rust 的结构体字段。
+- 小程序的输出较小，因为可执行文件省去了 `bun` CLI 和 JIT。大型程序的机器码体积可能超过节省的空间。可用 [`--trim`](/compiler/size) 移除用不到的 Bun API。
+
+代价包括：
+
+- 构建耗时更长，各次构建之间无缓存。
+- 无类型代码可能比用 JIT 时慢。JIT 可在程序运行时观察对象形状，编译器需要在构建时证明它。无法证明的属性会在运行时查找。[`bun compile --explain`](/compiler/explain) 会列出对应代码行，按影响排序，并分别给出修复方式。
+- [与 `bun run` 的部分行为存在差异](/compiler/compatibility)。
+
+<a id="when-to-stay-with-the-jit" />
+
+## 继续使用 JIT 的场景
+
+- 热点代码是 npm 包中没有类型的 JavaScript。
+- 在一个平台构建，向另一平台部署。`bun compile` 只能为运行它的平台构建，可在目标平台的 CI 或容器中运行它。
+- 某个库用 `new Function` 生成热点代码，例如部分校验器和序列化器。[这类代码仍由解释器执行](/compiler/compatibility#code-from-strings)。
+- 某个依赖会替换[内置对象](/compiler/compatibility#built-in-objects-are-read-only)的方法。给 `Array.prototype.push` 赋值会抛出 `TypeError`。
+- 程序运行时间大多花在运行时下载或生成的 [WebAssembly](/compiler/compatibility#webassembly) 上。
+- 需要在可执行文件里设置[断点](/compiler/debugging)。
+
+若不确定，可以两种方式都构建，并在相同负载下对比。使用 `--no-aot` 时可执行文件包含 JavaScript，并借助 JIT 运行。
+
+```bash terminal icon="terminal"
+bun compile --no-aot ./server.ts --outfile server-jit
+bun compile ./server.ts --outfile server-aot
+```
+
+<a id="build-an-executable" />
+
+## 构建可执行文件
+
+<Tabs>
+  <Tab title="CLI">
+    ```bash terminal icon="terminal"
+    bun compile ./server.ts --outfile server
+    ```
+  </Tab>
+  <Tab title="JavaScript">
+    ```ts build.ts icon="/icons/typescript.svg"
+    await Bun.build({
+      entrypoints: ["./server.ts"],
+      compile: { outfile: "./server", aot: true },
+    });
+    ```
+  </Tab>
+</Tabs>
+
+`bun compile` 是 `bun build --compile --aot` 的简写，接受相同标志。未指定入口时，它按顺序使用 `package.json` 中设置的第一个 `"bin"`、`"module"` 或 `"main"`。如果均未设置，则使用 `index.ts`。
+
+<a id="compile-a-cli-from-npm" />
+
+### 编译 npm CLI
+
+传入已安装包提供的命令行工具名称：
+
+```bash terminal icon="terminal"
+bun compile rollup
+```
+
+Bun 优先编译 `node_modules/rollup/package.json` 中名为 `rollup` 的 `"bin"` 入口，其次使用 `node_modules/.bin/rollup` 指向的文件。构建时会打印选中的文件。如果工作目录里有同名源码文件，例如 `rollup.ts`，则优先编译该文件。
+
+如果包不提供同名工具，Bun 会打印提示并编译 `import "rollup"` 加载的库。`bun build --compile rollup` 始终编译该库。
+
+<a id="type-errors-stop-the-build" />
+
+### 类型错误终止构建
+
+```ts wrong.ts icon="/icons/typescript.svg"
+const port: number = "3000";
+console.log(port);
+```
+
+```bash terminal icon="terminal"
+bun compile ./wrong.ts
+```
+
+```txt
+1 | const port: number = "3000";
+          ^
+error: TS2322: Type 'string' is not assignable to type 'number'.
+    at /path/to/wrong.ts:1:7
+```
+
+`bun run` 会移除类型而不检查。`bun compile` 依赖类型，先对程序执行类型检查。若有类型错误便不写入可执行文件，并以 `1` 退出。
+
+[`bun check --aot`](/runtime/check) 报告同样的错误且不生成构建产物。若暂时无法修复错误，可[将其抑制](/compiler/troubleshooting#the-build-stops-at-a-type-error)。
+
+只有 `tsc` 根据项目自己的 `tsconfig.json` 报错的位置才会终止构建。没有 `tsconfig.json` 时采用 [`bun check` 的选项](/runtime/check#without-a-tsconfigjson)。
+
+| 代码 | 是否检查类型？ |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| 未被调用的函数 | 不检查，也不编译。`bun compile --check` 和 `bun check --aot` 也会检查这类函数。 |
+| JavaScript 文件 | 即使设有 `checkJs` 或 `// @ts-check` 也不检查。语法错误仍会终止构建。 |
+| 由 `tsconfig.json` 的 `exclude` 排除的入口及其独占导入项 | 不检查。 |
+| `tsconfig.json` 中的 `strictNullChecks` 或 `lib` 与入口设置不同的目录 | 不检查。构建输出的 `check` 行会将其文件计入无类型编译。 |
+| 只有使用计算路径的 `import()` 能加载，且 `bun check` 不覆盖的文件 | 会检查，但只将类型错误作为警告。 |
+
+开发时，[`bun run --aot`](/compiler/debugging) 执行同样的检查，再从源代码运行程序。[`bun test --aot`](/compiler/debugging#run-your-tests-compiled) 会编译测试并运行编译后的代码。
+
+<a id="harden-the-compiled-code" />
+
+### 加强编译代码的防护
+
+编译器移除所有能证明不需要的检查。如果证明有误，程序可能读写错误的内存位置。作为防护，每次构建会在值进入已证明类型的参数、字段或变量时检查该值的类型。
+
+对于处理不受信任输入的程序，`--aot-harden` 会增加以下检查：
+
+```bash terminal icon="terminal"
+bun compile ./server.ts --aot-harden=proof-checks,bounds-checks
+```
+
+| 名称 | 行为 | 遍历带类型对象的密集循环 |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| `proof-checks` | 每次读取时重新检查类型和前面代码所证明的事实，并将对象保留在堆上 | 耗时约为原来的 5 倍 |
+| `bounds-checks` | 在使用索引的位置根据长度检查每个索引 | 耗时约为原来的 1.7 倍 |
+
+两种检查默认关闭，开启后不会改变正确程序的行为，仍可能有未能检出的编译器缺陷。
+
+某项检查失败时，进程会打印 `internal AOT error`、代码位置及崩溃报告后终止。程序无法捕获该错误。
+
+在 `Bun.build` 中传入 `compile: { aot: true, aotHarden: ["proof-checks"] }`。
+
+<a id="order-the-executable-by-a-recorded-start" />
+
+### 按记录的启动过程排列可执行文件
+
+`--aot-order` 使用性能分析引导优化（PGO）安排可执行文件布局。先记录启动时执行的函数，再用这份记录重新构建。Bun 将这些函数的机器码和数据放在彼此相邻的位置，让冷启动无需从磁盘读取过多文件内容。
+
+测试的某个大型 CLI 应用中，冷启动耗时从 1.67 秒降至 0.69 秒，启动内存减少 66 MB。
+
+```sh
+# 1. Build an executable that records
+bun compile ./cli.ts --aot-record-order --outfile myapp-recording
+
+# 2. Run it the way your users do
+BUN_AOT_ORDER_OUT=myapp.order ./myapp-recording --help
+
+# 3. Build again with the profile
+bun compile ./cli.ts --aot-order=myapp.order --outfile myapp
+```
+
+使用 `Bun.build` 时：
+
+```ts build.ts icon="/icons/typescript.svg"
+await Bun.build({
+  entrypoints: ["./cli.ts"],
+  compile: { aot: true, outfile: "./myapp", aotOrder: "./myapp.order" },
+});
+```
+
+- **记录希望加速的启动方式。** 其他启动方式的收益较小。
+- **多份配置文件可以覆盖不同的启动方式**，例如 `--aot-order=interactive.order,oneshot.order`。将最重要的一份放在最前面。
+- **代码更改后，记录仍可使用。** Bun 跳过已删除或重命名的函数，将新代码放在已记录的代码之后。可以移动或重命名文件。
+- **只修改布局。** 程序行为一致，构建仍可复现。记录中包含模块路径和函数名称。
+- Linux 上，用 `--aot-record-order` 构建的可执行文件可生成记录。记录运行的耗时为平时的数倍。
+- `BUN_AOT_ORDER_OUT` 中的 `%p` 会被替换为进程 ID，也会记录 `Worker` 线程。
+
+<a id="share-one-runtime-between-programs" />
+
+### 在多个程序之间共享运行时
+
+每个可执行文件本身都带一个 Bun 运行时副本。使用 `--no-compile-runtime` 时，构建只输出编译后程序，并通过 `bun` 运行。这样同一机器的程序可共享磁盘和内存里的运行时。
+
+```ts greet.ts icon="/icons/typescript.svg"
+console.log("hello", process.argv[2]);
+```
+
+```bash terminal icon="terminal"
+bun compile --no-compile-runtime ./greet.ts
+bun --aot-program-file ./greet.aot world
+```
+
+```txt
+hello world
+```
+
+`--aot-program-file` 必须为第一个参数。路径之后的参数传给你的程序。在 `Bun.build` 中传入 `compile: { aot: true, runtime: false }`。
+
+- **用同一份 `bun` 构建和运行。** 其他版本或平台会拒绝加载该文件，因此运行 `bun upgrade` 后请重新构建。
+- **`process.execPath` 是 `bun` 的路径**。用 `fork(process.argv[1])` 启动程序的另一个实例。可通过参数或环境变量传递磁盘上的文件路径。
+- **Bun 标志**（如 `--smol`）应放在 `--compile-exec-argv` 或 `BUN_OPTIONS` 中。
+- **程序正在使用该文件时，请用 `mv` 替换它。** `cp` 和 `scp` 会覆盖正在运行的代码，导致程序出错。Windows 上应先终止程序。
+- **没有独立可执行文件**，因此使用 `--trim`、`--compile-executable-path` 或 `--windows-*` 会报错。
+
+<a id="read-next" />
+
+## 阅读后续文档
+
+- [类型](/compiler/types)：类型如何改变编译后的程序。
+- [兼容性](/compiler/compatibility)：与 `bun run` 的区别。
+- [测试与调试](/compiler/debugging)：堆栈跟踪、源映射和性能分析。
+- [故障排查](/compiler/troubleshooting)：最可能先遇到的错误。
+
+<Compile />

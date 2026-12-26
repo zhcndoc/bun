@@ -39,6 +39,8 @@ const results = Bun.JSONL.parse(buffer);
 
 对于 `Uint8Array` 输入，Bun 会跳过缓冲区开头的 UTF-8 BOM。
 
+<a id="error-handling" />
+
 ### 错误处理
 
 如果输入包含无效 JSON，且没有成功解析任何值，`Bun.JSONL.parse()` 会抛出 `SyntaxError`。如果在出错前至少解析了一个值，则会返回已解析的值，而不会抛出异常。
@@ -67,16 +69,20 @@ console.log(result.done); // false — 仍有不完整的值
 console.log(result.error); // null — 无解析错误
 ```
 
+<a id="return-value" />
+
 ### 返回值
 
 `parseChunk` 返回一个包含四个属性的对象：
 
 | 属性     | 类型                  | 说明                                                               |
-| -------- | --------------------- | ------------------------------------------------------------------ |
+| -------- | --------------------- | ----------------------------------------------------------------------- |
 | `values` | `any[]`               | 成功解析的 JSON 值数组                                             |
 | `read`   | `number`              | 消耗的字节数（`Uint8Array`）或字符数（字符串）                      |
 | `done`   | `boolean`             | 如果整个输入被完全消费且无剩余数据，值为 `true`                     |
 | `error`  | `SyntaxError \| null` | 解析错误，若无错误则为 `null`                                       |
+
+<a id="streaming-example" />
 
 ### 流式示例
 
@@ -110,6 +116,8 @@ async function processStream(stream: ReadableStream<string>) {
   }
 }
 ```
+
+<a id="byte-offsets-with-uint8array" />
 
 ### 使用 `Uint8Array` 的字节偏移
 
@@ -153,6 +161,8 @@ async function processBinaryStream(stream: ReadableStream<Uint8Array>) {
 }
 ```
 
+<a id="error-recovery" />
+
 ### 错误恢复
 
 与 `parse()` 不同，`parseChunk()` 遇到无效 JSON 不抛出异常，而是通过返回的 `error` 属性提供错误信息，同时返回错误前成功解析的所有值：
@@ -168,6 +178,8 @@ console.log(result.read); // 7 — 最后成功解析的位置
 
 ---
 
+<a id="supported-value-types" />
+
 ## 支持的值类型
 
 每一行可以是任意有效的 JSON 值，而不仅限于对象：
@@ -180,9 +192,11 @@ const values = Bun.JSONL.parse(input);
 
 ---
 
+<a id="performance-notes" />
+
 ## 性能说明
 
-- **ASCII 快速路径**：Bun 使用零分配的 `StringView` 直接解析纯 ASCII 输入，无需复制。
+- **ASCII 快速路径**：Bun 按 8 位文本解析纯 ASCII 输入，无需转换成 UTF-16。
 - **UTF-8 支持**：Bun 会将非 ASCII 的 `Uint8Array` 输入解码为 UTF-16。
 - **BOM 处理**：Bun 会自动跳过 `Uint8Array` 开头的 UTF-8 BOM（`0xEF 0xBB 0xBF`）。
 - **预构建对象结构**：`parseChunk` 返回的对象使用缓存结构，以加快属性访问速度。

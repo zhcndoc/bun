@@ -5,6 +5,8 @@ description: "使用 Bun 的快速包管理器安装包"
 
 import Install from "/snippets/cli/install.mdx";
 
+<a id="basic-usage" />
+
 ## 基本用法
 
 ```bash terminal icon="terminal"
@@ -25,21 +27,6 @@ bun install react@latest # 指定标签
 
 </Note>
 
-<Accordion title="针对 Linux 用户">
-建议使用的最低 Linux 内核版本是 5.6。如果你使用的是 Linux 内核 5.1 到 5.5，`bun install` 能工作，但 HTTP 请求会较慢，因为缺少对 io_uring 的 `connect()` 操作支持。
-
-如果你使用的是 Ubuntu 20.04，可以通过以下方式安装[新版内核](https://wiki.ubuntu.com/Kernel/LTSEnablementStack):
-
-```bash terminal icon="terminal"
-# 如果返回版本号 >= 5.6，则无需操作
-uname -r
-
-# 安装 Ubuntu 官方硬件支持内核
-sudo apt install --install-recommends linux-generic-hwe-20.04
-```
-
-</Accordion>
-
 安装项目中所有依赖：
 
 ```bash terminal icon="terminal"
@@ -54,6 +41,8 @@ bun install
 
 ---
 
+<a id="logging" />
+
 ## 日志记录
 
 调整日志详情级别：
@@ -64,6 +53,8 @@ bun install --silent  # 静默无日志
 ```
 
 ---
+
+<a id="lifecycle-scripts" />
 
 ## 生命周期脚本
 
@@ -96,6 +87,8 @@ BUN_FEATURE_FLAG_DISABLE_IGNORE_SCRIPTS=1 bun install
 
 ---
 
+<a id="workspaces" />
+
 ## 工作区（Workspaces）
 
 Bun 支持 package.json 中的 `"workspaces"`。请参阅[工作区](/pm/workspaces)。
@@ -113,6 +106,8 @@ Bun 支持 package.json 中的 `"workspaces"`。请参阅[工作区](/pm/workspa
 
 ---
 
+<a id="installing-dependencies-for-specific-packages" />
+
 ## 为特定包安装依赖
 
 在 monorepo 中，可以通过 `--filter` 参数针对部分包安装依赖。
@@ -128,6 +123,8 @@ bun install --filter './packages/pkg-a'
 请参阅[筛选](/pm/filter#bun-install-and-bun-outdated)。
 
 ---
+
+<a id="overrides-and-resolutions" />
 
 ## 覆盖与解析
 
@@ -146,7 +143,11 @@ Bun 支持 `package.json` 中 npm 的 `"overrides"` 和 Yarn 的 `"resolutions"`
 }
 ```
 
+要补充第三方软件包漏声明的依赖或同级依赖，请使用 pnpm 和 Yarn 的 `"packageExtensions"`。参阅[软件包扩展](/pm/package-extensions)。
+
 ---
+
+<a id="global-packages" />
 
 ## 全局安装包
 
@@ -170,6 +171,8 @@ cowsay "Bun!"
 
 ---
 
+<a id="production-mode" />
+
 ## 生产模式
 
 要以生产模式安装（不包含 `devDependencies`）：
@@ -178,19 +181,26 @@ cowsay "Bun!"
 bun install --production
 ```
 
-`--production` 等同于 `--frozen-lockfile`。它只控制要安装的内容。先前安装时已经在 `node_modules` 中的 `devDependencies` 会继续保留。使用 [`bun prune --production`](/pm/cli/prune) 将它们移除。
+`--production` 隐含启用 `--frozen-lockfile`。它只改变本次安装的内容。如果上次安装的 `devDependencies` 仍在 `node_modules` 中，就会保留。请用 [`bun prune --production`](/pm/cli/prune) 移除它们。
 
-如需可复现安装，请使用 `--frozen-lockfile`。Bun 会安装锁文件中指定的确切版本，并且不会更新锁文件。如果你的 `package.json` 与 `bun.lock` 不一致，Bun 会以错误退出。
+要确保可复现安装，请使用 `--frozen-lockfile`。Bun 会安装 `bun.lock` 中的确切版本，不会更新该文件。
 
 ```bash terminal icon="terminal"
 bun install --frozen-lockfile
 ```
 
-Bun 不会在 CI 中自动启用 `--frozen-lockfile`；请传入该标志或使用 `bun ci`。如果完全不存在锁文件，`--frozen-lockfile` 会从 `package.json` 安装，但不会写入锁文件。
+如果编辑 `package.json` 后增加、删除了软件包或改变了版本，安装将失败。错误会指出第一个发生变化的依赖。可运行 `bun install` 并提交新的 `bun.lock`。保持所有软件包为锁定版本的改动可以通过，例如将 `^1.0.0` 改为 `>=1.0.0`、移动依赖到另一组，或更改工作区的 `version` 或 `scripts`。
 
-`--frozen-lockfile` 可用于经过精简的 monorepo 检出目录（例如 `turbo prune` 的输出，或只复制了部分工作区文件夹的 Docker 上下文）。如果 `bun.lock` 中列出的工作区在磁盘上缺少 `package.json`，Bun 会跳过它，并显示 `note:`，且不会安装其专属依赖。如果剩余的工作区依赖于被跳过的工作区，安装将失败。
+Bun 不会在 CI 中自行启用 `--frozen-lockfile`。请传入该标志或使用 `bun ci`。要在不安装任何内容的情况下检查锁文件，请运行 `bun install --frozen-lockfile --dry-run`。
 
-如需在不安装的情况下验证锁文件，请使用 `bun install --frozen-lockfile --dry-run`。
+| 情况 | `--frozen-lockfile` 的行为 |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 没有锁文件 | 从 `package.json` 安装，不写入锁文件 |
+| 存在 `package-lock.json`、`yarn.lock` 或 `pnpm-lock.yaml`，但没有 `bun.lock` | 在内存中迁移，如果与 `package.json` 不匹配就失败。不写入文件，因此可不带该标志运行一次 `bun install` 来生成 `bun.lock` |
+| `bun.lock` 中的工作区在磁盘上没有 `package.json`，例如运行 `turbo prune` 后 | 跳过工作区并打印 `note:`。如果另一工作区依赖它，则安装失败 |
+| `file:` 文件夹的依赖发生变化 | 打印警告并安装锁定的版本 |
+
+<a id="offline-installs" />
 
 ### 离线安装
 
@@ -204,13 +214,17 @@ bun install --prefer-offline
 bun install --offline
 ```
 
-`--prefer-offline` 也是 `bunfig.toml` 中 `install.prefer = "offline"` 所选择的选项；`install.offline = true` 是 `--offline` 的配置形式。使用完整的还原缓存时，`--offline --frozen-lockfile` 可让 CI 安装完全确定且无需网络；而 `--prefer-offline` 仍会获取缓存中缺少的内容。
+在 `bunfig.toml` 中，`install.prefer = "offline"` 对应 `--prefer-offline`，`install.offline = true` 对应 `--offline`。
 
-安装只能确保缓存放入 `node_modules` 中的软件包。要为 `--offline` 安装预热缓存，请在同一平台上运行安装，并至少放入相同的软件包。使用 `--production` 或 `--omit` 的安装不会缓存被省略的分组。
+如果此前运行已准备完整缓存，`--offline --frozen-lockfile` 可在无网络的情况下安装。`--prefer-offline` 仍会下载缓存中没有的内容。
+
+安装只能确保缓存实际放进 `node_modules` 的软件包，因此使用 `--production` 或 `--omit` 安装时可能未缓存其他软件包。为 `--offline` 预热缓存时，请在同一平台上安装至少同一批软件包。`--offline` 会跳过未缓存的可选依赖。
 
 有关 `bun.lock` 的更多信息，请参阅[锁文件](/pm/lockfile)。
 
 ---
+
+<a id="omitting-dependencies" />
 
 ## 省略依赖
 
@@ -224,7 +238,11 @@ bun install --omit dev
 bun install --omit=dev --omit=peer --omit=optional
 ```
 
+如果一个软件包同时列在 `devDependencies` 和可选的 `peerDependencies` 下，使用 `--omit dev` 或 `--production` 时会省略它，除非仍有已安装的软件包依赖它。
+
 ---
+
+<a id="dry-run" />
 
 ## 演练模式
 
@@ -234,7 +252,18 @@ bun install --omit=dev --omit=peer --omit=optional
 bun install --dry-run
 ```
 
+Bun 会解析依赖树，并列出其中的每个软件包，无论过去是否已安装。模拟运行时，Bun 不会执行以下操作：
+
+- 将软件包安装到 `node_modules`
+- 改动现有的 `package.json`
+- 写入 `bun.lock` 或 `yarn.lock`
+- 执行项目的生命周期脚本
+
+要写入 `yarn.lock`，请运行 `bun install --yarn`，无需附带 `--dry-run`。
+
 ---
+
+<a id="non-npm-dependencies" />
 
 ## 非 npm 依赖
 
@@ -255,9 +284,13 @@ Bun 支持从 Git、GitHub 以及本地或远程托管的 tarball 安装依赖�
 
 ---
 
+<a id="installation-strategies" />
+
 ## 安装策略
 
 Bun 支持两种包安装策略，决定依赖如何组织在 `node_modules` 中：
+
+<a id="hoisted-installs" />
 
 ### 扁平安装（Hoisted installs）
 
@@ -266,6 +299,8 @@ Bun 支持两种包安装策略，决定依赖如何组织在 `node_modules` 中
 ```bash terminal icon="terminal"
 bun install --linker hoisted
 ```
+
+<a id="isolated-installs" />
 
 ### 隔离安装（Isolated installs）
 
@@ -276,6 +311,8 @@ bun install --linker isolated
 ```
 
 隔离安装会在 `node_modules/.bun/` 创建中央包存储，并在顶层 `node_modules` 中使用符号链接，确保包只能访问声明的依赖。
+
+<a id="default-strategy" />
 
 ### 默认策略
 
@@ -289,39 +326,51 @@ bun install --linker isolated
 
 ---
 
+<a id="minimum-release-age" />
+
 ## 最小发布年龄
 
 为防范恶意软件包被快速发布所导致的供应链攻击，你可以为 npm 软件包配置最低发布时间要求。Bun 会在安装过程中筛除发布时间距今少于指定阈值（以秒为单位）的软件包版本。
 
 ```bash terminal icon="terminal"
-# 只安装至少三天前发布的版本
-bun add @types/bun --minimum-release-age 259200 # 秒
+# Only install package versions published at least 3 days ago
+bun add @types/bun --minimum-release-age 259200 # seconds
+
+# Exempt packages from the age gate (comma-separated, or repeat the flag)
+bun install --minimum-release-age 259200 --minimum-release-age-excludes @types/node,typescript@5.4.5
 ```
+
+数字以秒为单位。标志及 `minimumReleaseAge` 还接受带单位的数字：`90m`、`12 hours`、`3d`、`2 weeks`。
+
+`--minimum-release-age-excludes` 与下文的 `minimumReleaseAgeExcludes` 接受相同条目，用于替换该列表。
 
 也可以在 `bunfig.toml` 配置：
 
 ```toml bunfig.toml icon="settings"
 [install]
-# 最低发布时间为三天
-minimumReleaseAge = 259200 # 秒
+# Only install package versions published at least 3 days ago
+minimumReleaseAge = 259200 # seconds
 
-# 排除信任包绕过年龄检测
-minimumReleaseAgeExcludes = ["@types/node", "typescript"]
+# Exclude trusted packages, or individual versions you have vetted, from the age gate
+minimumReleaseAgeExcludes = ["@types/node", "typescript@5.4.5", "esbuild@0.21.4 || 0.21.5"]
 ```
 
-启用最小年龄过滤时：
+`minimumReleaseAgeExcludes` 接受两类条目：
 
-- 它只影响新的软件包解析；`bun.lock` 中已有的软件包保持不变
-- Bun 会在解析依赖时过滤所有依赖（直接依赖和传递依赖），以满足年龄要求
-- 当年龄门槛阻止某些版本时，稳定性检查会检测快速修复缺陷的发布模式
-  - 如果多个版本在刚刚超出年龄门槛时接连发布，Bun 会扩大过滤范围，跳过这些可能不稳定的版本，并选择更旧、更成熟的版本
-  - 检查会在年龄门槛之后最多搜索 7 天；如果这段时间内仍有频繁发布，Bun 会忽略稳定性检查
-  - 精确版本请求（如 `package@1.1.1`）仍会遵守年龄门槛，但会绕过稳定性检查
-- Bun 会将没有 `time` 字段的版本视为通过年龄检查（npm 注册表应始终提供时间戳）
+- 软件包名称，例如 `"typescript"`，会豁免该软件包的每个版本。
+- 带一个或多个确切版本的名称，例如 `"typescript@5.4.5"` 或 `"esbuild@0.21.4 || 0.21.5"`，仅豁免这些版本，因此可以提前使用某个版本。像 `"typescript@^5"` 这样带范围的条目会被忽略，并触发警告。
+
+Bun 在解析版本时会对直接和传递依赖应用门槛。已经锁在 `bun.lock` 中的版本保持原样。
+
+如果门槛阻止了最高版本，且截止时间前也有多个接连发布的版本，Bun 会一起跳过并选一个更旧的版本，因为短时间连续发布的版本通常是缺陷修复。最多回溯 7 天，如果发布仍然过于密集，就会忽略该检查。`package@1.1.1` 等确切版本请求及获豁免的版本均会跳过这项检查。
+
+注册表中没有 `time` 的版本会通过门槛检查。`time` 不是有效日期的版本会被阻止。
 
 如需更高级的安全扫描，包括与服务集成和自定义过滤，请参阅[安全扫描器 API](/pm/security-scanner-api)。
 
 ---
+
+<a id="configuration" />
 
 ## 配置
 
@@ -374,24 +423,30 @@ minimumReleaseAge = 259200 # 秒
 minimumReleaseAgeExcludes = ["@types/node", "typescript"]
 ```
 
+<a id="configuring-with-environment-variables" />
+
 ### 通过环境变量配置
 
 环境变量的优先级高于 `bunfig.toml`。
 
 | 名称                               | 描述                                               |
-| ---------------------------------- | -------------------------------------------------- |
+| ---------------------------------- | --------------------------------------------------------- |
 | `BUN_CONFIG_REGISTRY`              | 设置 npm 注册表（默认值：https://registry.npmjs.org） |
 | `BUN_CONFIG_TOKEN`                 | 为默认注册表设置身份验证令牌                       |
 | `BUN_CONFIG_YARN_LOCKFILE`         | 保存 Yarn v1 风格的 yarn.lock                     |
 | `BUN_CONFIG_SKIP_SAVE_LOCKFILE`    | 不保存锁文件                                       |
 | `BUN_CONFIG_SKIP_LOAD_LOCKFILE`    | 不加载锁文件                                       |
 | `BUN_CONFIG_SKIP_INSTALL_PACKAGES` | 不安装任何软件包                                   |
+| `BUN_CONFIG_HTTP_RETRY_COUNT` | 请求失败后的重试次数（默认：5） |
+| `BUN_CONFIG_HTTP_RETRY_BACKOFF` | 首次重试前的等待时间，单位为毫秒（默认：50） |
+
+连接失败或返回 408、429 或 5xx 响应时，Bun 会重试。每次等待时间翻倍，最多为首次的 40 倍。更长的 `Retry-After` 也会遵循，最多 60 秒。`bun info`、`bun pm whoami`、`bun pm diff`、`bun audit` 和[自动安装](/runtime/auto-install)不会在超时或收到 501 时重试。`bun publish` 始终不会重试上传。
 
 Bun 会在目标平台上使用可用的最快安装方式：在 macOS 上使用 `clonefile`，在 Linux 和 Windows 上使用 `hardlink`。你可以通过 `--backend` 标志更改安装方式。如果 `clonefile` 和 `hardlink` 不可用或出错，则会回退到平台特定的文件复制实现。
 
 Bun 会将从 npm 安装的软件包存储在 `~/.bun/install/cache/${name}@${version}` 中。如果 semver 版本包含 `build` 或 `pre` 标签，Bun 会将其替换为该值的哈希。这可以降低因文件路径过长而导致错误的可能性，但会使确定软件包在磁盘上的安装位置变得更加复杂。
 
-当 `node_modules` 文件夹存在时，Bun 会通过检查预期 `node_modules` 位置中的 `package.json` 里的 `"name"` 和 `"version"` 是否与预期的软件包名称和版本匹配，来决定是否安装软件包。Bun 使用自定义 JSON 解析器，在找到 `"name"` 和 `"version"` 后就会停止解析。
+`node_modules` 文件夹存在时，Bun 会根据已有内容决定是否安装软件包。提升式链接器会检查 `node_modules` 中预期位置的 `package.json`，确认其 `"name"` 和 `"version"` 与预期名称和版本一致。隔离式链接器只检查软件包的[存储条目](/pm/isolated-installs#resolution-algorithm)是否存在。
 
 当不存在 `bun.lock`，或者 `package.json` 中的软件包依赖发生变化时，Bun 会在解析过程中立即下载并提取 tarball。
 
@@ -445,27 +500,57 @@ jobs:
         run: bun run build
 ```
 
+<a id="platform-specific-dependencies" />
+
 ## 平台特定依赖？
 
-Bun 会将 npm 中规范化的 `cpu` 和 `os` 值连同已解析的软件包存储在锁文件中。运行时会跳过为当前目标平台禁用的软件包的下载、提取和安装。这意味着即使最终安装的软件包有所变化，不同平台/架构上的锁文件也不会改变。
+Bun 会将 npm 中归一化的 `cpu`、`os` 和 `libc` 值与解析出来的软件包一同存入锁文件。它在运行时会跳过为当前目标禁用的软件包的下载、解压和安装。因此不同平台及架构即使最终安装了不同的软件包，锁文件也不会变化。
 
-### `--cpu` 和 `--os` 参数
+`@rollup/rollup-linux-x64-gnu` 和 `@rollup/rollup-linux-x64-musl` 等原生软件包使用 `libc` 字段（`"glibc"` 或 `"musl"`）区分两种 Linux 变体。Bun 只在列出这些变体的 `optionalDependencies` 中检查此字段。npm 只在完整元数据中发送 `libc`，Bun 会为名称包含 `linux`、`musl` 或 `glibc` 的软件包请求完整元数据。
+
+在 Linux 上，Bun 会安装与构建时 libc 匹配的变体：常规构建用 glibc，`-musl` 构建用 musl。在其他系统上不检查 `libc`。下面的 `--libc` 标志可以选择其他目标，例如从 macOS 安装面向 Alpine 的软件包。
+
+### `--cpu`、`--os` 和 `--libc` 标志
 
 你可以覆盖目标平台进行包选择：
 
 ```bash
-bun install --cpu=x64 --os=linux
+bun install --cpu=x64 --os=linux --libc=musl
 ```
 
-这些标志会为指定的平台安装包，而不是当前系统。你可以在跨平台构建，或为不同环境准备部署内容时使用它们。
+这些标志可为指定平台安装软件包，代替当前系统。适用于跨平台构建，或为不同环境准备部署，例如在 glibc 机器上为 Alpine 镜像安装软件包。
 
 **`--cpu` 的可接受值**：`arm`、`arm64`、`ia32`、`mips`、`mipsel`、`ppc`、`ppc64`、`s390`、`s390x`、`x32`、`x64`
 
 **`--os` 的可接受值**：`aix`、`darwin`、`freebsd`、`linux`、`openbsd`、`sunos`、`win32`、`android`
 
+**`--libc` 接受的值**：`glibc`、`musl`
+
+每个标志都可重复使用。传入 `*` 可允许所有值，用 `!name` 可排除一个值。`--libc='*'` 会同时安装 glibc 和 musl 变体。
+
+<a id="peer-dependencies" />
+
 ## 对等依赖？
 
-Bun 像 Yarn 一样处理对等依赖：`bun install` 会自动安装它们。如果该依赖在 `peerDependenciesMeta` 中被标记为可选，Bun 会尽可能使用现有的依赖。
+`bun install` 会自动安装同级依赖，选择版本的方式与 pnpm 类似：
+
+1. 如果具有同级依赖的软件包的上层某个软件包依赖了该名称，则会使用该版本。这里的“上层”指父包、父包的父包，以此类推直到工作区和根 `package.json`。即使版本不在范围内，也会这样处理。如果应用依赖 `react@17`，应用使用的每个库都会取得 `react@17`。
+2. 否则，Bun 会选择一个符合所有具有同名同级依赖的软件包要求的版本。优先采用已安装的版本，其次采用注册表中最新的匹配版本。
+3. 如果没有符合所有要求的版本，Bun 不会为每个依赖方安装独立副本，因为 `react` 或 `graphql` 等软件包同时加载两份会出错。如果存在满足自己范围的已安装版本，则相应软件包会使用它。否则，共用其他软件包使用的超出自身范围的版本。
+
+隔离式链接器会在每个使用软件包的位置应用这些规则。提升式链接器通常只安装软件包一次，该副本会加载 `node_modules` 中离它最近的同级依赖版本。如果另一个同级版本位于 `node_modules` 顶层，需要该同级依赖的软件包可以分别获得自己的副本。
+
+在 `peerDependenciesMeta` 中将同级依赖标为可选时，Bun 不会为它执行安装，但会使用已有的版本（如果存在）。
+
+使用 `--verbose` 后，解析依赖的安装过程会打印每个最终超出范围的同级依赖：
+
+```txt
+warn: incorrect peer dependency "react@17.0.2": "react-dom@18.3.1" requires "react@^18.3.1"
+```
+
+要指定版本，请在 `package.json` 的 `dependencies` 中添加该同级依赖。
+
+<a id="lockfile" />
 
 ## 锁文件
 
@@ -473,7 +558,21 @@ Bun 像 Yarn 一样处理对等依赖：`bun install` 会自动安装它们。�
 
 在 Bun 1.2 之前，锁文件采用二进制格式，名为 `bun.lockb`。要将旧锁文件升级为新格式，请运行 `bun install --save-text-lockfile --frozen-lockfile --lockfile-only`，然后删除 `bun.lockb`。
 
+<a id="cache" />
+
 ## 缓存
+
+Bun 会缓存注册表元数据（每个软件包的清单）5 分钟。要在到期前获取新元数据，例如刚发布了新版本时，请使用 `--force`。Bun 会为每个需要解析的版本范围或标签再次查询注册表，并改写缓存的清单：
+
+```bash
+bun add <pkg> --force
+# or, in a project without a lockfile
+bun install --force
+```
+
+Bun 不会重新解析 `bun.lock` 已锁定的版本，会从已缓存的清单读取 `1.2.3` 等确切版本，所以 `--force` 不会为这些版本发出请求。要将 `bun.lock` 中的软件包更新到新版本，请使用 `bun update <pkg>`，它始终不会读取清单缓存。
+
+`bun install --no-cache` 会在本次运行中跳过清单缓存。要关闭某个项目的清单缓存，请在 `bunfig.toml` 的 `[install.cache]` 下设置 `disableManifest = true`。请参阅[全局缓存](/pm/global-cache)。
 
 删除缓存：
 
@@ -482,6 +581,14 @@ bun pm cache rm
 # 或
 rm -rf ~/.bun/install/cache
 ```
+
+<Warning>
+  这也会删除 `<cache>/links/` 中的[全局存储](/pm/global-store)。所有启用 `globalStore = true` 的项目都会建立指向该目录的符号链接。之后请在每个项目中重新运行 `bun install`。如果只是刷新过时的元数据，请改用 `--force`。
+</Warning>
+
+要仅删除超过 30 天的软件包，请参阅 [`bun pm cache prune`](/pm/cli/pm#cache)。
+
+<a id="platform-specific-backends" />
 
 ## 平台特定后端
 
@@ -515,7 +622,7 @@ rm -rf node_modules
 bun install --backend copyfile
 ```
 
-**`symlink`** 通常仅在内部用于 `file:` 依赖（例如 `file:../foo` 和传递的 `file:` 依赖）。`link:` 依赖不会使用此后端；Bun 会将它们安装为指向链接目录的单个符号链接。
+**`symlink`** 为每个文件创建符号链接，避免复制。未传入标志时，Bun 只对依赖自身的包（`"pkg": "file:."`）采用此方法。其他 `file:` 文件夹通过硬链接安装，因此这些文件会从项目的 `node_modules` 解析依赖。`link:` 依赖会作为一个指向目标文件夹的符号链接来安装。
 
 若用 `--backend=symlink` 安装，除非每个依赖都有自己的 `node_modules`，否则 Node.js 不会正确解析依赖的 `node_modules`，除非对 `node` 或 `bun` 使用 `--preserve-symlinks` 参数。详见 [Node.js 关于 `--preserve-symlinks` 文档](https://nodejs.org/api/cli.html#--preserve-symlinks)。
 
@@ -526,11 +633,50 @@ bun --preserve-symlinks ./my-file.js
 node --preserve-symlinks ./my-file.js # https://nodejs.org/api/cli.html#--preserve-symlinks
 ```
 
+<a id="npm-registry-metadata" />
+
 ## npm 注册表元数据
 
 Bun 使用二进制格式缓存 npm 注册表响应。与 JSON 相比，这种格式的加载速度快得多，且磁盘占用通常更小。这些文件位于 `~/.bun/install/cache/*.npm`。文件名格式为 `${hash(packageName)}.npm`。文件名使用哈希，这样 Bun 就不需要为作用域包创建额外目录。
 
 Bun 使用 `Cache-Control` 时会忽略 `Age`。这可以提升性能，但意味着 Bun 获取的 npm 最新软件包版本元数据可能会滞后约 5 分钟。
+
+<a id="flags-from-npm-yarn-and-pnpm" />
+
+## 来自 npm、Yarn 和 pnpm 的标志
+
+为 npm、Yarn 或 pnpm 编写的命令行依然可以使用。`bun install`、`bun ci`、`bun add`、`bun remove` 和 `bun update` 会转换这些标志：
+
+| 标志 | Bun 的行为 |
+| -------------------------------------------------------------- | ----------------------------------------------- |
+| `--save-dev`, `--save-exact`, `--save-optional`, `--save-peer` | `--dev`, `--exact`, `--optional`, `--peer`      |
+| `--no-optional`, `--ignore-optional`                           | `--omit=optional`                               |
+| `--only=production`, `--only=prod`                             | `--omit=dev`                                    |
+| `--production=true`                                            | `--production`                                  |
+| `--package-lock-only`                                          | `--lockfile-only`                               |
+| `--immutable`                                                  | `--frozen-lockfile`                             |
+| `--location=global`                                            | `--global`                                      |
+| `--save-catalog`                                               | `--catalog`                                     |
+| `--shamefully-hoist`                                           | `--linker=hoisted`                              |
+| `--node-linker=hoisted`, `--install-strategy=hoisted`          | `--linker=hoisted`                              |
+| `--node-linker=isolated`, `--install-strategy=linked`          | `--linker=isolated`                             |
+| `--progress=false`                                             | `--no-progress`                                 |
+| `--loglevel=silent`                                            | `--silent`                                      |
+| `--loglevel=error`、`--loglevel=warn` | `--quiet`：隐藏进度条，保留警告 |
+| `--loglevel=verbose`, `--loglevel=silly`                       | `--verbose`                                     |
+| `--loglevel=notice`、`--loglevel=http`、`--loglevel=info` | 无额外操作：维持默认输出 |
+| `--no-audit`、`--no-fund`、`--no-update-notifier` | 无额外操作：安装本来就不会做这些事情 |
+| `--legacy-peer-deps` | 无额外操作：同级依赖冲突本来就不会报错 |
+| `--ignore-engines` | 无额外操作：本来就不检查 `engines` |
+| `--unsafe-perm` | 无额外操作：脚本以当前用户身份运行 |
+| `--non-interactive` | 无额外操作：安装过程中不会提问 |
+| `--prefer-frozen-lockfile` | 无额外操作：这就是默认行为 |
+
+`--name value` 与 `--name=value` 的作用相同。使用 `--legacy-peer-deps` 时，Bun 仍会安装同级依赖，可用 `--omit=peer` 跳过。其他工具有而 Bun 没有对应功能的标志会被忽略，例如 `--ci`、`--no-color`、`--no-package-lock` 和 `--reporter=silent`。如果任何工具都没有某个标志，则会报错，所以 `--frozen-lockfil` 等拼写错误不会被忽略。
+
+`bun update` 使用 `--dev`、`--production` 和 `--no-optional` 选择要更新的内容，因此有些条目的行为不同。在此命令中，`--save-exact` 等同于 `--exact`，其他 `--save-*` 标志不起作用，`--production=true` 会报错，`--no-optional` 会跳过更新 `optionalDependencies` 中的依赖，但仍会安装它们。
+
+<a id="pnpm-migration" />
 
 ## pnpm 迁移
 
@@ -542,22 +688,30 @@ bun install
 
 仅当不存在 `bun.lock` 时才会运行迁移。目前没有用于禁用 pnpm 迁移的选项。
 
+运行 `bun install`、`bun add` 或 `bun pm migrate` 等保存锁文件的命令时，Bun 会同时写入迁移后的 `bun.lock` 及下文列出的 `package.json` 改动。`bun ci`、`bun install --frozen-lockfile`、`--dry-run`、`--no-save` 和 `bun outdated` 等不保存锁文件的命令只会在内存中迁移，不会更改文件。
+
 迁移内容：
+
+<a id="lockfile-migration" />
 
 ### 锁文件迁移
 
 - 将 `pnpm-lock.yaml`（锁文件版本 7–9，包括 pnpm 11 的多文档文件）转换为 `bun.lock`
 - 保留已解析的版本和完整性哈希
 - 保留对等依赖范围和 `peerDependenciesMeta`，因此下一次 `bun install` 不会更改迁移后的锁文件
+- 把 `pnpm-workspace.yaml` 中声明的每个目录条目写入 `bun.lock`，包括工作区暂时未使用的条目（`pnpm-lock.yaml` 只列出已使用的条目），让下次 `bun install` 无需再改动目录
+- 保留 `catalog:` 与 `workspace:` 说明符的原有写法，并记录每个工作区软件包的版本，使 `bun install --frozen-lockfile` 接受迁移后的锁文件，并实际安装 pnpm 为各工作区锁定的版本
 - 迁移 git、GitHub、tarball URL、`file:` 和 `npm:` 别名依赖，包括传递依赖
 - 通过 `pnpm-workspace.yaml` 中的 `namedRegistries` 解析 pnpm 命名注册表（`name@registry:version`）
 - 将注入的工作区包（`dependenciesMeta.*.injected`）转换为普通工作区依赖
 - 处理已修补的依赖，将 pnpm 仅包含哈希的 `patchedDependencies` 条目与补丁文件进行匹配
 - 跳过 `runtime:` 条目（由 pnpm 管理的 Node.js 版本），并显示警告
 
+<a id="workspace-configuration" />
+
 ### 工作区配置
 
-检测到 `pnpm-workspace.yaml` 时，将工作区配置迁移至根 `package.json`：
+Bun 会将 `pnpm-workspace.yaml` 中的设置移入根 `package.json`。只要尚未有 `bun.lock`，而且根 `package.json` 没有 `workspaces` 字段，即使没有 `pnpm-lock.yaml` 也会迁移：
 
 ```yaml pnpm-workspace.yaml icon="file-code"
 packages:
@@ -594,6 +748,8 @@ Bun 会将工作区包列表和 catalog 迁移至 `package.json` 中的 `workspa
 }
 ```
 
+<a id="catalog-dependencies" />
+
 ### 目录依赖
 
 Bun 会保留使用 pnpm `catalog:` 协议的依赖：
@@ -607,13 +763,22 @@ Bun 会保留使用 pnpm `catalog:` 协议的依赖：
 }
 ```
 
+<a id="configuration-migration" />
+
 ### 配置迁移
 
-Bun 会从 `pnpm-lock.yaml` 和 `pnpm-workspace.yaml` 中迁移以下 pnpm 配置：
+Bun 会将以下 pnpm 配置复制到根 `package.json`：
 
-- **overrides** 从 `pnpm.overrides` 迁移至 `package.json` 根级 `overrides`
-- **patchedDependencies** 从 `pnpm.patchedDependencies` 迁移至 `package.json` 根级 `patchedDependencies`
-- **workspace overrides** 应用自 `pnpm-workspace.yaml` 至根 `package.json`
+- **覆盖项**：将 `pnpm.overrides` 复制到 `package.json` 的根级 `overrides`
+- **带补丁的依赖**：将 `pnpm.patchedDependencies` 复制到 `package.json` 的根级 `patchedDependencies`。键如果是裸名称（`foo`）或版本范围（`foo@^1.0.0`），则会针对 `pnpm-lock.yaml` 中使用该补丁的每个版本生成单独的 `foo@<version>` 条目
+- **软件包扩展**：将 `pnpm.packageExtensions` 复制到 `package.json` 的根级 [`packageExtensions`](/pm/package-extensions)
+- **工作区覆盖项**：将 `pnpm-workspace.yaml` 中的 `overrides`、`patchedDependencies` 和 `packageExtensions` 复制到根配置的同名字段
+
+Bun 会保留 `package.json` 中的 `pnpm` 字段。pnpm 从中读取配置，并忽略根级字段，因此 `pnpm install --frozen-lockfile` 仍可供使用 pnpm 的团队成员运行。Bun 读取根级字段，并跳过 `pnpm`。
+
+- **允许执行的构建脚本**：将 `onlyBuiltDependencies`（来自 `pnpm-workspace.yaml` 或 `package.json` 中的 `pnpm.onlyBuiltDependencies`）添加到 `package.json` 的 [`trustedDependencies`](/pm/lifecycle)，使相同的软件包继续运行生命周期脚本
+
+<a id="requirements-and-limitations" />
 
 ### 要求和限制
 
@@ -621,10 +786,45 @@ Bun 会从 `pnpm-lock.yaml` 和 `pnpm-workspace.yaml` 中迁移以下 pnpm 配�
 - 工作区包的 `package.json` 中必须包含 `name` 字段
 - 依赖引用的所有 catalog 条目都必须存在于 catalogs 定义中
 - `pnpm-lock.yaml` 中的每个工作区都必须在磁盘上有对应的 `package.json`（在 Docker 中，请在运行 `bun install` 之前将其复制进去）
-- 不支持相对路径的 `link:` 依赖，以及带有子目录（`resolution.path`）的 git 依赖
-- 如果迁移因上述任一原因失败，Bun 会打印原因，并改为从头开始解析
+- 不支持指定子目录（`resolution.path`）的 Git 依赖
+- 因这些原因导致迁移失败时，Bun 会打印原因并从头解析。上述 `pnpm-workspace.yaml` 中的设置仍会迁移，因此工作区、目录和覆盖项都会保留
 
-迁移完成后，可以安全删除 `pnpm-lock.yaml` 和 `pnpm-workspace.yaml`。
+当仓库中无人继续使用 pnpm 时，可以删除 `pnpm-lock.yaml`、`pnpm-workspace.yaml` 以及 `package.json` 中的 `pnpm` 字段。
+
+<a id="yarn-migration" />
+
+## 迁移 Yarn 项目
+
+如果没有 `bun.lock`，Bun 会以同样方式迁移 `yarn.lock`。Yarn v1 锁文件和 Yarn 2+（“Berry”）锁文件，也就是带 `__metadata` 标头的 YAML 格式，会在 `bun install` 或 `bun pm migrate` 中转换成 `bun.lock`，并保留每个锁定版本。原来的 `yarn.lock` 会保留。
+
+即使 Yarn v1 锁文件早于 `package.json`，也会迁移。Bun 会解析没有条目的依赖，并在警告中列出它们。
+
+只有能保留所有锁定内容时，Bun 才会迁移 Yarn Berry 锁文件。如果软件包、补丁、工作区或依赖有任何一项无法精确迁移，Bun 就会打印原因，跳过迁移并改为从 `package.json` 解析（`bun pm migrate` 会报错退出）。
+
+Yarn Berry 锁文件迁移支持：
+
+- npm 软件包，包括 `npm:` 别名、发行标签和各个软件包的压缩包 URL（`__archiveUrl`）。完整性哈希从注册表取得，因为 Berry 的 `checksum` 是 Yarn 自身缓存归档的哈希
+- `package.json` 中显式写出 Yarn 默认协议的范围：`npm:^1.0.0`、`npm:next` 会改写为 `^1.0.0`、`next`
+- 工作区（来自根 `package.json` 的 `workspaces` 通配模式）及 `workspace:` 范围
+- `patch:` 依赖：项目中的补丁（例如 `.yarn/patches`）会添加到 `package.json` 的 `patchedDependencies`，适用于 npm、Git 和压缩包软件包。`patch:` 中的 `package.json` 范围会改写为补丁所作用的普通范围。Yarn 的内置兼容性补丁会丢弃
+- `file:` 文件夹和压缩包、压缩包 URL，以及 Git / `github:` 依赖（固定在锁定的提交）
+- `link:` 依赖仍然保留为链接。`link:dir` 会改写为 `link:./dir`，因为对 Bun 而言，`link:` 后面的裸名称用来指代通过 [`bun link`](/pm/cli/link) 注册的软件包
+- `portal:` 依赖按 `file:` 依赖的方式安装。Bun 没有此协议，所以范围会改写为 `file:`，并警告该文件夹将通过复制安装，无需建立链接
+- 可选依赖与同级依赖（`dependenciesMeta` / `peerDependenciesMeta`），以及 `conditions`（`os` / `cpu` / `libc`）
+- 根 `package.json` 中的 `resolutions` 按照 Yarn 的方式应用：第一个匹配条目生效，`parent@version/name` 指定所锁定的父包版本
+- `catalog:` 范围从 `.yarnrc.yml` 的 `catalog` / `catalogs` 中读取，并复制到 `package.json` 的 `workspaces` 对象中
+- `.yarnrc.yml` 中的 `packageExtensions`：追加的 `dependencies` 和 `peerDependencies` 会加入 `bun.lock` 中扩展后的软件包，同时将扩展复制到 `package.json` 的 `packageExtensions`
+- Yarn 2 和 3 的锁文件，其中版本范围不加引号（`wrappy: 1`）
+
+限制：
+
+- 如果 `yarn.lock` 含有 Yarn 内置扩展所添加的条目，该扩展就会应用。使用的是 Yarn 4 的扩展列表，扩展添加的 `peerDependencies` 会省略
+- 不迁移 `nodeLinker` 和 `supportedArchitectures` 等 Yarn 设置
+- 完整性哈希来自注册表清单，不检查 Yarn 的 `checksum`
+
+如果 Yarn 配置了自己的注册表（`.yarnrc.yml` 中的 `npmRegistryServer` 或 `npmScopes`，或 `YARN_NPM_REGISTRY_SERVER`），请在 `bunfig.toml` 或 `.npmrc` 配置同一个注册表，再运行迁移。Bun 会从配置的注册表读取各软件包的完整性哈希。Yarn 默认从 `npm.jsr.io` 获取 `@jsr` 作用域的软件包，因此也需要为该作用域设置相同的注册表。
+
+`package.json` 文件的改动（改写的版本范围、`patchedDependencies`、目录、`packageExtensions`）会在写入 `bun.lock` 前立即保存，由与[迁移 pnpm 项目](#pnpm-migration)相同的命令完成。其他命令会在内存中迁移，保留原文件。
 
 ---
 
