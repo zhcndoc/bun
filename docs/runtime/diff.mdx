@@ -1,0 +1,196 @@
+---
+title: 差异比较
+description: 使用 Bun.diff 比较文本和数组，创建、解析及应用统一差异
+---
+
+`Bun.diff` 可以比较文本和数组，还可按统一差异格式创建、解析并应用补丁。
+
+```ts
+import { diff } from "bun";
+
+const patch = diff.createPatch("a\nb\n", "a\nc\n", { oldFileName: "file.txt" });
+// --- file.txt
+// +++ file.txt
+// @@ -1,2 +1,2 @@
+//  a
+// -b
+// +c
+
+diff.applyPatch("a\nb\n", patch); // "a\nc\n"
+```
+
+<a id="compare" />
+
+## 比较
+
+| 函数 | 每个记号代表 |
+| ------------------------------ | ------------------------------------------------------------------------------------------ |
+| `diff.lines(oldText, newText)` | 一行，包含它的 `\n` 或 `\r\n` |
+| `diff.words(oldText, newText)` | 由字母、数字及 `_` 组成的单词、一段连续空格、一个行结束符或其他单个码点 |
+| `diff.chars(oldText, newText)` | 一个码点 |
+| `diff.arrays(oldArr, newArr)` | 一个元素，使用 `===` 比较 |
+
+对于中文、日文和泰文等单词之间没有空格的文字，`words` 会将每个码点视为一个记号。高于 U+FFFF 的字母也同样处理。与其他字母相邻的韩文字母会开启一个新单词。
+
+每个函数返回改动列表。每项改动都是一段连续的记号，`count` 是其中的记号数。
+
+```ts
+Bun.diff.words("the quick fox", "the slow fox");
+// [
+//   { value: "the ", added: false, removed: false, count: 2 },
+//   { value: "quick", added: false, removed: true, count: 1 },
+//   { value: "slow", added: true, removed: false, count: 1 },
+//   { value: " fox", added: false, removed: false, count: 2 },
+// ]
+
+Bun.diff.arrays([1, 2, 3], [1, 3, 4]);
+// [
+//   { value: [1], added: false, removed: false, count: 1 },
+//   { value: [2], added: false, removed: true, count: 1 },
+//   { value: [3], added: false, removed: false, count: 1 },
+//   { value: [4], added: true, removed: false, count: 1 },
+// ]
+```
+
+### `maxEditLength`
+
+传入 `maxEditLength` 可以跳过相似程度很低的输入。若差异添加和移除的记号数超过该值，函数将返回 `undefined`。`hunks` 和 `createPatch` 接受同一个选项。
+
+```ts
+Bun.diff.chars("abc", "xyz", { maxEditLength: 5 }); // undefined
+```
+
+<a id="ignore-differences" />
+
+### 忽略差异
+
+| 选项 | 函数 | 作用 |
+| ------------------ | ------------------------------------------------- | --------------------------------------------- |
+| `ignoreCase` | `lines`、`words`、`chars`、`hunks`、`createPatch` | 记号转换为小写后相等，即视为匹配 |
+| `ignoreWhitespace` | `lines`、`hunks`、`createPatch` | 两行执行 `trim()` 后相等，即视为匹配 |
+| `stripTrailingCr` | `lines`、`hunks`、`createPatch` | 先将两个输入中的 `\r\n` 都替换为 `\n` |
+
+未改动的记号来自新文本，因此使用这些选项生成的补丁不一定能应用到旧文本。
+
+```ts
+Bun.diff.lines("a\n", "  A\n", { ignoreCase: true, ignoreWhitespace: true });
+// [{ value: "  A\n", added: false, removed: false, count: 1 }]
+```
+
+<a id="large-inputs" />
+
+### 大规模输入
+
+Bun 会查找最短的差异，并限制为此搜索所做的工作。上限按步骤计数，因此同一输入在不同机器上得到同一结果。
+
+仅出现在其中一个输入中的记号不计入此上限。满足以下任一条件时，输入通常在此上限内：
+
+- 每个输入最多约有 70,000 个记号。
+- 差异最多约有 8,000 项新增和 8,000 项移除。内容重复较多的文本会更快达到上限。
+- 重复记号不多，例如有大量顺序不同且各自唯一的文本行。
+
+超出上限后，Bun 返回仍然正确但可能比最短结果更长的差异，`maxEditLength` 会以这个差异为准。
+
+<a id="create-a-patch" />
+
+## 创建补丁
+
+`diff.createPatch` 返回统一差异。如果文本相同，则返回 `""`。
+
+```ts
+Bun.diff.createPatch(oldText, newText, {
+  oldFileName: "a/file.txt", // defaults to newFileName
+  newFileName: "b/file.txt", // defaults to oldFileName
+  oldHeader: "2024-01-01", // text after the old name
+  newHeader: "2024-01-02", // text after the new name
+  context: 3, // unchanged lines around each change. Default: 3. Infinity for the whole file
+});
+```
+
+没有文件名时，补丁从第一行 `@@` 开始。Bun 对带特殊字符的名称使用与 Git 相同的引号规则。
+
+`diff.hunks` 以对象形式返回相同的信息。
+
+```ts
+Bun.diff.hunks("a\nb\nc\n", "a\nx\nc\n", { context: 1 });
+// [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: [" a", "-b", "+x", " c"] }]
+```
+
+<a id="parse-a-patch" />
+
+## 解析补丁
+
+`diff.parsePatch` 可读取 `diff -u`、`git diff`、`git format-patch`、`svn diff` 和 `hg diff` 的输出。它为每个文件返回一个条目，分块或文件标头格式错误时会抛出 `SyntaxError`。
+
+```ts
+for (const file of Bun.diff.parsePatch(await Bun.$`git diff`.text())) {
+  console.log(file.newFileName, file.hunks.length);
+}
+```
+
+文件名按补丁中原样读取。用作路径之前请检查这些名称。
+
+来自 `git diff` 的条目会带有 `isGit: true`。如果补丁指明对应状态或模式，也会包含 `isRename`、`isCopy`、`isCreate`、`isDelete`、`isBinary`、`oldMode` 和 `newMode`。
+
+<a id="apply-a-patch" />
+
+## 应用补丁
+
+`diff.applyPatch` 可以接收针对单个文件的统一差异、`parsePatch` 返回的条目，或分块数组。它会返回应用补丁后的文本。如果任意分块无法应用，就会抛出异常并说明原因。
+
+```ts
+try {
+  await Bun.write(path, Bun.diff.applyPatch(source, patch));
+} catch (error: any) {
+  console.error(error.message); // Hunk 2 does not apply: expected "  return a;" at line 14, found "  return b;"
+}
+```
+
+| 错误 | 情况 |
+| ---------------------------------- | ------------------------------------------------------------------------- |
+| `code: "ERR_PATCH_DOES_NOT_APPLY"` | 分块无法匹配源文本，或源文本已包含其改动 |
+| `SyntaxError` | 不是统一差异，或文本被截断，或 `@@` 中的数量有误 |
+| `code: "ERR_INVALID_ARG_VALUE"` | 补丁修改多个文件或修改二进制文件 |
+
+`applyPatch` 始终会检查内容差异。分块保留或删除的行必须完全匹配。不过它允许补丁或源文本在传递过程中发生以下变化：
+
+- **移动的行。** 如果分块在 `oldStart` 处不匹配，Bun 会使用上一分块后距离最近的匹配行。搜索有步数上限。如果最后一个分块的改动前有未改变的行，改动后却没有，Bun 会先尝试源文本末尾。
+- **行结束符。** 如果源文本只有 `\r\n` 而补丁只有 `\n`，或反过来，Bun 会先转换补丁。用 `context: 0` 生成的补丁如果添加了另一种行结束符，新增的行也会转换。
+- **补丁周围的文字。** 例如 Markdown 围栏或电子邮件文本，但如果紧随分块的一行以空格、`+` 或 `-` 开头，则不适用。
+- **被剪裁的补丁。** 可缺少最后一个行结束符，也可连同省略至多三个未改动的空行。未改动空行开头的空格也可省略。
+
+如果分块带上下文且增加行，而源文本在 `oldStart` 处已包含该结果，Bun 会拒绝。只移除行的分块，或通过 `context: 0` 生成的分块，可能可以应用两次。
+
+添加或移除带有 `\ No newline at end of file` 标记的行的分块，必须到达源文本末尾。
+
+`git apply` 对行结束符、剪裁过的补丁及上下文较少的分块要求更严格。它会忽略更多种类的补丁周围文本。
+
+<a id="migrate-from-the-diff-package" />
+
+## 从 `diff` 软件包迁移
+
+改动、分块和解析后的补丁与 [`diff`](https://github.com/kpdecker/jsdiff) 9 的结构相同。有多种最短差异时，只要未达到[大规模输入上限](#large-inputs)，Bun 会选取同一个结果。
+
+| `diff`                                                    | `Bun.diff`                                                          |
+| --------------------------------------------------------- | ------------------------------------------------------------------- |
+| `diffLines(a, b)`                                         | `lines(a, b)`                                                       |
+| `diffWordsWithSpace(a, b)`                                | `words(a, b)`                                                       |
+| `diffChars(a, b)`                                         | `chars(a, b)`                                                       |
+| `diffArrays(a, b)`                                        | `arrays(a, b)`                                                      |
+| `structuredPatch(oldName, newName, a, b).hunks`           | `hunks(a, b)`                                                       |
+| `createPatch(name, a, b)`                                 | `createPatch(a, b, { oldFileName: name })`                          |
+| `createTwoFilesPatch(oldName, newName, a, b)`             | `createPatch(a, b, { oldFileName: oldName, newFileName: newName })` |
+| `parsePatch(patch)`                                       | `parsePatch(patch)`                                                 |
+| `applyPatch(source, patch)`, `applyPatch(source, parsed)` | `applyPatch(source, patch)`, `applyPatch(source, parsed)`           |
+
+差异如下：
+
+- `words` 在所有用空格分隔单词的文字中保留完整的单词。`diffWordsWithSpace` 只对拉丁字母这样处理。
+- `context` 默认为 3。与 `git diff` 一样，单行范围写作 `@@ -1 +1 @@`。
+- `createPatch` 不会写入 `Index:` 和 `===` 行，文本相同时会返回 `""`。和 Git 一样，文件名带空格时，它会在名称后写入制表符。
+- `applyPatch` 会抛出异常，不返回 `false`。以下情况也会抛出：文本不是补丁、补丁为二进制补丁、添加行的分块已经在 `oldStart` 有对应结果、分块只能匹配在上一分块之前的位置，或分块在文件末尾之前放置了没有换行符的行。
+- 和 `git apply` 一样，对于原本在源文本末尾生成的分块，`applyPatch` 会首先尝试源文本末尾，超出末尾的插入会追加到末尾。
+- 如果文本不含补丁，`parsePatch` 返回 `[]`。如果 `@@` 行缺失或格式错误，或补丁在最后一个分块结束前中断（剪裁的补丁除外），则会抛出异常。它接受 `git format-patch` 的 `-- ` 签名行，会为 `GIT binary patch` 设置 `isBinary`，并为 `svn diff --git` 中的每个文件返回一个条目。
+- `parsePatch` 会跳过文件标头前文本中的 `--- text` 和 `+++ text` 行，除非它们成对出现或位于 `Index:` 行之后。若一行 `=` 后面既无文件标头也无分块，则不返回条目。
+- `parsePatch` 和 `applyPatch` 接受行结束符已转换为 `\r\n` 的补丁。分块行会保留 `\r`。被剪裁的补丁会恢复其最后一行的此字符，文件名则不会加上该字符。
+- 仅支持本页面列出的选项。`timeout`、`callback`、`comparator`、`oneChangePerToken`、`intlSegmenter`、`newlineIsToken`、`ignoreNewlineAtEof`、`headerOptions`、`fuzzFactor` 和 `compareLine` 为真值时会抛出异常。`arrays` 中的 `ignoreCase` 及 `autoConvertLineEndings: false` 也会导致异常。请用 [`maxEditLength`](#maxeditlength) 代替 `timeout`。

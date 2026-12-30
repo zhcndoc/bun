@@ -1,0 +1,113 @@
+# 命令行用法
+
+```bash
+bun fmt [flags] [files, directories, or globs]
+```
+
+### 模式
+
+<ParamField path="-c, --check" type="boolean">
+  不写入文件。如有文件需要格式化，则以状态码 1 退出
+</ParamField>
+
+<ParamField path="-l, --list-different" type="boolean">
+  类似 <code>--check</code>，但仅输出文件名
+</ParamField>
+
+<ParamField path="--stdin-filepath" type="string">
+  按此文件的格式处理标准输入并输出结果
+</ParamField>
+
+<ParamField path="--init" type="boolean">
+  在 <code>bunfig.toml</code> 中添加 <code>[fmt]</code> 节
+</ParamField>
+
+<ParamField path="--doctor" type="boolean">
+  显示 Bun 如何使用你的 Prettier 或 oxfmt 配置，以及可以移除哪些包
+</ParamField>
+
+<ParamField path="--no-script" type="boolean">
+  即使项目有 <code>fmt</code> 脚本，也运行格式化器
+</ParamField>
+
+### 文件
+
+<ParamField path="--staged" type="boolean">
+  仅格式化 Git 中已暂存的文件，并重新暂存这些文件
+</ParamField>
+
+<ParamField path="--changed" type="string">
+  仅格式化相对于某个 Git 引用有变化的文件。默认使用默认分支
+</ParamField>
+
+<ParamField path="--ignore-pattern" type="string">
+  跳过匹配此 glob 的文件。可多次指定
+</ParamField>
+
+### 选项
+
+<ParamField path="--print-width" type="number" default="80">
+  在指定的列处换行
+</ParamField>
+
+<ParamField path="--tab-width" type="number" default="2">
+  每级缩进的空格数
+</ParamField>
+
+<ParamField path="--use-tabs" type="boolean">
+  使用制表符缩进
+</ParamField>
+
+<ParamField path="--no-semi" type="boolean">
+  仅在必要时输出分号
+</ParamField>
+
+<ParamField path="--single-quote" type="boolean">
+  使用单引号
+</ParamField>
+
+<ParamField path="--trailing-comma" type="string" default="all">
+  <code>all</code>、<code>es5</code> 或 <code>none</code>
+</ParamField>
+
+<ParamField path="--sort-imports" type="boolean">
+  对导入排序并分组
+</ParamField>
+
+<ParamField path="--sort-tailwindcss" type="boolean">
+  排序 Tailwind CSS 类名
+</ParamField>
+
+<ParamField path="--sort-package-json" type="boolean">
+  对 <code>package.json</code> 的键排序
+</ParamField>
+
+<ParamField path="--jsdoc" type="boolean">
+  格式化 JSDoc 注释
+</ParamField>
+
+<ParamField path="--svelte" type="boolean">
+  格式化 Svelte 组件。没有 Prettier 或 oxfmt 配置时默认启用
+</ParamField>
+
+<ParamField path="--no-svelte" type="boolean">
+  跳过格式化 Svelte 组件
+</ParamField>
+
+<ParamField path="--no-editorconfig" type="boolean">
+  跳过读取 <code>.editorconfig</code>
+</ParamField>
+
+所有 [Prettier 选项](https://prettier.io/docs/options)也都是标志。
+
+### 输出
+
+<ParamField path="--log-level" type="string" default="log">
+  <code>silent</code>、<code>error</code>、<code>warn</code>、<code>log</code> 或 <code>debug</code>
+</ParamField>
+
+<ParamField path="--threads" type="number">
+  线程数。默认每个 CPU 核心使用一个线程
+</ParamField>
+
+`bun fmt` 也接受 Prettier 和 oxfmt 的标志。运行 `bun fmt --help --all` 查看这些标志。

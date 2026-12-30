@@ -72,6 +72,18 @@ bun remove <package>
   与 <code>--ca</code> 相同，但作为证书的文件路径
 </ParamField>
 
+<ParamField path="--use-system-ca" type="boolean">
+  使用系统的受信任证书颁发机构
+</ParamField>
+
+<ParamField path="--use-openssl-ca" type="boolean">
+  使用 OpenSSL 的默认 CA 存储
+</ParamField>
+
+<ParamField path="--use-bundled-ca" type="boolean">
+  使用捆绑的 CA 存储
+</ParamField>
+
 <ParamField path="--registry" type="string">
   默认使用指定的注册表，覆盖 <code>.npmrc</code>、<code>bunfig.toml</code> 和环境变量
 </ParamField>
@@ -79,7 +91,7 @@ bun remove <package>
 ### 执行控制与验证
 
 <ParamField path="--dry-run" type="boolean">
-  解析此更改，但不移除软件包、不更新 <code>package.json</code> 或保存锁文件（项目自身的生命周期脚本仍会运行）
+  只解析变更，跳过移除包、更新 <code>package.json</code>、保存锁文件及运行项目的生命周期脚本
 </ParamField>
 
 <ParamField path="--force" type="boolean">
@@ -138,12 +150,20 @@ bun remove <package>
   设置特定的当前工作目录
 </ParamField>
 
+<ParamField path="--env-file" type="string">
+  从指定文件加载环境变量
+</ParamField>
+
+<ParamField path="--no-env-file" type="boolean">
+  禁用 .env 文件的自动加载
+</ParamField>
+
 ### 高级与性能
 
 <ParamField path="--backend" type="string">
   安装依赖项的平台特定优化。可能的值：<code>clonefile</code>（macOS 上的默认值）、<code>hardlink</code>（Linux 和 Windows 上的默认值）、<code>symlink</code>、<code>copyfile</code>
 </ParamField>
 
-<ParamField path="--network-concurrency" type="number" default="48">
-  最大并发网络请求数（默认 48）
+<ParamField path="--network-concurrency" type="number" default="64">
+  并发网络请求数上限（默认 64）
 </ParamField>

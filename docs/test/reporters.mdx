@@ -7,7 +7,11 @@ description:
 
 ---
 
+<a id="built-in-reporters" />
+
 ## 内置报告工具
+
+<a id="default-console-reporter" />
 
 ### 默认控制台报告工具
 
@@ -41,6 +45,8 @@ test/package-json-lint.test.ts:
 Ran 4 tests across 1 file. [9.00ms]
 ```
 
+<a id="dots-reporter" />
+
 ### 点状报告工具
 
 点状报告工具会为通过的测试显示 `.`，并为失败的测试输出完整的错误详情，适用于大型测试套件。
@@ -50,9 +56,13 @@ bun test --dots
 bun test --reporter=dots
 ```
 
+<a id="junit-xml-reporter" />
+
 ### JUnit XML 报告工具
 
 对于 CI/CD 环境，Bun 可以生成 JUnit XML 报告。JUnit XML 是一种广泛采用的测试结果格式，许多 CI/CD 系统都可以解析，包括 GitLab 和 Jenkins。
+
+<a id="using-the-junit-reporter" />
 
 #### 使用 JUnit 报告工具
 
@@ -62,7 +72,19 @@ bun test --reporter=dots
 bun test --reporter=junit --reporter-outfile=./junit.xml
 ```
 
-控制台输出不会改变；Bun 会在测试运行结束时将 JUnit XML 报告写入指定路径。
+控制台照常输出。测试运行结束后，Bun 会将 JUnit XML 报告写入指定路径，并在目录不存在时创建它。
+
+报告会省略 XML 1.0 无法表示的字符，例如大部分控制字符和 U+FFFE。
+
+每个已运行的测试文件都有一个 `<testsuite>`，即使其中没有测试。其 `timestamp` 是文件的启动时间，采用 `Date.prototype.toISOString()` 格式。
+
+测试运行时的未捕获异常或未处理拒绝会使该测试失败，并在其 `<failure>`、`<flakyFailure>` 或 `<rerunFailure>` 上带有 `uncaught="true"`。例如计时器抛出错误，或测试未等待的 Promise 拒绝时都会发生。若测试函数本身抛错、返回被拒绝的 Promise，或调用 `done(error)`，该属性不会出现。
+
+在所有测试之外发生的错误，会在文件的 `<testsuite>` 中以名为 `(unhandled error)` 的失败 `<testcase>` 报告。例如测试文件或预加载脚本加载时抛错、有语法错误，或导入不存在的模块。
+
+使用 `--parallel` 时，worker 崩溃所涉及的文件会有一个名为 `(worker crashed)` 的失败 `<testcase>`。因崩溃未执行完或尚未开始的文件会得到名为 `(aborted)` 的条目。发生 `SIGINT` 或 `SIGTERM` 后，已在运行的文件会得到名为 `(interrupted)` 的条目，尚未开始的文件会得到名为 `(aborted)` 的条目。
+
+<a id="configuring-via-bunfig-toml" />
 
 #### 通过 bunfig.toml 配置
 
@@ -73,6 +95,50 @@ bun test --reporter=junit --reporter-outfile=./junit.xml
 junit = "path/to/junit.xml"  # JUnit XML 报告的输出路径
 ```
 
+<a id="describe-blocks-in-junit-reports" />
+
+#### JUnit 报告中的 describe 块
+
+默认情况下，各个 `describe` 块会成为其文件的 `<testsuite>` 中嵌套的 `<testsuite>`。部分工具只读取直接位于文件 `<testsuite>` 内的 `<testcase>` 元素。对于这类工具，请使用 `--reporter-junit-suites=flat`：
+
+```sh terminal icon="terminal"
+bun test --reporter=junit --reporter-outfile=./junit.xml --reporter-junit-suites=flat
+```
+
+```toml title="bunfig.toml" icon="settings"
+[test.reporter]
+junit = "path/to/junit.xml"
+junitSuites = "flat"  # "nested" (default) or "flat"
+```
+
+此时报告中的每个文件会对应一个 `<testsuite>`，测试名会加上其 `describe` 块的名称作为前缀，`classname` 则是该文件：
+
+```xml junit.xml icon="file-code"
+<testsuite name="math.test.ts" file="math.test.ts" tests="1" ...>
+  <testcase name="add &gt; negative numbers &gt; returns the sum" classname="math.test.ts" file="math.test.ts" line="5" ... />
+</testsuite>
+```
+
+<a id="retried-tests" />
+
+#### 重试的测试
+
+配置了 [`retry`](/test/writing-tests#retries-and-repeats) 的测试对应一个 `<testcase>`，其中包含最终结果。最后一次运行之前的尝试会写入与 Maven Surefire 相同的元素，CI 工具可读取这些元素以识别不稳定的测试：
+
+```xml junit.xml icon="file-code"
+<testcase name="passes on the third attempt" ...>
+  <flakyFailure type="Error" message="attempt 1">...</flakyFailure>
+  <flakyFailure type="Error" message="attempt 2">...</flakyFailure>
+</testcase>
+<testcase name="never passes" ...>
+  <failure type="Error" message="attempt 3">...</failure>
+  <rerunFailure type="Error" message="attempt 1">...</rerunFailure>
+  <rerunFailure type="Error" message="attempt 2">...</rerunFailure>
+</testcase>
+```
+
+<a id="environment-variables-in-junit-reports" />
+
 #### JUnit 报告中的环境变量
 
 JUnit 报告工具会将环境信息作为 `<properties>` 包含在 XML 输出中，因此你可以了解测试运行所对应的环境和提交。
@@ -80,10 +146,12 @@ JUnit 报告工具会将环境信息作为 `<properties>` 包含在 XML 输出�
 在可用时，它会包含以下环境变量：
 
 | 环境变量                                                              | 属性名称     | 说明                  |
-| --------------------------------------------------------------------- | ------------ | --------------------- |
+| ----------------------------------------------------------------------- | ------------- | ---------------------- |
 | `GITHUB_RUN_ID`、`GITHUB_SERVER_URL`、`GITHUB_REPOSITORY`、`CI_JOB_URL` | `ci`         | CI 构建信息           |
 | `GITHUB_SHA`、`CI_COMMIT_SHA`、`GIT_SHA`                              | `commit`     | Git 提交标识          |
 | 系统主机名                                                            | `hostname`   | 机器主机名            |
+
+<a id="current-limitations" />
 
 #### 当前限制
 
@@ -91,6 +159,8 @@ JUnit 报告工具不包含：
 
 - 各个测试的 `stdout` 和 `stderr` 输出
 - 每个测试用例的精确时间戳字段
+
+<a id="github-actions-reporter" />
 
 ### GitHub Actions 报告工具
 
@@ -100,9 +170,13 @@ JUnit 报告工具不包含：
 
 ---
 
+<a id="custom-reporters" />
+
 ## 自定义报告工具
 
 你可以使用 Bun 针对 WebKit 检查器协议的测试专用扩展来实现自定义测试报告器，从而实时报告测试执行的详细信息。
+
+<a id="inspector-protocol-for-testing" />
 
 ### 测试检查器协议
 
@@ -110,6 +184,8 @@ Bun 使用两个自定义域扩展了标准 WebKit 检查器协议：
 
 1. **TestReporter**：报告测试发现、开始和结束事件
 2. **LifecycleReporter**：报告测试执行期间的错误和异常
+
+<a id="key-events" />
 
 ### 关键事件
 

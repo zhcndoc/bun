@@ -76,9 +76,12 @@ bun patch <package>@<version>
   仅安装至少在 N 秒前发布的包（安全功能）
 </ParamField>
 
+<ParamField path="--minimum-release-age-excludes" type="string">
+  不受 <code>--minimum-release-age</code> 约束的包，可用逗号分隔或多次指定，会替换 bunfig.toml 中的列表
+</ParamField>
+
 <ParamField path="--dry-run" type="boolean">
-  不安装包、不更新 <code>package.json</code>，也不保存锁文件。仍会将包复制到{" "}
-  <code>node_modules</code> 以供打补丁，并且 <code>--commit</code> 仍会写入补丁文件
+  输出命令将执行的操作，适用于指定或省略 <code>--commit</code> 的情况，并保持项目原样
 </ParamField>
 
 <ParamField path="--force" type="boolean">
@@ -99,12 +102,24 @@ bun patch <package>@<version>
   同 <code>--ca</code>，但为证书文件路径
 </ParamField>
 
+<ParamField path="--use-system-ca" type="boolean">
+  使用系统的受信任证书颁发机构
+</ParamField>
+
+<ParamField path="--use-openssl-ca" type="boolean">
+  使用 OpenSSL 的默认 CA 存储
+</ParamField>
+
+<ParamField path="--use-bundled-ca" type="boolean">
+  使用捆绑的 CA 存储
+</ParamField>
+
 <ParamField path="--registry" type="string">
   使用指定的注册表，覆盖 <code>.npmrc</code>、<code>bunfig.toml</code> 及环境变量
 </ParamField>
 
-<ParamField path="--network-concurrency" type="number" default="48">
-  最大并发网络请求数（默认48）
+<ParamField path="--network-concurrency" type="number" default="64">
+  并发网络请求数上限（默认 64）
 </ParamField>
 
 ### 性能与资源
@@ -155,6 +170,10 @@ bun patch <package>@<version>
   覆盖可选依赖的操作系统（例如 <code>linux</code>，<code>darwin</code>，<code>*</code> 表示全部）
 </ParamField>
 
+<ParamField path="--libc" type="string">
+  覆盖可选依赖使用的 libc（例如 <code>glibc</code>、<code>musl</code>，或用 <code>*</code> 代表所有）
+</ParamField>
+
 ### 全局配置与上下文
 
 <ParamField path="--config" type="string">
@@ -163,6 +182,14 @@ bun patch <package>@<version>
 
 <ParamField path="--cwd" type="string">
   设置当前工作目录
+</ParamField>
+
+<ParamField path="--env-file" type="string">
+  从指定文件加载环境变量
+</ParamField>
+
+<ParamField path="--no-env-file" type="boolean">
+  禁用 .env 文件的自动加载
 </ParamField>
 
 ### 帮助

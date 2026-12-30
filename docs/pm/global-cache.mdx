@@ -9,20 +9,22 @@ Bun 会将从注册表下载的每个软件包存储在全局缓存中，缓存�
 
 ```toml bunfig.toml icon="settings"
 [install.cache]
-# 缓存使用的目录
+# the directory to use for the cache
 dir = "~/.bun/install/cache"
 
-# 为 true 时，不从全局缓存加载。
-# 但 Bun 可能仍然会写入 node_modules/.cache
+# when true, don't use the global cache or cached registry metadata (same as `cache = false`).
+# Bun extracts packages to node_modules/.cache instead
 disable = false
 
-# 为 true 时，总是从注册表解析最新版本
+# when true, always resolve the latest versions from the registry
 disableManifest = false
 ```
 
 </Accordion>
 
 ---
+
+<a id="minimizing-re-downloads" />
 
 ## 减少重复下载
 
@@ -31,7 +33,7 @@ disableManifest = false
 <Accordion title="安装详情">
 如果 semver 版本带有预发布后缀（`1.0.0-beta.0`）或构建后缀（`1.0.0+20220101`），Bun 会将后缀替换为该值的哈希，以降低长文件路径导致错误的可能性。
 
-当 `node_modules` 文件夹存在时，Bun 会在安装前检查 `node_modules` 是否包含所有预期的软件包及其对应版本。如果是，则 `bun install` 完成。Bun 使用自定义 JSON 解析器，在找到 `"name"` 和 `"version"` 后立即停止解析。
+如果 `node_modules` 文件夹存在，Bun 会在安装前确认 `node_modules` 中是否已有所有预期的软件包及对应版本。如果已经满足，`bun install` 就会结束。提升式链接器会读取各已安装 `package.json` 中的 `"name"` 和 `"version"`，隔离式链接器只会检查软件包的[存储条目](/pm/isolated-installs#resolution-algorithm)是否存在。
 
 如果缺少软件包，或其版本与 `package.json` 不兼容，Bun 会在缓存中查找兼容的模块。如果缓存中有，则 Bun 会将其安装到 `node_modules`。否则，Bun 会从注册表下载软件包，然后进行安装。
 
@@ -39,11 +41,15 @@ disableManifest = false
 
 ---
 
+<a id="fast-copying" />
+
 ## 快速复制
 
 软件包下载到缓存后，Bun 仍需将这些文件复制到 `node_modules`。为此，它会使用最快的系统调用：在 Linux 和 Windows 上使用硬链接，在 macOS 上使用 `clonefile`。
 
 ---
+
+<a id="saving-disk-space" />
 
 ## 节省磁盘空间
 
@@ -58,7 +64,9 @@ macOS 上也是如此，但有一个例外。Bun 在 macOS 上使用写时复制
 - **`clonefile`**：macOS 上的默认选项。
 - **`clonefile_each_dir`**：与 `clonefile` 类似，但会按目录逐个克隆每个文件。仅适用于 macOS，且通常比 `clonefile` 慢。
 - **`copyfile`**：上述选项失败时使用的回退方案。这是最慢的选项。在 macOS 上，它使用 `fcopyfile()`；在 Linux 上，它使用 `copy_file_range()`。
-- **`symlink`**：为每个文件创建符号链接，而不是复制文件。只有提升式安装会使用它：`--backend=symlink` 会将其应用于每个软件包（macOS 和 Linux；Windows 会忽略该标志）；不使用该标志时，Bun 仅会将其用于项目目录之外的 `file:` 依赖项（例如 `file:../foo`）以及传递性 `file:` 依赖项。
+- **`symlink`**：仅限提升式安装，为每个文件建立符号链接，避免复制。Windows 会忽略 `--backend=symlink`。未传入标志时，Bun 只对依赖自身的软件包（`"pkg": "file:."`）使用此方式。
+
+`file:` 文件夹通过硬链接安装，无法使用硬链接时则复制，不包含其 `node_modules`。如果文件夹中有文件被添加、移除或替换，`bun install` 会再次安装该文件夹。
 
 如果使用 `--backend=symlink` 安装，Node.js 不会解析依赖项的 node_modules，除非每个依赖项都有自己的 `node_modules` 文件夹，或者你向 `node` 传递 `--preserve-symlinks`。请参阅 [Node.js 关于 `--preserve-symlinks` 的文档](https://nodejs.org/api/cli.html#--preserve-symlinks)。
 

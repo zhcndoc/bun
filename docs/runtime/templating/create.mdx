@@ -13,6 +13,8 @@ description: 从 React 组件、`create-<template>` npm 包、GitHub 仓库或�
 
 要创建空项目，请使用 [`bun init`](/runtime/templating/init)。
 
+<a id="from-a-react-component" />
+
 ## 从 React 组件创建
 
 `bun create ./MyComponent.tsx` 会将已有的 React 组件转变成一个包含热重载和生产构建的一体化开发环境。
@@ -41,6 +43,8 @@ bun create ./MyComponent.jsx # 同时支持 .tsx
 🚀 **Create React App 的继任者** — `bun create <component>` 提供了开发者们喜爱的 Create React App 体验，但配备了现代工具链、更快的构建速度以及后端支持。
 </Note>
 
+<a id="how-this-works" />
+
 #### 工作原理
 
 当你运行 `bun create <component>` 时，Bun 会：
@@ -55,6 +59,10 @@ bun create ./MyComponent.jsx # 同时支持 .tsx
    - `${component}.client.tsx` (前端入口点)
    - `${component}.css`
 7. 启动前端开发服务器。
+
+若 `${component}.css` 已存在，只有其内容与 `bun create` 生成的样式表完全一致时，Bun 才会替换它。否则 Bun 会保留文件并输出 `(already exists, skipping)`。传入 `--force` 会覆盖 Bun 原本会保留的所有文件，包括 `package.json`。Bun 每次运行都会覆盖 `${component}.html`、`${component}.client.tsx` 和 `${component}.build.ts`，因此请将自定义内容放在其他文件中。
+
+<a id="using-tailwindcss-with-bun" />
 
 ### 在 Bun 中使用 TailwindCSS
 
@@ -84,6 +92,10 @@ Bun 还会写入一个 `${component}.css` 文件，并在文件顶部添加 `@im
 @import "tailwindcss";
 ```
 
+如果 Bun 保留了你的 `${component}.css`，请在文件顶部添加 `@import "tailwindcss";` 以使用 Tailwind CSS 工具类。
+
+<a id="using-shadcn/ui-with-bun" />
+
 ### 在 Bun 中使用 `shadcn/ui`
 
 [`shadcn/ui`](https://ui.shadcn.com/) 是一个用于构建 Web 应用程序的组件库工具。
@@ -104,9 +116,14 @@ bunx shadcn@canary add accordion button # 以及其他组件
 - `tsconfig.json`，将 `"@/*"` 别名指向 `"src/*"` 或 `.`（具体取决于是否存在 `src/` 目录）
 - `components.json`，以便 shadcn/ui 知道这是一个 shadcn/ui 项目
 - `styles/globals.css` 文件，按照 shadcn/ui 的预期配置 Tailwind v4
+- `lib/utils.ts` 文件，包含 shadcn/ui 组件会导入的 `cn()` 辅助函数
 - `${component}.build.ts` 文件，该文件使用配置了 `bun-plugin-tailwind` 的方式为生产环境构建组件
 
+Bun 会保留已存在的 `tsconfig.json`、`components.json`、`styles/globals.css` 或 `lib/utils.ts`。如果 Bun 保留了你的 `${component}.css`，请在文件顶部加上 `@import url("@/styles/globals.css");` 以加载 shadcn/ui 主题。
+
 使用 `bun create ./MyComponent.jsx` 可以在本地运行由 [Claude](https://claude.ai) 或 ChatGPT 等 LLM 生成的代码。
+
+<a id="from-npm" />
 
 ## 从 npm 创建
 
@@ -122,6 +139,8 @@ bunx create-remix
 ```
 
 有关使用说明，请参阅 `create-<template>` 包的文档。对于 `react` 和 `next`，Bun 不会运行任何包；它只会打印一条消息，指向 `react-app`/`vite` 和 `next-app`。
+
+<a id="from-github" />
 
 ## 从 GitHub 创建
 
@@ -143,16 +162,14 @@ bun create github.com/<user>/<repo> mydir
 
 - 下载模板
 - 将所有模板文件复制到目标文件夹
-- 使用 `bun install` 安装依赖
 - 初始化一个全新的 Git 仓库。使用 `--no-git` 标志可选择退出。
+- 使用 `bun install` 安装依赖
 
 <Note>默认情况下，Bun _不会覆盖_ 已有文件。使用 `--force` 标志可覆盖这些文件。</Note>
 
-## 从本地模板创建
+<a id="from-a-local-template" />
 
-<Warning>
-  与远程模板不同，使用本地模板运行 `bun create` 时，如果目标文件夹已经存在，会删除整个目标文件夹。
-</Warning>
+## 从本地模板创建
 
 你可以在本地文件系统上定义自定义模板。将它们放在以下目录之一：
 
@@ -160,6 +177,10 @@ bun create github.com/<user>/<repo> mydir
 - `<项目根目录>/.bun-create/<name>`：项目专属模板目录
 
 <Note>设置 `BUN_CREATE_DIR` 环境变量可以更改全局模板路径。</Note>
+
+也可以传入模板目录的绝对路径：`bun create /path/to/template mydir`。
+
+本地模板也会合并到已存在的目标目录中。Bun 只在传入 `--force` 时_覆盖_已有文件，且不会删除模板中未包含的文件。如果原位置是一个符号链接，模板中对应的文件或目录会被视为与已有文件冲突。Bun 始终避免通过该链接写入，传入 `--force` 则会替换链接本身。
 
 要创建本地模板，请在 `$HOME/.bun-create` 中创建一个以模板命名的目录。
 
@@ -178,6 +199,8 @@ cd foo
 ```
 
 在文件系统的其他位置运行 `bun create foo`，以验证 Bun 是否能找到你的本地模板。
+
+<a id="setup-logic" />
 
 #### 设置逻辑
 
@@ -200,7 +223,9 @@ cd foo
 }
 ```
 
-`preinstall` 和 `postinstall` 接受字符串或字符串数组。数组中的命令会按顺序运行。
+`preinstall` 和 `postinstall` 接收单个命令或命令数组，并按顺序执行。与 `package.json` 脚本一样，每条命令通过 shell 在目标目录运行。如果是 `package.json` 中的脚本名，Bun 就运行该脚本。任何命令或 `bun install` 失败时，`bun create` 会以对应的退出码结束。即便模板没有依赖，也会运行这些命令。
+
+`--no-install` 和 `--ignore-scripts` 会跳过这些命令。在运行 `bun create` 的目录中禁用生命周期脚本也能跳过这些命令。可以在 `bunfig.toml` 的 `[install]` 下设置 `ignoreScripts = true`，或者在 `.npmrc` 中设置 `ignore-scripts=true`。
 
 | Field         | Description                                                                                 |
 | ------------- | ------------------------------------------------------------------------------------------- |
@@ -210,16 +235,23 @@ cd foo
 
 克隆模板后，`bun create` 会从 `package.json` 中移除 `"bun-create"` 部分，然后再将其写入目标文件夹。
 
+<a id="reference" />
+
 ## 参考
+
+<a id="cli-flags" />
 
 ### CLI 参数
 
 | 参数            | 描述                                  |
-| --------------- | ------------------------------------- |
+| ------------------ | -------------------------------------- |
 | `--force`       | 覆盖已存在的文件                      |
 | `--no-install`  | 跳过安装 `node_modules` 和相关任务   |
+| `--ignore-scripts` | 跳过任务和生命周期脚本 |
 | `--no-git`      | 不初始化 git 仓库                    |
 | `--open`        | 运行完成后启动并在浏览器中打开        |
+
+<a id="environment-variables" />
 
 ### 环境变量
 
@@ -248,18 +280,20 @@ cd foo
 如果是本地模板
 
 1. 打开本地模板文件夹
-2. 递归删除目标目录
+2. 遇到即将被覆盖的文件时发出警告并退出，传入 `--force` 时继续执行
 3. 使用可用的最快系统调用递归复制文件（在 macOS 上使用 `fcopyfile`；在 Linux 上使用 `copy_file_range`）。如果 `node_modules` 文件夹存在，请勿复制或遍历该文件夹（仅此一项就使其速度快于 `cp`）
 
 然后，对于远程模板、GitHub 仓库和本地模板，一律执行以下操作：
 
 4. 再次解析 `package.json`，将 `name` 更新为 `${basename(destination)}`，从 `package.json` 中移除 `bun-create` 部分，并将更新后的 `package.json` 保存到磁盘。
-5. 运行 `"bun-create": { "preinstall" }` 中定义的任何任务
-6. 除非你传入 `--no-install` 或 `package.json` 中没有依赖，否则运行 `bun install`
-7. 运行 `"bun-create": { "postinstall" }` 中定义的任何任务
-8. 运行 `git init; git add -A .; git commit -am "Initial Commit";`
-   - 将 `gitignore` 重命名为 `.gitignore`。npm 会从已发布的包中移除 `.gitignore` 文件。
-   - 如果存在依赖，此步骤会在单独的线程中运行，同时 Bun 安装 `node_modules`
+5. 运行 `git init; git add -A .; git commit -am "Initial Commit";`
+   - 若 `${destination}/.git` 已存在则跳过。
+   - 如果 Git 未配置 `user.name` 和 `user.email`，文件仅会被暂存。
+   - 将 `gitignore` 重命名为 `.gitignore`，如果 `.gitignore` 已存在则保留它（`--force` 会覆盖原有文件）。npm 会从发布的包中移除 `.gitignore` 文件。
+   - Git 操作在任务和 `bun install` 开始前完成。
    - 我们测试过在可用时使用 libgit2，它在微基准测试中的速度慢了 3 倍
+6. 运行 `"bun-create": { "preinstall" }` 中定义的任务
+7. 运行 `bun install`，但传入 `--no-install` 或 package.json 未声明依赖时跳过
+8. 运行 `"bun-create": { "postinstall" }` 中定义的任务
 
 </Accordion>

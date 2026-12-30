@@ -294,6 +294,8 @@ Bun 的锁文件会跟踪目录版本，因此可以确保不同环境中的安�
 - 目录中的无效依赖版本会导致 `bun install` 解析失败
 - `catalog:` 仅适用于根目录和工作区的 `package.json` 文件。在已发布的包中使用时会导致解析失败。使用 `bun publish` 或 `bun pm pack` 发布，这些命令会将其替换为实际范围（参见[发布](#publishing)）
 
+<a id="publishing" />
+
 ## 发布
 
 当你运行 `bun publish` 或 `bun pm pack` 时，Bun 会将 `package.json` 中的 `catalog:` 引用替换为解析后的版本号。发布的包包含常规的 semver 字符串，不再依赖你的 catalog 定义。

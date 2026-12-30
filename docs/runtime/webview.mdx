@@ -49,6 +49,8 @@ const view = new Bun.WebView({
 } // 这里会自动调用 view.close()
 ```
 
+<a id="persistent-storage" />
+
 ### 持久化存储
 
 默认情况下，每个视图使用**短暂的**内存存储 — cookies、`localStorage`、IndexedDB 和缓存都会在视图关闭时丢弃。要在多次运行之间持久化状态，请传入目录：
@@ -71,6 +73,8 @@ const view = new Bun.WebView({
 </Note>
 
 ---
+
+<a id="backends" />
 
 ## 后端
 
@@ -254,6 +258,8 @@ await view.evaluate("fetch('/api').then(r => r.json())"); // 已等待
 
 ---
 
+<a id="screenshots" />
+
 ## 截图
 
 把当前视口捕获成图片：
@@ -402,6 +408,8 @@ await view.resize(1920, 1080);
 宽度和高度分别必须在 `1` 到 `16384` 之间。
 
 ---
+
+<a id="console-capture" />
 
 ## 控制台捕获
 

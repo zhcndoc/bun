@@ -5,7 +5,7 @@ description: 使用 `bun publish` 将包发布到 npm 注册表
 
 import Publish from "/snippets/cli/publish.mdx";
 
-`bun publish` 会将你的包打包成 tarball，并从 `package.json` 中移除 catalog 和 workspace 协议，必要时解析版本。然后，它会发布到配置文件中指定的 registry。支持 `bunfig.toml` 和 `.npmrc` 文件。
+`bun publish` 将软件包打成压缩包，并从 `package.json` 中剥离目录与工作区协议，必要时会解析版本。之后发布到配置文件或软件包 `publishConfig` 中指定的注册表。支持 `bunfig.toml` 和 `.npmrc`。
 
 ```sh terminal icon="terminal"
 ## 从当前工作目录发布包
@@ -44,6 +44,23 @@ bun publish ./package.tgz
   如果你提供了 tarball 路径，`bun publish` 不会运行生命周期脚本（`prepublishOnly/prepack/prepare/postpack/publish/postpublish`）。只有在 `bun publish` 自行打包时才会运行这些脚本。
 </Note>
 
+<Note>
+  `bun publish` 尚不能生成来源证明。`--provenance`、`publishConfig` 中的 `"provenance": true` 以及 `NPM_CONFIG_PROVENANCE=true` 都会导致报错。
+</Note>
+
+### `--recursive` 和 `--filter`
+
+在 monorepo 中，`--recursive`（`-r`）会发布根软件包和每个工作区软件包，先发布依赖包再发布依赖方。`--filter`（`-F`）采用相同顺序，但只发布匹配的工作区软件包。
+
+```sh terminal icon="terminal"
+bun publish --recursive
+bun publish --filter "@acme/*"
+```
+
+两个标志都必须放在 `publish` 后面。`bun --filter "@acme/*" publish` 的含义不同，与其他 [`--filter`](/pm/filter) 命令一样，它会运行各个匹配软件包的 `publish` 脚本。
+
+`"private"` 软件包或注册表上已有对应版本的软件包会跳过。所有软件包都打包完成后才会首次发布，第一次失败就会结束本次运行。再次执行命令时会跳过已发布的软件包。
+
 ### `--access`
 
 `--access` 用于设置所发布包的访问级别，可以是 `public` 或 `restricted`。无作用域的包始终为公开包，使用 `--access restricted` 发布无作用域包会报错。
@@ -79,6 +96,38 @@ bun publish --tag alpha
   }
 }
 ```
+
+`2.0.0-beta.1` 等预发布版本需要标签，不指定标签就会成为 `latest`，也就是 `bun add` 默认安装的版本。如果确实要将其发布为 `latest`，请传入 `--tag latest`。
+
+标签不能是 `1.2.3` 或 `v1` 等版本号或版本范围。
+
+### `publishConfig.registry`
+
+软件包可在 `package.json` 的 `publishConfig` 字段中固定发布目标注册表，独立于安装所配置的注册表。命令行的 `--registry` 仍可覆盖它。
+
+```json package.json icon="file-json"
+{
+  "name": "internal-package",
+  "publishConfig": {
+    "registry": "https://registry.myorg.example/"
+  }
+}
+```
+
+和 npm 一样，`publishConfig.registry` 只替换默认注册表。如果为软件包的作用域指定了注册表（`.npmrc` 中的 `@myorg:registry` 或 `bunfig.toml` 中的 `[install.scopes]`），该作用域配置的优先级更高。要覆盖它，请在 `publishConfig` 中为该作用域指定对应的键：
+
+```json package.json icon="file-json"
+{
+  "name": "@myorg/package",
+  "publishConfig": {
+    "@myorg:registry": "https://registry.myorg.example/"
+  }
+}
+```
+
+Bun 会使用为目标注册表设置的凭据，包括 `.npmrc` 中的一条 `//registry.myorg.example/:_authToken=...`，或 `bunfig.toml`、`.npmrc` 中 URL 相同的注册表的凭据。如果没有配置，则只在目标与原注册表同源时使用原注册表的凭据。不同源时，`bun publish` 会报缺少身份验证信息的错误，避免将凭据发送给另一个注册表。
+
+与 npm 一样，`publishConfig` 与名称及版本的读取方式相同，都从 `prepublishOnly`、`prepack` 和 `prepare` 脚本运行后留下的 `package.json` 读取。
 
 ### `--dry-run`
 
@@ -123,6 +172,16 @@ bun publish --otp 123456
 <Note>
   `bun publish` 支持使用 `NPM_CONFIG_TOKEN` 环境变量，这在通过 GitHub Actions 或其他自动化工作流发布时很有用。
 </Note>
+
+### `--provenance`
+
+`bun publish` 尚不能生成来源证明。`--provenance`、`--provenance-file`、`publishConfig` 中的 `"provenance": true`、`NPM_CONFIG_PROVENANCE=true` 和 `.npmrc` 中的 `provenance=true` 会报错，确保要求提供来源证明的软件包不会在缺少证明时发布。
+
+可以配置为关闭来源证明。与 npm 一样，命令行优先于 `publishConfig`，`publishConfig` 优先于环境变量，环境变量优先于 `.npmrc`：
+
+```sh terminal icon="terminal"
+bun publish --no-provenance # or --provenance=false
+```
 
 ---
 

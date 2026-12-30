@@ -5,6 +5,8 @@ description: "使用 WebKit Inspector 协议，通过交互式调试器调试你
 
 Bun 使用 [WebKit Inspector Protocol](https://github.com/oven-sh/bun/blob/main/packages/bun-inspector-protocol/src/protocol/jsc/index.d.ts)，因此你可以使用交互式调试器来调试你的代码。为了演示效果，请考虑下面的示例 Web 服务器。
 
+<a id="debugging-javascript-and-typescript" />
+
 ## 调试 JavaScript 和 TypeScript
 
 ```typescript icon="/icons/typescript.svg" title="server.ts"
@@ -41,6 +43,8 @@ Inspect in browser:
 
 `--inspect-wait` 标志的行为与 `--inspect` 完全相同，不同之处在于，直到调试器连接到正在运行的进程后，代码才会执行。
 
+<a id="setting-a-port-or-url-for-the-debugger" />
+
 ### 为调试器设置端口或 URL
 
 无论使用哪个标志，都可以指定端口号、URL 前缀，或同时指定两者。
@@ -52,6 +56,8 @@ bun --inspect=localhost:4000/prefix server.ts
 ```
 
 ---
+
+<a id="debuggers" />
 
 ## 调试器
 
@@ -110,18 +116,22 @@ Sources 面板左上方的控件用于控制程序的执行。
   ![Bun 调试器执行控制](https://github-production-user-asset-6210df.s3.amazonaws.com/3084745/261510346-6a94441c-75d3-413a-99a7-efa62365f83d.png)
 </Frame>
 
+<a id="visual-studio-code-debugger" />
+
 ### Visual Studio Code 调试器
 
 Visual Studio Code 对 Bun 脚本的调试支持仍处于实验阶段。要使用此功能，请安装 [Bun VSCode 扩展](/guides/runtime/vscode-debugger)。
 
 ---
 
+<a id="debugging-network-requests" />
+
 ## 调试网络请求
 
 设置 `BUN_CONFIG_VERBOSE_FETCH` 环境变量，以记录通过 `fetch()` 或 `node:http` 发出的网络请求。
 
 | 值      | 描述                         |
-| ------- | ---------------------------- |
+| ------- | --------------------------------- |
 | `curl`  | 将请求打印为 `curl` 命令     |
 | `true`  | 打印请求和响应信息           |
 | `false` | 不打印任何内容（默认）       |
@@ -211,6 +221,8 @@ Bun 会转译每个文件，这可能导致堆栈跟踪指向转译后的输出�
 
 Bun 在按需转译文件时会在运行时加载 sourcemaps；使用 `bun build` 预先编译文件时也会加载 sourcemaps。
 
+<a id="syntax-highlighted-source-code-preview" />
+
 ### 带语法高亮的源代码预览
 
 Bun 会在发生未处理的异常或拒绝时打印一小段源代码预览。要自行生成相同的输出，请调用 `Bun.inspect(error)`：
@@ -231,9 +243,13 @@ error: Something went wrong
       at /path/to/file.js:2:17
 ```
 
+<a id="v8-stack-traces" />
+
 ### V8 堆栈跟踪
 
 Bun 使用 JavaScriptCore 作为其引擎，但 Node.js 生态系统和 npm 中的许多内容都依赖 V8。JavaScript 引擎在格式化 `error.stack` 的方式上各不相同。由于 Bun 旨在成为 Node.js 的直接替代品，因此它会像 V8 一样格式化 `error.stack`。使用依赖 V8 堆栈跟踪的库时，这一点尤为重要。
+
+<a id="v8-stack-trace-api" />
 
 #### V8 堆栈跟踪 API
 
@@ -258,7 +274,7 @@ console.log(err.stack);
 `CallSite` 对象的可用方法如下：
 
 | 方法                        | 返回值                                               |
-| --------------------------- | ---------------------------------------------------- |
+| -------------------------- | ----------------------------------------------------- |
 | `getThis`                   | 函数调用中的 `this` 值                               |
 | `getTypeName`               | `this` 的类型名                                     |
 | `getFunction`               | 函数对象                                             |
@@ -267,7 +283,7 @@ console.log(err.stack);
 | `getFileName`               | 文件名或 URL                                         |
 | `getLineNumber`             | 行号                                                 |
 | `getColumnNumber`           | 列号                                                 |
-| `getEvalOrigin`             | `undefined`                                          |
+| `getEvalOrigin`            | `undefined`                                           |
 | `getScriptNameOrSourceURL` | 源码 URL                                             |
 | `isToplevel`                | 如果函数在全局作用域中，返回 `true`                 |
 | `isEval`                    | 如果函数是 `eval` 调用，返回 `true`                  |
@@ -296,7 +312,7 @@ const fn = () => {
 
   try {
     myInner();
-  } catch (err) {
+  } catch (err: any) {
     console.log(err.stack);
     console.log("");
     console.log("-- captureStackTrace --");

@@ -5,13 +5,17 @@ description: "Bun 的锁文件格式和配置"
 
 `bun install` 创建一个名为 `bun.lock` 的锁文件。
 
+<a id="should-it-be-committed-to-git" />
+
 #### 应该提交到 git 吗？
 
 是的
 
+<a id="generate-a-lockfile-without-installing" />
+
 #### 是否可以生成锁文件但不安装？
 
-要在不安装到 `node_modules` 的情况下生成锁文件，请使用 `--lockfile-only` 标志。Bun 始终会将锁文件保存到磁盘，即使它与项目的 `package.json`（或多个 `package.json`）保持最新也不例外。例外情况是设置了 `--frozen-lockfile`（或 `--production`）。
+若要生成锁文件而无需安装到 `node_modules`，请使用 `--lockfile-only`。即使锁文件与项目的 `package.json` 已经一致，Bun 也会写入磁盘。例外是 `--frozen-lockfile`（或 `--production`）、`--dry-run` 及 `--no-save`，这些选项不会写入文件。
 
 ```bash terminal icon="terminal"
 bun install --lockfile-only
@@ -22,6 +26,8 @@ bun install --lockfile-only
 <Note>
   `--lockfile-only` 仍会使用注册表元数据以及 git/tarball 依赖填充全局安装缓存。
 </Note>
+
+<a id="can-i-opt-out" />
 
 #### 可以选择不生成锁文件吗？
 
@@ -48,20 +54,30 @@ print = "yarn"
 
 </CodeGroup>
 
+<a id="text-based-lockfile" />
+
 #### 基于文本的锁文件
 
 Bun v1.2 将默认锁文件格式更改为基于文本的 `bun.lock`。要迁移现有的二进制 `bun.lockb`，请运行 `bun install --save-text-lockfile --frozen-lockfile --lockfile-only`，然后删除 `bun.lockb`。
 
 有关该格式的更多信息，请参阅[博客文章](https://bun.com/blog/bun-lock-text-lockfile)。
 
+<a id="automatic-lockfile-migration" />
+
 #### 自动锁文件迁移
 
 在没有 `bun.lock` 的项目中运行 `bun install` 时，Bun 会自动迁移现有的锁文件：
 
-- `yarn.lock`（v1）
-- `package-lock.json`（npm，`lockfileVersion` 为 2、3 或 4）
+- `yarn.lock`（Yarn v1，以及 Yarn 2+ “Berry”）
+- `npm-shrinkwrap.json` 和 `package-lock.json`（npm，`lockfileVersion` 为 2、3 或 4）
 - `pnpm-lock.yaml`（pnpm）
 
-Bun 不会迁移来自 npm 6 或更早版本的 `package-lock.json`（`lockfileVersion` 为 1）；它会打印一条警告，并改为根据 `package.json` 解析依赖。
+如果项目有两种 npm 锁文件，Bun 会与 npm 一样读取 `npm-shrinkwrap.json`，忽略 `package-lock.json`。
+
+如果项目有多个包管理器的锁文件，Bun 会按以下顺序迁移首个可迁移的文件：`npm-shrinkwrap.json`、`package-lock.json`、`yarn.lock`、`pnpm-lock.yaml`。每跳过一个文件，都会打印一条警告。
+
+Bun 不会迁移 npm 6 或更早版本的锁文件（`lockfileVersion` 为 1）。如果没有其他锁文件，会打印警告并改从 `package.json` 解析。
 
 Bun 会保留原始锁文件。验证后，你可以手动删除它。
+
+只有命令会保存锁文件时，Bun 才会保存迁移后的 `bun.lock`。`bun install --frozen-lockfile`（及 `bun ci`）、`--dry-run`、`--no-save` 和 `bun outdated` 等只读命令只在内存中使用迁移后的锁文件，不写入文件。使用 `--frozen-lockfile` 时，Bun 会打印 `note:`，提示运行 `bun install` 并提交结果。若要迁移但不安装，请运行 `bun pm migrate` 或 `bun install --lockfile-only`。

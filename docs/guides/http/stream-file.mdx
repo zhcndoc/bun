@@ -34,16 +34,29 @@ new Response(Bun.file("./img.png")).headers.get("Content-Type");
 
 结合 [`Bun.serve()`](/runtime/http/server) 一起使用。
 
+请求路径由客户端指定，`new URL(req.url).pathname` 以 `/` 开头。直接传给 `Bun.file()` 可能暴露进程可读的文件。应基于固定目录解析路径，并拒绝位于该目录之外的文件。
+
 ```ts server.ts icon="/icons/typescript.svg"
-// 静态文件服务器
+import path from "node:path";
+
+const root = path.resolve("./public");
+
+// static file server
 Bun.serve({
   async fetch(req) {
-    const path = new URL(req.url).pathname;
-    const file = Bun.file(path);
+    const filePath = path.join(root, decodeURIComponent(new URL(req.url).pathname));
+    if (!filePath.startsWith(root + path.sep)) return new Response("Forbidden", { status: 403 });
+
+    const file = Bun.file(filePath);
+    if (!(await file.exists())) return new Response("Not Found", { status: 404 });
     return new Response(file);
   },
 });
 ```
+
+此校验比较的是路径，读取 `public` 内的符号链接仍会访问它指向的位置。请勿在其中放置指向私有文件的链接。
+
+若要直接提供整个目录，可使用[目录路由](/runtime/http/routing#directory-routes)。
 
 ---
 

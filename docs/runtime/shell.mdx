@@ -18,6 +18,8 @@ await $`cat < ${response} | wc -c`; // 1256
 
 ---
 
+<a id="features" />
+
 ## 特性
 
 - **跨平台**：可在 Windows、Linux 和 macOS 上运行。无需安装 `rimraf` 或 `cross-env`，你可以使用 Bun Shell。它原生实现了 `ls`、`cd` 和 `rm` 等常见 shell 命令。
@@ -30,6 +32,8 @@ await $`cat < ${response} | wc -c`; // 1256
 - **自定义解释器**：Bun Shell 是一种使用 Rust 编写的小型编程语言，拥有自己的词法分析器、解析器和解释器。
 
 ---
+
+<a id="getting-started" />
 
 ## 快速入门
 
@@ -72,6 +76,8 @@ console.log(stderr); // Buffer(0) []
 ```
 
 ---
+
+<a id="error-handling" />
 
 ## 错误处理
 
@@ -122,6 +128,8 @@ await $`something-that-may-fail`; // 不抛异常
 ```
 
 ---
+
+<a id="redirection" />
 
 ## 重定向
 
@@ -175,7 +183,7 @@ console.log(result); // hello i am a response body
 
 - `Buffer`、`Uint8Array`、`Uint16Array`、`Uint32Array`、`Int8Array`、`Int16Array`、`Int32Array`、`Float32Array`、`Float64Array`、`ArrayBuffer`、`SharedArrayBuffer`（从底层缓冲区读）
 - `Bun.file(path)`、`Bun.file(fd)`（从文件读）
-- `Response`（从 body 读）
+- `Response`（响应体到达时流式传递。如果读取响应体失败，命令会抛出相应错误）
 
 ### 示例：重定向 stdin -> 文件
 
@@ -294,6 +302,8 @@ hi
 
 ---
 
+<a id="environment-variables" />
+
 ## 环境变量
 
 像在 bash 中一样设置环境变量：
@@ -323,6 +333,8 @@ const foo = "bar123; rm -rf /tmp";
 
 await $`FOO=${foo} bun -e 'console.log(process.env.FOO)'`; // bar123; rm -rf /tmp\n
 ```
+
+<a id="changing-the-environment-variables" />
 
 ### 修改环境变量
 
@@ -366,6 +378,8 @@ $.env();
 await $`echo $FOO`; // ""
 ```
 
+<a id="changing-the-working-directory" />
+
 ### 修改工作目录
 
 要修改命令的工作目录，请将字符串传递给 `.cwd()`：
@@ -392,6 +406,8 @@ await $`pwd`.cwd("/"); // /
 
 ---
 
+<a id="reading-output" />
+
 ## 读取输出
 
 使用 `.text()` 以字符串形式读取命令输出：
@@ -404,6 +420,8 @@ const result = await $`echo "Hello World!"`.text();
 console.log(result); // Hello World!\n
 ```
 
+<a id="reading-output-as-json" />
+
 ### 读取 JSON 格式的输出
 
 使用 `.json()` 读取命令的 JSON 输出：
@@ -415,6 +433,8 @@ const result = await $`echo '{"foo": "bar"}'`.json();
 
 console.log(result); // { foo: "bar" }
 ```
+
+<a id="reading-output-line-by-line" />
 
 ### 按行读取输出
 
@@ -440,6 +460,8 @@ for await (let line of $`cat list.txt | grep ${search}`.lines()) {
 }
 ```
 
+<a id="reading-output-as-a-blob" />
+
 ### 将输出读取为 Blob
 
 使用 `.blob()` 以 Blob 形式读取输出：
@@ -453,6 +475,8 @@ console.log(result); // Blob(13) { size: 13, type: "text/plain" }
 ```
 
 ---
+
+<a id="builtin-commands" />
 
 ## 内置命令
 
@@ -482,6 +506,8 @@ console.log(result); // Blob(13) { size: 13, type: "text/plain" }
 - 详见 [Issue #9716](https://github.com/oven-sh/bun/issues/9716)。
 
 ---
+
+<a id="utilities" />
 
 ## 工具函数
 
@@ -522,6 +548,8 @@ await $`echo ${{ raw: '$(foo) `bar` "baz"' }}`;
 
 ---
 
+<a id="sh-file-loader" />
+
 ## `.sh` 文件加载器
 
 对于简单的 shell 脚本，你可以使用 Bun Shell 来代替 `/bin/sh`。将扩展名为 `.sh` 的文件传递给 `bun`：
@@ -550,11 +578,15 @@ Hello World! pwd=C:\Users\Demo
 
 ---
 
+<a id="implementation-notes" />
+
 ## 实现说明
 
 Bun Shell 是一种使用 Rust 实现的小型编程语言，拥有手写的词法分析器、解析器和解释器。与 bash、zsh 及其他 Shell 不同，Bun Shell 会并发运行操作。
 
 ---
+
+<a id="security-in-the-bun-shell" />
 
 ## Bun Shell 的安全性
 
@@ -575,6 +607,8 @@ await $`ls ${userInput}`;
 
 在这里，Bun Shell 会将 `userInput` 视为单个字符串，因此 `ls` 会尝试读取名为 `my-file.txt; rm -rf /` 的单个目录的内容。
 
+<a id="security-considerations" />
+
 ### 安全注意事项
 
 虽然 Bun Shell 默认会防止命令注入，但在某些情况下，你仍需自行负责安全性。
@@ -593,6 +627,8 @@ const userInput = "world; touch /tmp/pwned";
 // 传入的用户输入必须严格过滤。
 await $`bash -c "echo ${userInput}"`;
 ```
+
+<a id="argument-injection" />
 
 ### 参数注入
 
@@ -615,6 +651,8 @@ await $`git ls-remote origin ${branch}`;
 </Note>
 
 ---
+
+<a id="credits" />
 
 ## 致谢
 

@@ -24,6 +24,8 @@ const { default: my_toml } = await import("./my_file", { with: { type: "toml" } 
 
 ---
 
+<a id="built-in-loaders" />
+
 ## 内置加载器
 
 ### `js`
@@ -42,7 +44,7 @@ const { default: my_toml } = await import("./my_file", { with: { type: "toml" } 
 
 **TypeScript 加载器**。`.ts`、`.mts` 和 `.cts` 的默认加载器。
 
-剥离所有 TypeScript 语法，然后行为与 `js` 加载器相同。Bun 不做类型检查。
+去掉所有 TypeScript 语法，之后按 `js` 加载器处理。加载器不检查类型。使用 [`bun check`](/runtime/check) 对项目做类型检查。
 
 ### `tsx`
 
@@ -392,7 +394,7 @@ import db from "./my.db" with { type: "sqlite" };
 import db from "./my.db" with { type: "sqlite", embed: "true" };
 ```
 
-使用[独立可执行文件](/bundler/executables)时，Bun 会将数据库嵌入单文件可执行文件中。
+使用[独立可执行文件](/compiler/executables)时，Bun 会将数据库嵌入单文件可执行文件。
 
 否则，嵌入数据库会被复制到 `outdir`，并使用哈希后的文件名。
 
@@ -468,7 +470,7 @@ Bun 会输出一个包含已打包资源的新 HTML 文件：
 
 1. **静态构建**：运行 `bun build ./index.html`，Bun 生成包含所有资源且已哈希的静态网站。
 
-2. **运行时**：运行 `bun run server.ts`（其中 `server.ts` 导入 HTML 文件），Bun 会在开发中实时打包资源，支持热模块替换。
+2. **运行时：** 执行 `bun --hot server.ts`（其中 `server.ts` 导入 HTML 文件）时，Bun 会在开发期间即时打包资源，启用热模块替换等功能。
 
 3. **全栈构建**：运行 `bun build --target=bun server.ts`（其中 `server.ts` 导入 HTML 文件），导入会解析为一个清单对象，供 `Bun.serve` 高效地在生产环境中服务预打包资源。
 
@@ -485,6 +487,18 @@ import "./styles.css";
 ```
 
 导入不会返回任何值；它仅用于其副作用。
+
+导入 [CSS 模块](/bundler/css#css-modules)（`.module.css`）会返回一个对象，将每个类名映射到对应的唯一标识符。打包工具与运行时（`bun run`、`bun test`）均支持这一点。
+
+```ts
+import styles from "./styles.module.css";
+
+console.log(styles.button); // "button_123"
+```
+
+在运行时，打包工具会拒绝的 CSS 未必导致导入失败。无效的规则和声明会像在浏览器中一样被跳过。
+
+<a id="sh-loader" />
 
 ### `sh` 加载器
 
@@ -524,15 +538,12 @@ console.log(logo);
 如果设置了 `publicPath`，导入会使用其值作为前缀来构造绝对路径/URL。
 
 | 公共路径                     | 解析后的导入                     |
-| ---------------------------- | -------------------------------- |
+| ---------------------------- | ---------------------------------- |
 | `""`（默认）                 | `./logo.svg`                     |
-| `"/assets/"`                 | `/assets/logo.svg`               |
+| `"/assets/"`                 | `/assets/logo.svg`                 |
 | `"https://cdn.example.com/"` | `https://cdn.example.com/logo.svg` |
 
 <Note>[`naming.asset`](/bundler#naming) 的值决定了已复制文件的位置和文件名。</Note>
-
-此加载器复制文件到 `outdir`，复制文件名由
-`naming.asset` 的值确定。
 
 <Accordion title="解决 TypeScript 导入错误">
 如果你使用 TypeScript，可能会遇到类似错误：

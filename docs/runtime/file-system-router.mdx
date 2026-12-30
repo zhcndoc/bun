@@ -5,6 +5,8 @@ description: Bun 提供了一个快速的 API 用于根据文件系统路径解�
 
 此 API 主要面向库作者。它仅支持 Next.js 风格的文件系统路由。
 
+<a id="next-js-style" />
+
 ## Next.js 风格
 
 `FileSystemRouter` 类根据 `pages` 目录解析路由。（不支持 Next.js 13 的 `app` 目录。）请考虑以下 `pages` 目录：
@@ -89,6 +91,8 @@ router.match(new Request("https://example.com/blog/my-cool-post"));
 router.reload();
 ```
 
+<a id="reference" />
+
 ## 参考
 
 ```ts
@@ -102,7 +106,12 @@ interface Bun {
       fileExtensions?: string[];
     });
 
-    reload(): void;
+    readonly assetPrefix: string | null;
+    readonly origin: string | null;
+    readonly routes: Record<string, string>;
+    readonly style: "nextjs";
+
+    reload(): this;
 
     match(path: string | Request | Response): {
       filePath: string;

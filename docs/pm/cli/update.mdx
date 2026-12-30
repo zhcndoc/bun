@@ -28,16 +28,22 @@ bun update '@babel/*' '!@babel/core'
 
 ### `package.json` 如何被重写
 
-- `^1.1.0` → `^1.2.0`，`~1.1.0` → `~1.1.5`。Bun 会保留运算符。使用 [`install.exact`](/runtime/bunfig#install-exact) 或 `--exact` 时，Bun 会写入精确版本。
-- 精确锁定版本、dist-tag（`"latest"`、`"next"`）和其他范围形式（`*`、`1.x`、`>=1.0.0`）会保持原样；只有 `bun.lock` 会更新。`--latest` 会重写它们。
-- Bun 从不重写 `catalog:` 引用；它会改为更新根目录 `package.json` 中的 catalog 条目。
-- `--no-save` 只会更新 `node_modules`，而不更改 `package.json` 和 `bun.lock`。
+- `^1.1.0` → `^1.2.0`，`~1.1.0` → `~1.1.5`：Bun 会保留范围运算符。设置 [`install.exact`](/runtime/bunfig#install-exact) 或使用 `--exact` 时，改写为确切版本。
+- 确切版本、`"latest"`、`"next"` 等标签以及其他范围（`*`、`1.x`、`>=1.0.0`）保持原写法，只会更新 `bun.lock`。使用 `--latest` 会改写这些值。
+- 对于 `catalog:` 依赖，Bun 会更新根 `package.json` 中的目录条目。
+- `peerDependencies` 范围以及 `catalog:` 同级依赖使用的目录条目都不会变成确切版本。未指定名称的 `bun update --latest` 对已包含最新版本的同级依赖范围，按普通 `bun update` 的方式处理，因此 `>=1.0.0` 会保持原样。
+- `--no-save` 只更新 `node_modules`，不会改动 `package.json` 或 `bun.lock`。
+
+<a id="what-is-held-back" />
 
 ### 哪些内容会被保留
 
-- Bun 从不扩大范围。依赖 `foo@^1.0.0` 的软件包永远不会获得 `foo@2.x`。
-- `patchedDependencies` 中的版本只要仍在其范围内，就会保持不变。Bun 会将它们报告为 `kept name@version (patched, v1.2.3 available)`。`--latest` 和 [`bun audit fix`](/pm/cli/audit#bun-audit-fix) 会更新它们；之后请使用 [`bun patch`](/pm/cli/patch) 重新创建补丁。
-- 如果针对某个传递依赖的软件包的注册表请求失败，该软件包会保留其锁定版本，Bun 会打印警告。针对直接依赖的请求失败则会报错。
+- Bun 不会扩大版本范围。例如依赖 `foo@^1.0.0` 的包永远不会得到 `foo@2.x`。
+- Bun 不会新增已被其他版本满足的版本。如果两个依赖分别声明 `foo@^1` 和 `foo@*`，就会共用一份 `1.x`。
+- 由 [`overrides`](/pm/overrides) 规则指定的软件包会保留规则选定的版本，即使使用 `--latest` 也是如此。
+- 只要版本仍在范围内，`patchedDependencies` 中的版本就会保留，并报告 `kept name@version (patched, v1.2.3 available)`。`--latest` 和 [`bun audit fix`](/pm/cli/audit#bun-audit-fix) 会更新它，之后可用 [`bun patch`](/pm/cli/patch) 重新创建补丁。
+- 传递依赖如果与项目自己声明的某一依赖共用副本，就会跟随该条目更新，除非自身范围排除新版本。如果 `package.json` 中声明了 `@types/node: ~20`，`@types/ws` 声明的 `@types/node: *` 会继续使用项目中 `~20` 的副本。
+- 传递依赖的注册表请求失败时，该软件包会保留原版本，Bun 会打印警告。直接依赖的请求失败时会报错。
 
 ## `--interactive`
 
@@ -49,6 +55,8 @@ bun update -i
 ```
 
 `--interactive` 会打开一个终端界面，列出所有过时的直接依赖。Bun 会更新你选中的软件包，效果等同于运行 `bun update <name> ...`；其他软件包都会保留其锁定版本。
+
+<a id="interactive-interface" />
 
 ### 交互界面
 
@@ -81,6 +89,8 @@ bun update -i
 - **目标版本**：将要安装的版本（遵循 semver 约束）
 - **最新版本**：最新可用版本
 
+<a id="keyboard-controls" />
+
 ### 键盘操作
 
 **选择操作：**
@@ -100,6 +110,8 @@ bun update -i
 
 - **Ctrl+C** 或 **Ctrl+D**：取消且不更新
 
+<a id="visual-indicators" />
+
 ### 视觉指示
 
 - **■** 已选中的软件包（将被更新）
@@ -107,6 +119,8 @@ bun update -i
 - **❯** 当前光标位置
 - **颜色**：红色（主版本）、黄色（次版本）、绿色（补丁版本）变更
 - **下划线**：当前选中的更新目标
+
+<a id="package-grouping" />
 
 ### 包分组
 
@@ -155,6 +169,18 @@ bun update -D '@types/*'
 bun update -i --prod
 ```
 
+## `--depth 0`
+
+默认情况下，`bun update` 会同时将传递依赖更新到依赖方范围允许的最新版本。与 `pnpm update --depth 0` 类似，`--depth 0` 只更新命令所在工作区的 `package.json` 条目，各传递依赖保持 `bun.lock` 中记录的版本。如果更新后直接依赖声明的范围不再接受锁定版本，相应的传递依赖仍会更新。
+
+此标志可以搭配名称、模式、`--dev`、`--prod`、`--no-optional`、`--latest`、`--recursive` 和 `--filter`。只接受 `0` 作为深度。
+
+```sh terminal icon="terminal"
+bun update --depth 0
+bun update --depth 0 --latest
+bun update --depth 0 -r
+```
+
 ## `--global`
 
 `bun update -g` 会更新通过 `bun add -g` 安装的软件包：
@@ -163,6 +189,8 @@ bun update -i --prod
 bun update -g
 bun update -g typescript
 ```
+
+<a id="--latest" />
 
 ## `--latest`
 

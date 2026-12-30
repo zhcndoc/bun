@@ -11,6 +11,8 @@ description: Bun 提供了一组经过优化的 API 用于读取和写入文件�
 
 ---
 
+<a id="reading-files-bun-file" />
+
 ## 读取文件 (`Bun.file()`)
 
 `Bun.file(path): BunFile`
@@ -66,6 +68,8 @@ Bun.stdout;
 Bun.stderr;
 ```
 
+<a id="deleting-files-file-delete" />
+
 ### 删除文件 (`file.delete()`)
 
 调用 `.delete()` 删除文件。
@@ -75,6 +79,8 @@ await Bun.file("logs.json").delete();
 ```
 
 ---
+
+<a id="writing-files-bun-write" />
 
 ## 写入文件 (`Bun.write()`)
 
@@ -101,7 +107,7 @@ Bun 会针对每种组合，使用当前平台上可用的最快系统调用。
 <Accordion title="查看系统调用">
 
 | 输出                 | 输入           | 系统调用                     | 平台     |
-| -------------------- | -------------- | ---------------------------- | -------- |
+| -------------------- | -------------- | ----------------------------- | -------- |
 | 文件                 | 文件           | copy_file_range              | Linux    |
 | 文件                 | 管道           | sendfile                    | Linux    |
 | 管道                 | 管道           | splice                      | Linux    |
@@ -152,7 +158,22 @@ const response = await fetch("https://bun.com");
 await Bun.write("index.html", response);
 ```
 
+要使用 [`HTMLRewriter`](/runtime/html-rewriter) 就地改写页面：
+
+```ts
+const rewriter = new HTMLRewriter().on("img", {
+  element(img) {
+    img.setAttribute("loading", "lazy");
+  },
+});
+await Bun.write("index.html", rewriter.transform(new Response(Bun.file("index.html"))));
+```
+
+`Bun.write()` 会在打开文件之前读取整个页面。通过 `pipeThrough()` 等方式创建的流不能读取同一个要写入的文件，因为打开文件会将其清空。请先使用 `await file.bytes()` 或 `await file.text()` 读完整个文件。
+
 ---
+
+<a id="incremental-writing-with-filesink" />
 
 ## 使用 `FileSink` 进行增量写入
 
@@ -203,9 +224,13 @@ writer.ref();
 
 ---
 
+<a id="directories" />
+
 ## 目录操作
 
 Bun 对 `node:fs` 的实现速度很快。在 Bun 中使用 `node:fs` 处理目录。
+
+<a id="reading-directories-readdir" />
 
 ### 读取目录（readdir）
 
@@ -218,6 +243,8 @@ import { readdir } from "node:fs/promises";
 const files = await readdir(import.meta.dir);
 ```
 
+<a id="reading-directories-recursively" />
+
 #### 递归读取目录
 
 使用 `readdir` 并开启 `recursive: true` 递归读取目录。
@@ -228,6 +255,8 @@ import { readdir } from "node:fs/promises";
 // 递归读取上级目录中所有文件
 const files = await readdir("../", { recursive: true });
 ```
+
+<a id="creating-directories-mkdir" />
 
 ### 创建目录（mkdir）
 
@@ -240,6 +269,8 @@ await mkdir("path/to/dir", { recursive: true });
 ```
 
 ---
+
+<a id="benchmarks" />
 
 ## 性能基准
 
@@ -266,6 +297,8 @@ bun ./cat.ts ./path-to-file
 <Frame>![猫截图](/images/cat.jpg)</Frame>
 
 ---
+
+<a id="reference" />
 
 ## 参考
 

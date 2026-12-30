@@ -13,6 +13,8 @@ description: 通过运行时 API 和打包器集成使用 Bun 内置的 XML 支�
 
 ---
 
+<a id="runtime-api" />
+
 ## 运行时 API
 
 ### `Bun.XML.parse()`
@@ -46,13 +48,13 @@ console.log(data);
 // }
 ```
 
-默认情况下，结果是一个以元素名称为键的紧凑对象——这是大多数 XML 转对象库采用的 `@attr`／`#text` 约定。其工作方式如下：
+默认结果为以元素名为键的紧凑对象，包含大多数 XML 转对象库使用的 `@attr` 和 `#text` 键：
 
 - 结果只有一个键，即根元素的名称。
 - 没有属性和子元素的元素会变成其字符数据：一个字符串；如果为空，则为 `""`。在 XML 中，`<paid/>` 和 `<paid></paid>` 是同一回事。
 - 其他元素都会变成对象。每个属性对应一个 `"@name"` 键，然后按照各个子元素名称首次出现的顺序，为每个不同的子元素名称添加一个键，并为元素自身的文本添加一个 `"#text"` 键。
 - 如果某个子元素名称在元素中出现多次，其键对应的值就是按文档顺序排列的数组；否则对应单个值。请参阅[一个或多个](#one-or-many)。
-- `compact` 用于选择结构，不会改变值。Bun 会按原样返回文本：包括前导、尾随和内部空白字符，展开 CDATA 段和实体引用，并将行尾规范化为 `\n`——这与该元素对应的树结构所给出的文本相同。由于一个元素只有一个 `"#text"`，Bun 会串联该元素的文本片段，并忽略位于子元素之间的纯空白片段（即文档的排版空白）。如果文档经过手动排版（`<name>\n  value\n</name>`），请在读取时进行修剪。
+- 文本和空白保留原样，CDATA 段和实体会展开，行尾统一为 `\n`。同一元素的文本片段会合并为一个 `"#text"`。包含子元素时，元素之间换行等仅有空白的片段会被省略。若文档经过手工排版（`<name>\n  value\n</name>`），请对读到的值去除首尾空白。
 - 所有值都是字符串。不会将任何值转换为数字、布尔值或 `null`。
 - 名称保持原样，包括命名空间前缀（`"soap:Body"`）；`xmlns` 声明是普通属性。
 - 注释、处理指令、`<?xml …?>` 声明和 `<!DOCTYPE …>` 都不会被表示。
@@ -86,6 +88,8 @@ console.log(p);
 
 每个元素都是 `{ name, attributes, children }`；即使为空，这两个键也都会存在。`children` 按顺序保存元素内容：文本以字符串形式保存（保持原样，包括纯空白片段，相邻文本会合并）、子元素、以 `{ comment }` 表示的注释，以及以 `{ target, data }` 表示的处理指令。可以根据对象所包含的键来区分对象子项。与紧凑结构一样，树结构不会表示声明、DOCTYPE，或根元素之前和之后的任何内容。
 
+<a id="one-or-many" />
+
 #### 一个或多个
 
 在紧凑结构中，一个元素的列表和两个元素的列表具有不同的类型（`entry: {…}` 与 `entry: [{…}, {…}]`）。通常是字符串的元素，如果带有属性，也会变成对象（`<title>` 与 `<title type="html">`）。对于需要遍历或可能带有属性的值，请采取稳妥的处理方式：
@@ -97,6 +101,8 @@ const title = typeof e.title === "string" ? e.title : (e.title["#text"] ?? "");
 
 树结构没有这类歧义：`children` 是数组，每个元素都是一个对象。
 
+<a id="input-types-and-encodings" />
+
 #### 输入类型和编码
 
 `XML.parse` 接受字符串，或以 `Buffer`、`TypedArray`、`DataView`、`ArrayBuffer` 或 `Blob` 表示的字节数据。
@@ -107,14 +113,16 @@ const title = typeof e.title === "string" ? e.title : (e.title["#text"] ?? "");
 XML.parse(await Bun.file("feed.xml").bytes());
 ```
 
+<a id="error-handling" />
+
 #### 错误处理
 
 当文档格式不正确时，`Bun.XML.parse()` 会抛出 `SyntaxError`（没有宽松模式）；对于深度异常的嵌套，会抛出 `RangeError`：
 
 ```ts
 try {
-  XML.parse("<a><b></a>");
-} catch (error) {
+  Bun.XML.parse("<a><b></a>");
+} catch (error: any) {
   console.error(error.message); // "XML Parse error: Expected closing tag </b> but found </a>"
 }
 ```
@@ -144,9 +152,24 @@ XML.stringify({
 // '<p class="lead">Hello <b>world</b>!<!-- draft --></p>'
 ```
 
-当一个值具有字符串类型的 `name`，并且具有 `children` 或 `attributes` 属性时，Bun 会将其作为树节点写入。在 `children` 中，包含 `name` 的对象是元素，包含 `comment` 的对象是注释，包含 `target` 的对象是处理指令。其他所有值都会被视为紧凑对象，其中一个键用于命名根元素。Bun 会按顺序写入键，并将 `@` 键作为属性。字符串、数字、布尔值和 bigint 会通过 `String()` 转换为文本；`Date` 会转换为其 ISO 字符串。`null` 会变成空元素。与 `JSON.stringify` 一样，Bun 会跳过 `undefined`、函数和符号。数组会为每个项生成一个元素。
+如果值具有字符串类型的 `name`，以及 `children` 或 `attributes` 属性，它就是树节点。其他值都是只有一个键的紧凑对象，该键为根元素的名称。键会按顺序写入。
 
-输出是格式正确的 XML，否则 `stringify` 会抛出错误。Bun 会转义 `&`、`<` 和 `>`。属性值中的 `"`、制表符和换行符，以及任意位置的回车符，都会以字符引用的形式写入，以便解析后保持不变。XML 无法容纳的值会导致错误，而不是生成损坏的文档：不是 XML 名称的元素和属性名称（`"first name"`、`"0"`）、XML 字符集之外的字符（U+0000 和其他控制字符、未配对的代理项——XML 1.0 没有可用于这些字符的转义形式）、注释中的 `--`、处理指令中的 `?>`、根节点处的数组或其他数组中的数组，以及循环结构。
+| 值 | 写入形式 |
+| ----------------------------------------------------------- | ------------------------------------------------- |
+| `"@name"` 键 | 属性 |
+| 字符串、数字、布尔值或 bigint | 通过 `String()` 转换成文本 |
+| `Date` | 对应的 ISO 字符串 |
+| `null` | 空元素 |
+| 数组 | 每项写成一个元素 |
+| `undefined`、函数或符号 | 像 `JSON.stringify` 一样省略 |
+| `children` 中具有 `name`、`comment` 或 `target` 属性的对象 | 元素、注释或处理指令 |
+
+输出始终是格式正确的 XML。Bun 会转义 `&`、`<` 和 `>`。属性值中的 `"`、制表符和换行符，以及任意位置的回车符，都会写成字符引用，以便解析时还原。遇到 XML 无法表示的值，`stringify` 会抛出错误：
+
+- 不符合 XML 命名规则的名称，例如 `"first name"` 或 `"0"`
+- XML 无法表示的字符，包括 U+0020 以下除制表符、换行符和回车符之外的控制字符、未配对的代理码位、U+FFFE 和 U+FFFF
+- 注释中的 `--`，或处理指令中的 `?>`
+- 根节点是数组、数组内嵌数组，或循环结构
 
 结果只有元素本身，不包含 `<?xml …?>` 声明和 DOCTYPE，因此你可以将结果串联到外层元素中。要写入文件，请自行添加序言：
 
@@ -159,9 +182,11 @@ await Bun.write(
 );
 ```
 
+<a id="pretty-printing" />
+
 #### 美化打印
 
-传入 `space` 参数（空格数或缩进字符串，与 `JSON.stringify` 一样），即可缩进仅包含元素的内容。对于包含文本的元素，Bun 会将其写在同一行，因此缩进不会改变字符数据：
+要缩进仅含元素的内容，请传入 `space` 参数。与 `JSON.stringify` 相同，它可以是空格数量或缩进字符串。Bun 会将缩进字符串的前 10 个字符原样写入元素之间。它们只能是 XML 空白字符，即空格、制表符、换行符和回车符。`stringify` 遇到其他字符会抛出错误。Bun 将包含文本的元素写在同一行，以免缩进改变字符数据：
 
 ```ts
 console.log(XML.stringify(data, null, 2));
@@ -179,6 +204,8 @@ console.log(XML.stringify(data, null, 2));
 
 ---
 
+<a id="module-import" />
+
 ## 模块导入
 
 ### ES Modules
@@ -194,6 +221,8 @@ console.log(XML.stringify(data, null, 2));
 </config>
 ```
 
+<a id="default-import" />
+
 #### 默认导入
 
 ```ts app.ts icon="/icons/typescript.svg"
@@ -203,6 +232,8 @@ console.log(doc.config["@env"]); // "production"
 console.log(doc.config.database["@host"]); // "localhost"
 console.log(doc.config.feature.map(f => f["@name"])); // ["auth", "rateLimit"]
 ```
+
+<a id="named-import" />
 
 #### 命名导入
 
@@ -221,6 +252,8 @@ const { config } = require("./config.xml");
 console.log(config.database["@name"]); // "myapp"
 ```
 
+<a id="import-attributes" />
+
 ### 导入属性
 
 使用 `with { type: "xml" }` 将其他扩展名的文件作为 XML 解析：
@@ -230,6 +263,8 @@ import feed from "./export.rss" with { type: "xml" };
 ```
 
 ---
+
+<a id="hot-reloading-with-xml" />
 
 ## XML 热重载
 
@@ -252,19 +287,17 @@ bun --hot server.ts
 
 ---
 
+<a id="bundler-integration" />
+
 ## 打包器集成
 
-使用 Bun 打包时，打包器会在构建时解析导入的 XML 文件，并将它们内联为 JavaScript 对象：
+使用 Bun 打包时，打包器会在构建阶段解析导入的 XML 文件，并将其作为 JavaScript 对象内联，运行打包产物时无需再次解析 XML：
 
 ```bash terminal icon="terminal"
 bun build app.ts --outdir=dist
 ```
 
-在构建时解析意味着：
-
-- 生产环境中零运行时 XML 解析开销
-- 更小的打包体积
-- 对未使用的属性进行 Tree Shaking
+<a id="dynamic-imports" />
 
 ### 动态导入
 
@@ -275,6 +308,8 @@ const { default: doc } = await import("./config.xml");
 ```
 
 ---
+
+<a id="conformance" />
 
 ## 一致性
 
@@ -289,14 +324,14 @@ Bun 的 XML 解析器使用 Rust 编写，并作为非验证处理器实现了 [
 
 ---
 
-## 性能
+<a id="performance" />
 
-与 Bun 的 JSON 解析器一样，解析器分两个阶段工作。SIMD 扫描阶段（运行时分派 AVX2／AVX-512／NEON／SVE 内核）会查找可能影响解析的字节，因此解析器无需逐字节扫描字符数据、属性值、注释和 CDATA 段。元素名称和属性名称会像 `JSON.parse` 一样复用 JavaScriptCore 的原子字符串缓存。
+## 性能
 
 [`bench/xml/xml.mjs`](https://github.com/oven-sh/bun/blob/main/bench/xml/xml.mjs) 会在相同文档上比较 `Bun.XML.parse` 与常用的 npm 解析器（越低越好；Linux x64，单核）：
 
 | 文档                            | `Bun.XML.parse` |   txml | fast-xml-parser | @xmldom/xmldom | xml2js |
-| ------------------------------- | --------------: | -----: | --------------: | -------------: | -----: |
+| ----------------------------------- | --------------: | -----: | --------------: | -------------: | -----: |
 | S3 `ListObjectsV2` 响应，231 KB |      **1.1 ms** | 4.0 ms |           23 ms |          31 ms |  19 ms |
 | Atom feed，193 KB               |      **1.1 ms** | 3.7 ms |           19 ms |          23 ms |  16 ms |
 | libphonenumber 元数据，960 KB   |      **5.3 ms** | 9.6 ms |           56 ms |          53 ms |      — |

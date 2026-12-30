@@ -7,7 +7,7 @@ bun link <packages>
 ### 安装范围
 
 <ParamField path="--global" type="boolean">
-  全局安装。别名：<code>-g</code>
+  此选项没有效果，`bun link` 总是在全局目录注册包。别名为 <code>-g</code>
 </ParamField>
 
 ### 依赖管理
@@ -39,11 +39,11 @@ bun link <packages>
 </ParamField>
 
 <ParamField path="--no-save" type="boolean">
-  无效果。<code>bun link</code> 仅在使用 <code>--save</code> 时更新 <code>package.json</code> 和锁文件
+  不更新 <code>package.json</code>，也不保存锁文件（默认行为）
 </ParamField>
 
 <ParamField path="--save" type="boolean">
-  保存到 <code>package.json</code>
+  更新 <code>package.json</code> 并保存锁文件（默认关闭）
 </ParamField>
 
 <ParamField path="--trust" type="boolean">
@@ -86,11 +86,23 @@ bun link <packages>
   同 <code>--ca</code>，但是为证书的文件路径
 </ParamField>
 
+<ParamField path="--use-system-ca" type="boolean">
+  使用系统的受信任证书颁发机构
+</ParamField>
+
+<ParamField path="--use-openssl-ca" type="boolean">
+  使用 OpenSSL 的默认 CA 存储
+</ParamField>
+
+<ParamField path="--use-bundled-ca" type="boolean">
+  使用捆绑的 CA 存储
+</ParamField>
+
 <ParamField path="--registry" type="string">
   默认使用特定注册表，覆盖 <code>.npmrc</code>、<code>bunfig.toml</code> 和环境变量
 </ParamField>
 
-<ParamField path="--network-concurrency" type="number" default="48">
+<ParamField path="--network-concurrency" type="number" default="64">
   最大并发网络请求数
 </ParamField>
 
@@ -142,6 +154,10 @@ bun link <packages>
   为可选依赖覆盖操作系统（例如，<code>linux</code>、<code>darwin</code>、<code>*</code> 表示全部）
 </ParamField>
 
+<ParamField path="--libc" type="string">
+  覆盖可选依赖使用的 libc（例如 <code>glibc</code>、<code>musl</code>，或用 <code>*</code> 代表所有）
+</ParamField>
+
 ### 全局配置与上下文
 
 <ParamField path="--config" type="string">
@@ -150,6 +166,14 @@ bun link <packages>
 
 <ParamField path="--cwd" type="string">
   设置特定的当前工作目录
+</ParamField>
+
+<ParamField path="--env-file" type="string">
+  从指定文件加载环境变量
+</ParamField>
+
+<ParamField path="--no-env-file" type="boolean">
+  禁用 .env 文件的自动加载
 </ParamField>
 
 ### 帮助

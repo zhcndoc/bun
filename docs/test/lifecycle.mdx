@@ -1,17 +1,21 @@
 ---
 title: "生命周期钩子"
-description: "了解如何在 Bun 测试中使用 beforeAll、beforeEach、afterEach 和 afterAll 生命周期钩子"
+description: "了解如何在 Bun 测试中使用 beforeAll、beforeEach、afterEach、afterAll、aroundEach 和 aroundAll 生命周期钩子"
 ---
 
 测试运行器支持以下生命周期钩子。使用它们加载测试装置、模拟数据并配置测试环境。
 
 | 钩子               | 描述                                                         |
-| ------------------ | ------------------------------------------------------------ |
+| ---------------- | ---------------------------------------------------------- |
 | `beforeAll`        | 在所有测试之前运行一次。                                      |
 | `beforeEach`       | 在每个测试之前运行。                                          |
 | `afterEach`        | 在每个测试之后运行。                                          |
 | `afterAll`         | 在所有测试之后运行一次。                                      |
+| `aroundEach` | 将每个测试包裹在函数中。 |
+| `aroundAll` | 将所有测试包裹在函数中。 |
 | `onTestFinished`   | 在单个测试完成后运行（在所有 `afterEach` 之后）。             |
+
+<a id="per-test-setup-and-teardown" />
 
 ## 每个测试的设置与拆卸
 
@@ -35,9 +39,13 @@ test("示例测试", () => {
 });
 ```
 
+<a id="per-scope-setup-and-teardown" />
+
 ## 每个作用域的设置与拆卸
 
 使用 `beforeAll` 和 `afterAll` 执行每个作用域的设置与拆卸逻辑。钩子的定义位置决定其作用域。
+
+<a id="scoped-to-a-describe-block" />
 
 ### 限定在 describe 块内
 
@@ -66,6 +74,8 @@ describe("测试组", () => {
   });
 });
 ```
+
+<a id="scoped-to-a-test-file" />
 
 ### 限定在测试文件内
 
@@ -108,6 +118,65 @@ test("测试后的清理", () => {
 
 并发测试不支持该钩子；请改用 `test.serial`。
 
+<a id="wrapping-tests" />
+
+## 包裹测试
+
+有些准备工作必须通过包裹测试的函数调用设置，例如数据库事务、追踪 span 或 `AsyncLocalStorage` 存储。可使用 `aroundEach` 实现。钩子接收 `runTest` 函数，执行准备工作，等 `runTest()` 完成后再进行清理。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { aroundEach, test } from "bun:test";
+import { db } from "./db";
+
+aroundEach(async runTest => {
+  await db.transaction(runTest);
+});
+
+test("inserts a user", async () => {
+  await db.insert({ name: "Alice" });
+});
+```
+
+`runTest()` 会执行 `beforeEach` 钩子、测试、`afterEach` 钩子以及 `onTestFinished` 回调。它返回的 Promise 会在这些工作结束时兑现，即便测试失败。
+
+`aroundAll` 对整个文件或 `describe` 块执行类似的操作。它的 `runSuite()` 会执行该块的 `beforeAll` 钩子、测试和嵌套块，以及 `afterAll` 钩子。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { aroundAll } from "bun:test";
+import { tracer } from "./tracer";
+
+aroundAll(async runSuite => {
+  await tracer.trace("my suite", runSuite);
+});
+```
+
+- **顺序。** 钩子彼此嵌套。先注册的钩子位于最外层。外层 `describe` 块的钩子包裹内层块的钩子。
+- **参数。** `aroundEach` 会以 `(runTest, context, suite)` 调用钩子。`context` 是[测试上下文](/test/writing-tests#test-context)。`aroundAll` 以 `(runSuite, {}, suite)` 调用钩子。
+- **重试。** `aroundEach` 在每次重试和重复运行时都会再次执行。跳过的测试和待办测试不会触发它。`aroundAll` 在块内所有测试均跳过时不会运行。
+- **失败。** 钩子抛出异常，或钩子运行结束却没有调用 `runTest()`，都会使测试失败。如果钩子在调用 `runTest()` 前失败，Bun 会跳过其中的所有内容，外围钩子仍会结束。第二次调用 `runTest()` 会返回已拒绝的 Promise。
+- **超时。** 第二个参数用于设置以毫秒计的超时时间，例如 `aroundEach(fn, 1000)`。它适用于调用 `runTest()` 前和其 Promise 兑现后的两个时段。中间的时间不计入其中。
+
+<a id="async-context" />
+
+### 异步上下文
+
+`runTest()` 执行的所有工作都能访问调用 `runTest()` 时的异步上下文。`runSuite()` 也是如此。因此测试可以读取钩子设置的 `AsyncLocalStorage` 存储：
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { AsyncLocalStorage } from "node:async_hooks";
+import { aroundEach, expect, test } from "bun:test";
+
+const requestId = new AsyncLocalStorage<string>();
+
+aroundEach(runTest => requestId.run("request-1", runTest));
+
+test("sees the store", () => {
+  expect(requestId.getStore()).toBe("request-1");
+});
+```
+
+<a id="global-setup-and-teardown" />
+
 ## 全局设置与拆卸
 
 要将钩子限定于整个多文件测试运行，请在单独文件中定义钩子。
@@ -141,7 +210,13 @@ bun test --preload ./setup.ts
 preload = ["./setup.ts"]
 ```
 
+在预加载脚本中，`aroundEach` 会包裹每个文件的每个测试，`aroundAll` 会包裹整个测试运行。
+
+<a id="practical-examples" />
+
 ## 实用示例
+
+<a id="database-setup" />
 
 ### 数据库设置
 
@@ -170,6 +245,8 @@ beforeEach(async () => {
 });
 ```
 
+<a id="api-server-setup" />
+
 ### API 服务器设置
 
 ```ts title="server-setup.ts" icon="/icons/typescript.svg"
@@ -192,6 +269,8 @@ afterAll(async () => {
 });
 ```
 
+<a id="mock-setup" />
+
 ### 模拟设置
 
 ```ts title="mock-setup.ts" icon="/icons/typescript.svg"
@@ -212,9 +291,11 @@ afterEach(() => {
 });
 ```
 
+<a id="async-lifecycle-hooks" />
+
 ## 异步生命周期钩子
 
-所有生命周期钩子都支持异步函数：
+所有生命周期钩子都支持异步函数。Bun 会等待钩子或测试返回的 Promise。也会等待其他提供 `then()` 方法的对象，例如 React 的 `act()` 所返回的对象。如果钩子或测试接受 `done` 参数，Bun 会等待 `done()` 和它返回的 Promise，但不会调用任何其他对象上的 `then()`。
 
 ```ts title="test.ts" icon="/icons/typescript.svg"
 import { beforeAll, afterAll, test, expect } from "bun:test";
@@ -236,6 +317,8 @@ test("异步测试", async () => {
   await expect(Promise.resolve("test")).resolves.toBe("test");
 });
 ```
+
+<a id="nested-hooks" />
 
 ## 嵌套钩子
 
@@ -281,6 +364,8 @@ describe("外层 describe", () => {
 // 文件 afterAll
 ```
 
+<a id="error-handling" />
+
 ## 错误处理
 
 如果 `beforeAll` 钩子抛出异常，测试运行器会跳过该钩子作用域内的所有测试：
@@ -313,7 +398,11 @@ beforeAll(async () => {
 });
 ```
 
+<a id="best-practices" />
+
 ## 最佳实践
+
+<a id="keep-hooks-simple" />
 
 ### 保持钩子简单
 
@@ -333,6 +422,8 @@ beforeEach(async () => {
 });
 ```
 
+<a id="use-appropriate-scope" />
+
 ### 使用合适的作用域
 
 ```ts title="test.ts" icon="/icons/typescript.svg"
@@ -346,6 +437,8 @@ beforeEach(() => {
   user = createTestUser();
 });
 ```
+
+<a id="clean-up-resources" />
 
 ### 清理资源
 

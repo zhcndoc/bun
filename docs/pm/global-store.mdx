@@ -3,11 +3,11 @@ title: "全局虚拟存储"
 description: "只安装一次。每个项目都链接到同一份副本。"
 ---
 
-你机器上的每个项目都依赖那几项沉重的公共包 —— `typescript`、`next`、`webpack`、`@babel/*`、`react-dom`。如果没有共享存储，每个 `node_modules` 都会各自保存一份副本，而每次新的 `bun install` 又会把它们全部重新写一遍。
+使用全局虚拟存储时，Bun 将每个软件包写入机器上的共享文件夹，各项目的 `node_modules` 都链接到该文件夹。第二份检出、分支工作树或 CI 工作区都能复用磁盘上的现有副本。
 
-全局虚拟存储将其变为**安装一次，到处链接**。包文件保存在一个共享缓存中；每个项目的 `node_modules` 都是一棵指向它的符号链接浅层树。第二次检出、新分支工作树、CI 工作区——它们都指向那份已经在磁盘上的副本。
+缓存已预热时，安装速度约为原来的 **7 倍**，因为 Bun 只为每个包创建一个符号链接，无需复制文件。`node_modules` 会从数百兆字节缩减为数兆字节的链接。
 
-结果是：热安装速度大约**快 7 倍**（每个包只需一个符号链接，而不是复制每个文件），而且 `node_modules` 会从每个项目的数百 MB 缩减到几 MB 的链接。
+<a id="enabling" />
 
 ## 启用
 
@@ -29,20 +29,7 @@ BUN_INSTALL_GLOBAL_STORE=1 bun install --linker isolated
 
 要显式关闭它（默认行为），请设置 `globalStore = false` 或 `BUN_INSTALL_GLOBAL_STORE=0`。
 
-## 为什么它很快
-
-如果没有全局存储，隔离链接器会在每次安装时为每个包调用 `clonefileat()`（macOS）或 `link()`/`copyfile()`（其他平台），即使包缓存是热的，且唯一缺少的是 `node_modules`。在 macOS 上对一个包含 1,400 个包的测试样例进行热安装性能分析后发现，主线程有 **95.4 % 的时间都花在 `clonefileat` 中**：
-
-```
-按栈顶排序（bun install --linker isolated，热缓存）：
-    clonefileat        891 / 934 samples
-    __openat            15
-    __read_nocancel     10
-```
-
-APFS 上的 `clonefileat` 会持有卷级内核锁，因此增加线程几乎没有帮助。八个线程只将 2,830 个目录的克隆时间从 959 ms 缩短到 743 ms。解决方法是在热路径中完全不调用它。
-
-有了全局存储，热路径对每个包只需要一次 `access()`（全局条目是否存在？）再加一次 `symlink()`（把项目指向它）。
+<a id="benchmarks" />
 
 ## 基准测试
 
@@ -56,12 +43,14 @@ APFS 上的 `clonefileat` 会持有卷级内核锁，因此增加线程几乎没
 
 相比未启用全局存储的相同链接器，**快 6.7 倍**；相比 hoisted，**快 6.6 倍**。
 
+<a id="disk" />
+
 ### 磁盘
 
 同一测试样例的 `node_modules` 大小（在 APFS 上运行 `du -sh node_modules`；clonefile 复制是写时复制，所以 hoisted/每项目的数字是 _逻辑_ 大小——在不支持 CoW 的文件系统上，这也就是物理大小）：
 
 |                                          | 每个项目的 `node_modules` | 磁盘上的共享占用 |
-| ---------------------------------------- | -------------------------- | ---------------- |
+| ---------------------------------------- | -------------------------- | -------------- |
 | `--linker hoisted`                       | 391 MB                     | —              |
 | `--linker isolated`, `globalStore=false` | 391 MB                     | —              |
 | **`--linker isolated`，全局存储**    | **约 5 MB 的符号链接**      | 391 MB 仅一份    |
@@ -73,12 +62,14 @@ APFS 上的 `clonefileat` 会持有卷级内核锁，因此增加线程几乎没
 克隆后的真实仓库从冷态到热态之间的耗时（macOS arm64）：
 
 | 项目                          | 包数量 | 冷态   | 热态       |
-| ------------------------------ | ------ | ------ | ---------- |
+| ------------------------------ | -------- | ------ | ---------- |
 | cal.com                        | ~3,580   | 37.4 s | **4.7 s**  |
 | remix                          | ~1,750   | 23.1 s | **2.0 s**  |
 | excalidraw                     | ~1,332   | 5.9 s  | **1.1 s**  |
 | hono                           | ~790     | 4.5 s  | **1.3 s**  |
 | `next build` (create-next-app) | ~382     | 1.0 s  | **0.35 s** |
+
+<a id="directory-structure" />
 
 ## 目录结构
 
@@ -104,43 +95,65 @@ project/node_modules/
 └── react -> .bun/react@18.3.1/node_modules/react
 ```
 
-16 位十六进制的 `entry_hash` 后缀编码了条目的**已解析依赖闭包**：包自身的存储路径和 tarball 完整性，以及它链接到的每个依赖的哈希。两个将 `react@18.3.1` 解析到相同传递版本集合的项目会共享同一个全局目录。若某个项目将传递依赖解析到不同版本，则会获得单独的全局条目，其依赖符号链接会指向正确的同级条目。参与依赖循环的包会共享一个基于整个强连通分量计算出的哈希。因此，该键不受某个项目依赖图中最先访问到哪个成员的影响。
+条目文件夹名称的末尾是对软件包及其所链接的各依赖版本计算的哈希。两个项目如果将软件包及其所有依赖解析到相同版本，就会共享一个条目。如果其中一个依赖解析到不同版本，则会有自己的条目。如果新版 Bun 改变了条目内容布局，就会生成新条目，旧条目不再使用。
+
+<a id="what-stays-project-local" />
 
 ## 哪些内容保持项目本地
 
-只有在条目能够安全共享时，它才会存在于全局存储中。以下情况会回退到每个项目各自的 `node_modules/.bun/<storepath>/` 目录：
+只有所有项目都无法修改该条目时，Bun 才会共享它。以下软件包会在项目的 `node_modules/.bun/` 中使用自己的文件夹：
 
-- 包通过 `bun patch` 应用了 **patch** —— 补丁后的内容是项目专属的；
-- 包列在 **`trustedDependencies`** 中（或通过 `bun add --trust` 被信任）—— 它的生命周期脚本可能会修改安装目录，而通过项目符号链接运行脚本会修改共享副本；
-- 该包，或它链接到的**任何**依赖，是 `workspace:`、`file:` 或 `link:` 依赖 —— 这些会解析到项目本地路径，其他项目看不到。
+| 软件包 | 不共享的原因 |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| 使用 `bun patch` 修补 | 补丁文件属于单个项目 |
+| 处于 `trustedDependencies` 中，或属于可信软件包的依赖 | 生命周期脚本可能修改共享副本 |
+| `workspace:`、`file:` 或 `link:` 依赖，以及链接到这些依赖的软件包 | 它们是项目内部路径 |
+| 带有项目中存在 `@types` 的同级依赖的库，例如 `react` 和 `@types/react` | TypeScript 会在共享副本旁查找，但类型并不在那里 |
+| 缓存路径包含反斜杠时的任意软件包（macOS 和 Linux） | Node.js 无法从这类路径 `import` |
 
-不符合条件的情况会向上传播：如果 `your-app` 依赖的 `internal-utils` 是一个工作区包，那么 `internal-utils` 是项目本地的，所有链接到它的条目也都是项目本地的。如果某个条目在两次安装之间失去资格（新应用了补丁或新加入信任列表），Bun 会将其从全局存储中分离，并在下次安装时于项目本地重建。共享条目保持不变。
+链接到这种条目的任何软件包也会留在项目中。条目不再可共享时，例如对其打补丁之后，下次安装会在项目内重建它，同时保留共享副本。
+
+<a id="peer-dependencies" />
 
 ## peer 依赖
 
-Bun 会将已解析的 peer 依赖（必需和可选）作为依赖符号链接纳入每个全局条目。这些 peer 依赖会参与条目哈希的计算。对于只在 `peerDependenciesMeta` 中列出某个名称、但没有对应 `peerDependencies` 条目的包，Bun 会合成一个隐式的 `"*"` 可选 peer（与 pnpm 和 yarn 一致）。因此，像 `webpack` 这样仅在 `peerDependenciesMeta` 中声明 `webpack-cli` 的包，在项目中安装了 `webpack-cli` 时，仍会在其全局条目中获得一个 `webpack-cli` 符号链接。
+条目会链接到解析得到的同级依赖，这些依赖会计入哈希。只列在 `peerDependenciesMeta` 中的名称与 pnpm 和 Yarn 一样视为可选的同级依赖。`webpack` 只在该字段中列出 `webpack-cli`，项目安装相应依赖后，仍会链接到 `webpack-cli`。
+
+<a id="tradeoffs" />
 
 ## 取舍
 
+<a id="phantom-dependency-fallback" />
+
 ### 幽灵依赖回退
 
-当包位于项目的 `node_modules/.bun/` 下时，Node 的模块解析会沿着 `node_modules/.bun/node_modules/` —— 这个隐藏的 hoisted 层 —— 向上查找，然后才到项目根目录。有了全局存储后，包会 realpath 到 `<cache>/links/`，因此从包内部看，这一层就不再位于解析路径上。
+全局存储中的软件包无法看到项目的 `node_modules/.bun/node_modules` 备用文件夹，因为它的实际路径位于 `<cache>/links/`。如果软件包尝试导入未在 `dependencies`、`peerDependencies` 或 `peerDependenciesMeta` 中声明的内容，就会失败。请将该导入加入软件包的依赖，或设置 `globalStore = false`。
 
-实际中这只会影响**真正的幽灵依赖**：某个包 `require('helper')`，但它从未在 `dependencies`、`peerDependencies` 或 `peerDependenciesMeta` 中声明过这个东西。如果遇到这种情况，把 helper 加到消费方包的依赖里（这是正确修复方式），或者设置 `globalStore = false`。
+出于同样的原因，[`publicHoistPattern`](/runtime/bunfig#install-publichoistpattern) 和 [`hoistPattern`](/runtime/bunfig#install-hoistpattern) 对全局存储内的软件包不起作用，但仍对你自己代码中的导入有效。
 
-[`publicHoistPattern`](/runtime/bunfig#install-publichoistpattern) 和 [`hoistPattern`](/runtime/bunfig#install-hoistpattern) 会将依赖提升到项目的 `node_modules` 中，而全局存储中的包无法访问该目录。它们仍可用于从你自己的源代码中解析已提升的包。
+<a id="node_modules-is-mostly-symlinks" />
 
 ### `node_modules` 大多是符号链接
 
 不会跟随符号链接就扫描 `node_modules` 的工具，或者通过字符串相等比较文件路径的工具，可能会表现不同。这与任何 pnpm 风格布局的注意事项相同。
 
+<a id="disk-usage" />
+
 ### 磁盘使用
 
-每个唯一的 `(package, version, resolved-dependency-set)` 三元组都会在 `<cache>/links/` 中获得一个目录。在许多项目之间，这能带来很大的净收益：磁盘上只保留一份副本，而不是每个检出都保留一份。但随着新版本和新的 peer 依赖组合不断加入，存储也会逐渐增大。运行 `bun pm cache rm` 可以清除包括全局存储在内的缓存；下次安装时只会重新填充该项目所需的内容。
+每个软件包版本及其链接的每组依赖版本，都在 `<cache>/links/` 中拥有一个文件夹。磁盘上只保留一份副本，各次检出无需单独保存，但存储目录会随着新版本增加而变大。`bun pm cache rm` 会清除缓存和全局存储，下次安装只会重新添加该项目所需的内容。[`bun pm cache prune`](/pm/cli/pm#cache) 会移除旧下载内容，保留全局存储。
+
+<Warning>
+  `bun pm cache rm` 会删除 `<cache>/links/`。所有使用全局存储的项目都通过符号链接指向该目录，因此清除后会失效，直到在各个项目中重新运行 `bun install`。刷新过时的注册表元数据时，请避免运行 `bun pm cache rm`，可用 `bun add <pkg> --force` 或 `bun update <pkg>`。请参阅[缓存](/pm/cli/install#cache)。
+</Warning>
+
+<a id="concurrency" />
 
 ### 并发
 
-多个 `bun install` 进程（并行 CI 任务、并发工作区构建）可能会争相填充同一个全局条目。每个进程都会在私有的 `<entry>.tmp-<random>/` 暂存目录中构建整个条目（包文件、依赖符号链接、bin 链接）。最后一步会将该目录重命名到目标位置。重命名失败的进程会收到 `EEXIST`，然后丢弃其相同的暂存树。构建过程中崩溃的写入进程只会留下一个未被引用的暂存目录，下次安装时会忽略它。因此，已发布的条目始终是完整的；不需要单独的完整性标记。
+多次安装可以同时填充存储，例如并行的 CI 作业。每次安装先在临时文件夹内建立条目，完成后再移动到目标位置。因此即使另一次安装崩溃，也不会读到只写了一部分的条目。
+
+<a id="related-documentation" />
 
 ## 相关文档
 

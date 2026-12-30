@@ -1,0 +1,60 @@
+---
+title: "软件包扩展"
+description: "使用 packageExtensions 为第三方软件包补充缺少的普通依赖和同级依赖"
+---
+
+一些软件包通过 `require()` 加载未声明的包。在共用提升的 `node_modules` 中往往看不出这个问题，使用[隔离式安装](/pm/isolated-installs)时，软件包只能访问声明的依赖，因此导入会失败。
+
+根 `package.json` 中的 `packageExtensions` 会添加缺少的条目，无需派生仓库或打补丁。其结构与 pnpm 和 Yarn 的同名设置相同。
+
+{/* prettier-ignore */}
+```json package.json icon="file-json"
+{
+  "name": "my-app",
+  "dependencies": {
+    "react": "^18.0.0",
+    "react-redux": "^7.0.0",
+    "legacy-plugin": "^2.0.0"
+  },
+  "packageExtensions": { // [!code ++]
+    "react-redux@7": { // [!code ++]
+      "peerDependencies": { "react": "*" } // [!code ++]
+    }, // [!code ++]
+    "legacy-plugin": { // [!code ++]
+      "dependencies": { "lodash": "^4.17.21" }, // [!code ++]
+      "peerDependenciesMeta": { "webpack": { "optional": true } } // [!code ++]
+    } // [!code ++]
+  } // [!code ++]
+}
+```
+
+- **键**：软件包名称，可带一个 semver 范围（`react-redux@7`、`@scope/pkg@^1.2`）。未指定范围时适用于所有版本。
+- **值**：与 `package.json` 中的写法相同，支持 `dependencies`、`optionalDependencies`、`peerDependencies` 和 `peerDependenciesMeta`。
+- **软件包自己的声明优先**：如果软件包在任意分组中声明了同名依赖，对应扩展会忽略。如果想更改软件包声明的版本，请用 [`overrides`](/pm/overrides)。
+- `peerDependenciesMeta` 中配置 `"optional": true`，也能将软件包自身声明的同级依赖设为可选。
+- 当多个键匹配同一个软件包时，使用第一个指定对应依赖的键。
+- 说明符可以是版本、范围、标签、`npm:` 别名、Git 仓库或压缩包 URL。带有 `file:`、`link:`、`workspace:` 或 `catalog:` 的键会被忽略，并给出警告。
+- 扩展仅适用于来自注册表的软件包。对于工作区、`file:` 或 `link:` 依赖，请直接编辑其 `package.json`。
+
+<a id="lockfile" />
+
+## 锁文件
+
+新增条目和软件包本身的依赖一起写进 `bun.lock`，因此 `bun install --frozen-lockfile` 可以复现这些依赖。`bun.lock` 中的 `packageExtensions` 区段会列出具体添加的条目：
+
+```json bun.lock icon="file-json"
+{
+  "packageExtensions": {
+    "legacy-plugin@2.0.3": { "dependencies": ["lodash"], "optionalPeers": ["webpack"] },
+    "react-redux@7.2.9": { "peerDependencies": ["react"] }
+  }
+}
+```
+
+新建、编辑或删除扩展后，下次 `bun install` 只更改对应条目。`bun.lock` 中其他版本保持原样。更新 `bun install --frozen-lockfile` 之前，`bun.lock` 会失败。
+
+<a id="migrating" />
+
+## 迁移
+
+`bun install` 和 `bun pm migrate` 在迁移 `pnpm-lock.yaml` 或 `yarn.lock` 时，会将 `pnpm.packageExtensions`、`pnpm-workspace.yaml` 中的 `packageExtensions`，以及 `.yarnrc.yml` 中的 `packageExtensions` 复制到根 `package.json`。

@@ -5,9 +5,102 @@ description: "学习如何使用 Bun 搭配 happy-dom 和 React Testing Library 
 
 Bun 的测试运行器可以很好地配合现有的组件和 DOM 测试库使用，包括 React Testing Library 和 happy-dom。
 
-## happy-dom
+<a id="test-environments" />
 
-对于前端代码和组件的无头测试，我们推荐使用 happy-dom。它使用纯 JavaScript 实现了完整的 HTML 和 DOM API 集合，因此可以高度还原地模拟浏览器环境。
+## 测试环境
+
+`bun test` 可以自动设置 [happy-dom](https://github.com/capricorn86/happy-dom) 或 [jsdom](https://github.com/jsdom/jsdom)。测试文件会得到与 Vitest 相同的全局变量（`window`、`document`、`HTMLElement` 等）。请将需要的库安装为开发依赖。
+
+```bash terminal icon="terminal"
+bun add -d happy-dom
+```
+
+要在每个测试文件中使用它，请在 `bunfig.toml` 中设置 `environment`，或运行 `bun test --environment=happy-dom`。
+
+```toml title="bunfig.toml" icon="settings"
+[test]
+environment = "happy-dom" # or "jsdom", or "node" (the default: no DOM)
+```
+
+要在单个文件中使用它，可添加 Vitest 和 Jest 所用的注释。注释中的设置优先于项目设置。
+
+```ts title="dom.test.ts" icon="/icons/typescript.svg"
+// @vitest-environment happy-dom
+
+import { test, expect } from "bun:test";
+
+test("dom test", () => {
+  document.body.innerHTML = `<button>My button</button>`;
+  expect(document.querySelector("button")?.textContent).toEqual("My button");
+});
+```
+
+Bun 在与 Vitest 或 Jest 相同的位置查找对应的注释：
+
+- `@vitest-environment` 可以位于文件的任意位置。
+- `@jest-environment` 的作用相同，但必须写在文件最顶部的 `/** */` 注释中。在 `//` 注释中，它会被忽略。
+
+`// @vitest-environment node` 使文件在没有 DOM 的环境中运行。`edge-runtime` 或自定义环境等不受支持。
+
+如果注释指定的包未安装，或指定的环境不受支持，Bun 会发出警告并在无 DOM 的环境中运行该文件。如果 Bun 无法设置 `bunfig.toml` 或 `--environment` 中指定的环境，该文件的测试会失败。
+
+<a id="options" />
+
+### 选项
+
+`@vitest-environment-options` 或 `@jest-environment-options` 接受一行 JSON。Bun 会将它传给 happy-dom 的 `Window` 构造函数或 jsdom 的 `JSDOM` 构造函数。默认 URL 为 `http://localhost:3000`。
+
+```ts title="dom.test.ts" icon="/icons/typescript.svg"
+/**
+ * @vitest-environment jsdom
+ * @vitest-environment-options { "url": "https://example.com/" }
+ */
+```
+
+<a id="windows-and-test-files" />
+
+### 窗口和测试文件
+
+默认情况下，测试文件共享一个全局对象和一个模块注册表。使用相同环境和选项的文件还会共享同一个窗口。因此，导入时读取 `document.body` 的模块在下一个文件中仍有正确的元素。Bun 会在每个文件运行后恢复全局变量，所以在 `node` 环境下运行的文件无法访问 `document`。
+
+使用 [`--isolate` 或 `--parallel`](/test/parallel) 时，每个文件拥有自己的窗口和各模块的独立副本。当不同环境的文件导入同一个 DOM 库时，请使用这些选项，因为共享模块始终绑定到它最早访问的窗口。
+
+DOM 包本身是个例外。各进程分别在测试文件的全局环境之外加载它一次，因此它的代码在各文件之间仍维持已编译状态。与 Vitest 的 `vmThreads` 和 `vmForks` 池一样，jsdom 自身代码创建的普通数组、Promise 和函数属于另一个 realm：
+
+```ts
+event.composedPath() instanceof Array; // false with --isolate
+Array.isArray(event.composedPath()); // true
+expect(element.getAttributeNames()).toStrictEqual(["class"]); // passes
+element instanceof HTMLElement; // true
+```
+
+使用 [`--isolate=modules`](/test/parallel#--isolate) 时，只有一个全局对象，包会加载到其中，数组也是普通数组。
+
+happy-dom 的各窗口共享大部分的类。使用 `--isolate` 和 `--isolate=modules` 时，Bun 会在下一个文件获得其窗口之前，恢复文件在全局类上增删或替换的属性，例如 `HTMLElement.prototype.focus = ...`。
+
+在测试文件中使用 `require("jsdom")` 会加载包的另一份副本。窗口自己的 `JSDOM` 对象是 `globalThis.jsdom`。
+
+同样，启用[模拟计时器](/test/dates-times)时，jsdom 为自身安排的计时器仍是真实计时器。`input.select()`、`input.focus()`、`window.postMessage()` 和点击 `#fragment` 链接都会创建一个计时器。使用 `--isolate` 时，`vi.getTimerCount()` 不会统计它们，`vi.runAllTimers()` 也不会运行它们。
+
+预加载脚本在项目设置的环境中运行。使用 `--isolate` 时，每个文件都在自己的环境中再次运行预加载脚本。
+
+使用 jsdom 时，事件监听器或计时器抛出的错误会让正在运行的测试失败，与 Vitest 和 Jest 一致。如果文件或预加载脚本已在 `window` 上添加 `error` 监听器，测试则不会失败。
+
+使用 jsdom 时，全局的 `ArrayBuffer`、`Uint8Array` 和其他类型化数组归窗口所有，与 Vitest 一致。Bun 创建的值属于 Bun 自己的 realm，`instanceof` 同样可以识别这些值：
+
+```ts
+Buffer.from("a") instanceof Uint8Array; // true (false in Vitest)
+new TextEncoder().encode("a") instanceof Uint8Array; // true (false in Vitest)
+(await new Response("a").arrayBuffer()) instanceof ArrayBuffer; // true
+```
+
+使用 jsdom 和 happy-dom 时，`reportError()` 会在 `window` 上派发 `error` 事件，与浏览器一致。React 19 会通过它报告组件抛出的错误，因此 `window` 上的 `error` 监听器也会收到这些错误。
+
+<a id="registering-happy-dom-in-a-preload" />
+
+## 在预加载脚本中注册 happy-dom
+
+除了设置 `environment`，还可以在预加载脚本中手动注册全局变量。
 
 将 `@happy-dom/global-registrator` 软件包作为开发依赖项安装。
 
@@ -41,6 +134,8 @@ test("dom 测试", () => {
   expect(button?.innerText).toEqual("My button");
 });
 ```
+
+<a id="typescript-support" />
 
 ### TypeScript 支持
 
@@ -76,9 +171,11 @@ dom.test.ts:
 Ran 1 test across 1 file. [125.00ms]
 ```
 
+<a id="react-testing-library" />
+
 ## React 测试库
 
-Bun 支持使用 React Testing Library 测试 React 组件。按照前文所述设置 happy-dom 后，正常安装并使用 React Testing Library。
+Bun 支持使用 React Testing Library 测试 React 组件。按前文设置 DOM 后，可以正常安装和使用 React Testing Library。
 
 ```bash terminal icon="terminal"
 bun add -d @testing-library/react @testing-library/jest-dom
@@ -101,7 +198,11 @@ test('渲染按钮', () => {
 });
 ```
 
+<a id="advanced-dom-testing" />
+
 ## 高级 DOM 测试
+
+<a id="custom-elements" />
 
 ### 自定义元素
 
@@ -130,6 +231,8 @@ test("自定义元素", () => {
 });
 ```
 
+<a id="event-testing" />
+
 ### 事件测试
 
 测试 DOM 事件和用户交互：
@@ -154,7 +257,11 @@ test("按钮点击事件", () => {
 });
 ```
 
+<a id="configuration-tips" />
+
 ## 配置建议
+
+<a id="global-setup" />
 
 ### 全局设置
 
@@ -197,15 +304,21 @@ Object.defineProperty(window, "matchMedia", {
 preload = ["./test-setup.ts"]
 ```
 
+<a id="troubleshooting" />
+
 ## 故障排除
+
+<a id="common-issues" />
 
 ### 常见问题
 
 **DOM API 的 TypeScript 错误**：在测试文件顶部包含 `/// <reference lib="dom" />` 指令。
 
-**缺少全局变量**：检查 preload 文件是否导入并注册了 `@happy-dom/global-registrator`。
+**缺少全局变量**：请确认文件在[测试环境](#test-environments)中运行，或预加载脚本已导入并注册 `@happy-dom/global-registrator`。
 
 **React 组件渲染问题**：检查是否已安装 `@testing-library/react`，并确认 happy-dom 已完成设置。
+
+<a id="performance-considerations" />
 
 ### 性能考虑
 

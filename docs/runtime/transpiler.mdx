@@ -54,7 +54,7 @@ transpiler.transformSync("<div>hi!</div>", "tsx");
 
 `.transformSync` 会在与调用代码相同的线程中运行转译器。
 
-[宏](/bundler/macros) 会与转译器在同一线程中运行，但使用的事件循环与应用程序的其余部分不同。宏和常规代码共享全局变量，因此可以（但不建议）在它们之间共享状态。在宏之外使用 AST 节点属于未定义行为。
+[宏](/bundler/macros#execution)在另一个线程上运行。`.transformSync` 会阻塞至这些宏执行完成。
 
 </Accordion>
 
@@ -79,8 +79,6 @@ await transpiler.transform("<div>hi!</div>", "tsx");
 <Accordion title="细节说明">
 
 `.transform()` 方法会在 Bun 的工作线程池中运行转译器，因此运行 100 次会将工作分散到 `Math.floor($cpu_count * 0.8)` 个线程中，而不会阻塞主 JavaScript 线程。
-
-如果你的代码使用了宏，转译器可能会在该新线程中启动 Bun JavaScript 运行时环境的新副本。
 
 </Accordion>
 
@@ -180,55 +178,57 @@ const result = transpiler.scanImports(code);
 
 ---
 
+<a id="reference" />
+
 ## 参考
 
-```ts 查看可展开的 TypeScript 定义
+```ts See Typescript Definitions expandable
 type Loader = "jsx" | "js" | "ts" | "tsx";
 
 interface TranspilerOptions {
-  // 替换键为值，值必须是 JSON 字符串。
+  // Replace key with value. Value must be a JSON string.
   // { "process.env.NODE_ENV": "\"production\"" }
   define?: Record<string, string>,
 
-  // 此转译器的默认加载器
+  // Default loader for this transpiler
   loader?: Loader,
 
-  // 默认目标平台
-  // 影响 import 和/或 require 的使用方式
+  // Default platform to target
+  // This affects how import and/or require is used
   target?: "browser" | "bun" | "node",
 
-  // 指定 tsconfig.json 文件，字符串化的 JSON 或对象
-  // 用于设置自定义的 JSX 工厂、片段或导入源
-  // 例如，使用 Preact 替代 React，或使用 Emotion
+  // Specify a tsconfig.json file as stringified JSON or an object
+  // Use this to set a custom JSX factory, fragment, or import source
+  // For example, if you want to use Preact instead of React. Or if you want to use Emotion.
   tsconfig?: string | TSConfig,
 
-  // 用宏替换导入
+  // Replace imports with macros
   macro?: MacroMap,
 
-  // 指定一组需剔除的导出项
-  // 或重命名某些导出
+  // Specify a set of exports to eliminate
+  // Or rename certain exports
   exports?: {
       eliminate?: string[];
       replace?: Record<string, string>;
   },
 
-  // 是否从转译文件中移除未使用的导入
-  // 默认: false
+  // Whether to remove unused imports from transpiled file
+  // Default: false
   trimUnusedImports?: boolean,
 
-  // 是否启用一系列 JSX 优化
+  // Whether to enable a set of JSX optimizations
   // jsxOptimizationInline ...,
 
-  // 实验性空白符压缩
+  // Experimental whitespace minification
   minifyWhitespace?: boolean,
 
-  // 是否内联常量值
-  // 通常可以提高性能并减小包体积
-  // 默认: false
+  // Whether to inline constant values
+  // Typically improves performance and decreases bundle size
+  // Default: false
   inline?: boolean,
 }
 
-// 映射导入路径到宏
+// Map import paths to macros
 interface MacroMap {
   // {
   //   "react-relay": {
@@ -253,21 +253,21 @@ class Bun.Transpiler {
 type Import = {
   path: string,
   kind:
-  // JavaScript 中的 import foo from 'bar';
+  // import foo from 'bar'; in JavaScript
   | "import-statement"
-  // JavaScript 中的 require("foo")
+  // require("foo") in JavaScript
   | "require-call"
-  // JavaScript 中的 require.resolve("foo")
+  // require.resolve("foo") in JavaScript
   | "require-resolve"
-  // JavaScript 中的动态 import()
+  // Dynamic import() in JavaScript
   | "dynamic-import"
-  // CSS 中的 @import()
+  // @import() in CSS
   | "import-rule"
-  // CSS 中的 url()
+  // url() in CSS
   | "url-token"
-  // 导入是由 Bun 注入的
+  // The import was injected by Bun
   | "internal"
-  // 入口点（不常见）
+  // Entry point (not common)
   | "entry-point-build"
   | "entry-point-run"
 }

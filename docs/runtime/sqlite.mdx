@@ -1,5 +1,5 @@
 ---
-title: SQLite  
+title: SQLite
 description: Bun 内置了高性能的 SQLite3 驱动。  
 ---
 
@@ -29,14 +29,18 @@ API 是同步的，并且速度很快。感谢 [better-sqlite3](https://github.c
 - 在 JavaScript 的所有 SQLite 驱动中拥有最快的性能
 - 支持 `bigint`
 - 多查询语句（例如 `SELECT 1; SELECT 2;`）可在一次调用 `database.run(query)` 中执行
+- 用 JavaScript 编写的 SQL 函数、聚合函数和窗口函数
+- 为插入、更新和删除行设置钩子
 
 `bun:sqlite` 在读取查询上比 `better-sqlite3` 快约 3-6 倍，比 `deno.land/x/sqlite` 快约 8-9 倍。各驱动均基于 [Northwind Traders](https://github.com/jpwhite3/northwind-SQLite3/blob/46d5f8a64f396f87cd374d1600dbf521523980e8/Northwind_large.sqlite.zip) 数据集进行基准测试。查看并运行[基准测试源码](https://github.com/oven-sh/bun/tree/main/bench/sqlite)。
 
-<Frame caption="在搭载 macOS 12.3.1 的 M1 MacBook Pro 上的基准测试">
+<Frame caption="Benchmarked on an M1 MacBook Pro (64GB) running macOS 12.3.1">
   ![Bun、better-sqlite3 与 deno.land/x/sqlite 的 SQLite 基准测试](https://user-images.githubusercontent.com/709451/168459263-8cd51ca3-a924-41e9-908d-cf3478a3b7f3.png)
 </Frame>
 
 ---
+
+<a id="database" />
 
 ## 数据库
 
@@ -66,18 +70,22 @@ import { Database } from "bun:sqlite";
 const db = new Database("mydb.sqlite", { readonly: true });
 ```
 
-如果文件不存在则创建数据库：
+数据库文件不存在时，Bun 会创建它。若需要在这种情况下抛出错误，请设置 `create: false`：
 
 ```ts db.ts icon="/icons/typescript.svg" highlight={2}
 import { Database } from "bun:sqlite";
-const db = new Database("mydb.sqlite", { create: true });
+const db = new Database("mydb.sqlite", { create: false });
 ```
+
+相互矛盾的选项会抛出 `TypeError`，例如 `{ readonly: true, create: true }`。
+
+<a id="strict-mode" />
 
 ### 严格模式
 
-默认情况下，`bun:sqlite` 绑定参数时需要包含 `$`、`:` 或 `@` 前缀，且如果缺少参数不会抛出错误。
+默认情况下，`bun:sqlite` 会为缺失的参数绑定 `NULL`。
 
-如果希望缺少参数时抛出错误，并且允许绑定时不使用前缀，可以在 `Database` 构造函数中设置 `strict: true`：
+要在参数缺失时抛出错误，请在 `Database` 构造函数中设置 `strict: true`：
 
 ```ts db.ts icon="/icons/typescript.svg" highlight={3}
 import { Database } from "bun:sqlite";
@@ -91,6 +99,8 @@ const notStrict = new Database(":memory:");
 // 不会抛出错误：
 notStrict.query("SELECT $message;").all({ messag: "Hello world" });
 ```
+
+<a id="load-via-es-module-import" />
 
 ### 通过 ES 模块导入属性加载
 
@@ -137,6 +147,8 @@ db.close(true);
   `using` 语句会调用 `close(true)`。
 </Note>
 
+<a id="using-statement" />
+
 ### `using` 语句
 
 `using` 语句会在代码块退出时关闭数据库连接。
@@ -178,7 +190,7 @@ const query = db.query(`select "Hello world" as message`);
 <Note>
 **“缓存”是什么意思？**
 
-这里的缓存指的是**编译后的预处理语句**（SQL 字节码），而不是查询结果。使用相同的 SQL 字符串多次调用 `db.query()` 时，Bun 会返回同一个缓存的 `Statement` 对象，而不是重新编译 SQL。缓存中保留最近使用的 `Database.MAX_QUERY_CACHE_SIZE`（默认值为 20）个 SQL 字符串。被逐出缓存的语句仍然可以工作，但之后再次使用相同字符串调用 `db.query()` 时，会重新编译一个新的语句。
+缓存的是**已编译的预处理语句**（SQL 字节码）。多次用同一个 SQL 字符串调用 `db.query()` 时，Bun 会返回缓存的同一个 `Statement` 对象。缓存保留最近使用的 `Database.MAX_QUERY_CACHE_SIZE`（默认 20）条 SQL 字符串。被逐出的语句仍可使用，但随后使用相同字符串调用 `db.query()` 会再次编译语句。超过 64 KB 的 SQL 文本不会被缓存。
 
 使用不同的参数值重复使用已缓存的语句是安全的：
 
@@ -200,6 +212,8 @@ const query = db.prepare("SELECT * FROM foo WHERE bar = ?");
 
 ---
 
+<a id="wal-mode" />
+
 ## WAL 模式
 
 SQLite 支持[预写式日志模式](https://www.sqlite.org/wal.html)（WAL），它能显著提升性能，尤其是在有多个并发读取者和单个写入者时。我们建议大多数应用启用 WAL 模式。
@@ -210,10 +224,14 @@ SQLite 支持[预写式日志模式](https://www.sqlite.org/wal.html)（WAL）�
 db.run("PRAGMA journal_mode = WAL;");
 ```
 
+要加快提交，请运行 `PRAGMA synchronous = NORMAL`。SQLite 会在检查点同步 WAL 文件。断电可能导致最近几次提交丢失，但数据库本身仍保持完整。
+
 <Accordion title="什么是 WAL 模式？">
   在 WAL 模式下，对数据库的写入会直接写入一个名为“WAL 文件”（`-wal`）的独立文件。SQLite 还会创建一个共享内存索引文件（`-shm`）以协调读取。之后，SQLite 会将 WAL 文件中的内容整合到主数据库文件中。可以把 WAL 文件看作待处理写入的缓冲区。有关更详细的概述，请参阅 [SQLite
   文档](https://www.sqlite.org/wal.html)。
 </Accordion>
+
+<a id="wal-sidecar-file-cleanup" />
 
 ### WAL 附属文件清理
 
@@ -242,6 +260,8 @@ db.close();
 
 ---
 
+<a id="statements" />
+
 ## 语句
 
 `Statement` 是一个_预编译查询_，也就是说，它已经被解析并编译成高效的二进制形式。它可以被执行多次。
@@ -259,7 +279,11 @@ const query = db.query(`SELECT ?1, ?2;`);
 const query = db.query(`SELECT $param1, $param2;`);
 ```
 
+一个 `Statement` 对应一条 SQL 语句。`.query()` 和 `.prepare()` 只编译字符串中的第一条语句。若需运行由多条语句组成的字符串，请使用 `db.run()`。
+
 执行查询时，将值绑定到这些参数。你可以通过几种不同的方法执行 `Statement`，每种方法都会以不同形式返回结果。
+
+<a id="binding-values" />
 
 ### 绑定参数值
 
@@ -277,26 +301,20 @@ const query = db.query(`select ?1;`);
 query.all("Hello world");
 ```
 
-#### `strict: true` 允许无前缀绑定
+<a id="names-with-and-without-the-prefix" />
 
-默认绑定命名参数时需要包含 `$`、`:` 或 `@` 前缀。启用 `Database` 构造函数中的 `strict` 选项可允许不带前缀绑定：
+#### 带前缀和不带前缀的名称
+
+命名参数的键可以带 `$`、`:` 或 `@` 前缀，也可以省略前缀。
 
 ```ts db.ts icon="/icons/typescript.svg"
-import { Database } from "bun:sqlite";
-
-const db = new Database(":memory:", {
-  // 绑定时省略前缀
-  strict: true, // [!code ++]
-});
-
 const query = db.query(`select $message;`);
 
-// strict: true
+query.all({ $message: "Hello world" });
 query.all({ message: "Hello world" });
-
-// strict: false
-// query.all({ $message: "Hello world" });
 ```
+
+如果对象同时含有两个键，则优先使用有前缀的键。设置 `strict: true` 时优先使用不带前缀的键。
 
 ### `.all()`
 
@@ -326,7 +344,7 @@ query.get({ $message: "Hello world" });
 { $message: "Hello world" }
 ```
 
-内部会先调用 [`sqlite3_reset`](https://www.sqlite.org/capi3ref.html#sqlite3_reset)，随后重复调用 [`sqlite3_step`](https://www.sqlite.org/capi3ref.html#sqlite3_step)，直到它不再返回 `SQLITE_ROW`。如果查询没有返回任何行，结果为 `null`。
+内部会先调用 [`sqlite3_reset`](https://www.sqlite.org/capi3ref.html#sqlite3_reset)，再调用一次 [`sqlite3_step`](https://www.sqlite.org/capi3ref.html#sqlite3_step)，最后再调用一次 `sqlite3_reset`，所以只读取第一行。查询没有返回行时，结果为 `null`。
 
 ### `.run()`
 
@@ -344,9 +362,11 @@ query.run();
 }
 ```
 
-内部调用 [`sqlite3_reset`](https://www.sqlite.org/capi3ref.html#sqlite3_reset) 并调用一次 [`sqlite3_step`](https://www.sqlite.org/capi3ref.html#sqlite3_step)，不遍历所有结果行，提升性能。
+内部会调用 [`sqlite3_reset`](https://www.sqlite.org/capi3ref.html#sqlite3_reset)，然后重复调用 [`sqlite3_step`](https://www.sqlite.org/capi3ref.html#sqlite3_step) 直到返回 `SQLITE_DONE`。该过程不会构建结果行。
 
-`lastInsertRowid` 属性是最后插入数据库的行的 ID。`changes` 属性是查询影响的行数。
+`lastInsertRowid` 属性是最后插入数据库的行 ID。`changes` 属性是查询本身插入、更新或删除的行数。触发器或 `ON DELETE CASCADE` 等外键操作更新的行不计入。
+
+<a id="as-class-map-query-results-to-a-class" />
 
 ### `.as(Class)` - 将结果映射为类实例
 
@@ -399,6 +419,8 @@ for (const row of query) {
 }
 ```
 
+一个 `Statement` 只有一个游标，由最近一次运行持有。如果在循环内再次运行同一个 `Statement`，调用会成功，但循环处理下一行时会抛出错误。对于相同的 SQL，`db.query()` 返回同一个 `Statement`，所以在循环内部运行相同的 SQL 时请使用 `db.prepare()`。
+
 ### `.values()`
 
 使用 `.values()` 执行查询，返回结果的二维数组。
@@ -448,6 +470,8 @@ console.log(query.toString()); // => "SELECT 365"
 
 内部调用 [`sqlite3_expanded_sql`](https://www.sqlite.org/capi3ref.html#sqlite3_expanded_sql)，参数使用最近绑定的值展开。
 
+<a id="parameters" />
+
 ## 参数
 
 查询支持数字参数（`?1`）或命名参数（`$param`、`:param`、`@param`）。执行查询时绑定参数值：
@@ -472,20 +496,24 @@ const results = query.all("hello", "goodbye");
 
 ```txt
 [
-  {
-    "?1": "hello",
-    "?2": "goodbye",
-  },
+	{
+		"?1": "hello",
+		"?2": "goodbye",
+	},
 ];
 ```
 
 ---
+
+<a id="integers" />
 
 ## 整数
 
 SQLite 支持有符号 64 位整数，但 JavaScript 只支持有符号 53 位整数或使用 `bigint` 表示的任意精度整数。
 
 所有位置都支持输入 `bigint`，但默认情况下，`bun:sqlite` 会将整数作为 `number` 类型返回。如果需要处理大于 2^53 的整数，请在创建 `Database` 实例时将 `safeIntegers` 选项设为 `true`。该选项还会验证传递给 `bun:sqlite` 的 `bigint` 值是否超出 64 位范围。
+
+若 `Number.isSafeInteger()` 对 `number` 返回 true，`bun:sqlite` 会将其绑定为 `INTEGER`，否则会绑定为 `REAL`（包括 `-0`）。
 
 ### `safeIntegers: true`
 
@@ -505,7 +533,7 @@ console.log(result.max_int);
 9007199254741093n
 ```
 
-当 `safeIntegers` 为 `true` 时，如果绑定参数中的 `bigint` 值超过 64 位，`bun:sqlite` 会抛出错误：
+如果将 `safeIntegers` 设为 `true`，且绑定的 `bigint` 参数超出有符号 64 位整数范围，`bun:sqlite` 会抛出 `RangeError`：
 
 ```ts db.ts icon="/icons/typescript.svg" highlight={3}
 import { Database } from "bun:sqlite";
@@ -517,7 +545,7 @@ const query = db.query("INSERT INTO test (value) VALUES ($value)");
 
 try {
   query.run({ $value: BigInt(Number.MAX_SAFE_INTEGER) ** 2n });
-} catch (e) {
+} catch (e: any) {
   console.log(e.message);
 }
 ```
@@ -525,6 +553,8 @@ try {
 ```txt
 BigInt value '81129638414606663681390495662081' is out of range
 ```
+
+<a id="safeintegers-false-default" />
 
 ### `safeIntegers: false`（默认）
 
@@ -543,7 +573,23 @@ console.log(result.max_int);
 9007199254741092
 ```
 
+`bigint` 参数超出有符号 64 位整数范围时，会保留低 64 位。例如 `2n ** 64n - 1n` 会存储为 `-1`。
+
+### `.safeIntegers()`
+
+要变更某一个 `Statement` 的设置，请调用 `.safeIntegers(true)` 或 `.safeIntegers(false)`。传入参数时返回语句，省略参数时返回当前设置。
+
+```ts db.ts icon="/icons/typescript.svg" highlight={2}
+const query = db.prepare("SELECT 9007199254741093 AS max_int");
+query.safeIntegers(true).get(); // => { max_int: 9007199254741093n }
+query.safeIntegers(); // => true
+```
+
+由于 `db.query()` 对相同的 SQL 返回同一个 `Statement`，下一次调用仍会使用此设置。
+
 ---
+
+<a id="transactions" />
 
 ## 事务
 
@@ -573,6 +619,12 @@ console.log(`Inserted ${count} cats`);
 ```
 
 调用 `insertCats` 时，驱动会自动[开始](https://www.sqlite.org/lang_transaction.html)事务，并在被包装的函数返回时提交事务。如果抛出异常，驱动会回滚事务。异常会照常传播；驱动不会捕获它。
+
+<Warning>
+  包装的函数必须是同步函数。驱动在函数返回时提交，而 `async` 函数在执行第一个 `await` 时就会返回。该 `await` 之后的所有操作都在事务之外运行，在此抛出的错误不会回滚事务。请先完成需要等待的操作，再传入其结果。
+</Warning>
+
+如果函数返回已经拒绝的 Promise，例如 `async` 函数在第一个 `await` 前抛出错误，驱动会回滚事务并返回该 Promise。
 
 <Note>
 **嵌套事务**——你可以在其他事务函数内部调用事务函数。此时，内部事务会成为一个[保存点](https://www.sqlite.org/lang_savepoint.html)。
@@ -627,14 +679,14 @@ db.loadExtension("myext");
 ```
 
 <Note>
-**macOS 用户** 默认情况下，macOS 自带 Apple 的专有 SQLite 构建版本，不支持扩展。要使用扩展，请安装原版 SQLite 构建版本。
+**macOS 用户**　macOS 默认随附 Apple 专有构建的 SQLite，不支持扩展。Bun 会使用它，因此 `sqlite_version()` 和 `PRAGMA compile_options` 分别报告 Apple 构建的版本和选项。要使用扩展，请安装标准的 SQLite 构建。
 
 ```bash terminal icon="terminal"
 brew install sqlite
 which sqlite # 查看二进制路径
 ```
 
-在创建任何 `Database` 实例前，调用 `Database.setCustomSQLite(path)` 指向原生版本。此操作 macOS 以外系统无效。传入的是 SQLite 的 `.dylib` 文件路径，非可执行文件路径。Homebrew 近期版本路径形如 `/opt/homebrew/Cellar/sqlite/<version>/libsqlite3.dylib`。
+要让 `bun:sqlite` 使用新构建，请在创建任何 `Database` 实例之前调用 `Database.setCustomSQLite(path)`。（在其他操作系统上，SQLite 通过静态链接提供，调用此方法会返回 `false`。）请传入 SQLite `.dylib` 库文件的路径。较新版本的 Homebrew 中类似于 `/opt/homebrew/Cellar/sqlite/<version>/libsqlite3.dylib`。
 
 ```ts db.ts icon="/icons/typescript.svg" highlight={3}
 import { Database } from "bun:sqlite";
@@ -649,30 +701,179 @@ Worker 可以使用完全相同的路径重复调用 `setCustomSQLite()`。SQLit
 
 </Note>
 
-### `.fileControl(cmd: number, value: any)`
+### `.fileControl(cmd: number, value?: number | TypedArray | null)`
 
 要使用高级的 `sqlite3_file_control` API，请在 `Database` 实例上调用 `.fileControl(cmd, value)`。实际示例请参见 [WAL 附属文件清理](#wal-sidecar-file-cleanup)。
 
 ```ts db.ts icon="/icons/typescript.svg" highlight={6}
 import { Database, constants } from "bun:sqlite";
 
-const db = new Database();
-// 确保 WAL 模式不是持久的
-// 这可以防止数据库关闭后 WAL 文件残留
+const db = new Database("mydb.sqlite");
+// Ensure WAL mode is NOT persistent
+// this prevents WAL files from lingering after the database is closed
 db.fileControl(constants.SQLITE_FCNTL_PERSIST_WAL, 0);
 ```
 
-`value` 可为以下类型：
+SQLite 会从 `value` 读取 `cmd` 的输入，并将输出写回同一位置。`value` 支持以下值：
 
-- `number`
-- `TypedArray`
-- `undefined` 或 `null`
+- `number`：按 32 位整数传递，SQLite 写回的值不会返回。
+- `TypedArray` 或 `DataView`：至少 8 字节，原样传递。可用它读取 SQLite 写回的内容。
+- `undefined` 或 `null`：用于 `SQLITE_FCNTL_RESET_CACHE` 等无参数的 `cmd`。需要读取参数的 `cmd` 会读到 `-1`。
+
+返回值是 SQLite 状态码。`0` 对应 `SQLITE_OK`，`12` 对应 `SQLITE_NOTFOUND`（VFS 未实现 `cmd`，或数据库位于内存中）。
 
 ---
 
+<a id="user-defined-functions" />
+
+## 用户自定义函数
+
+### `.function()`
+
+`db.function(name, fn)` 定义一个调用 JavaScript 函数的 SQL 函数，并返回 `Database`。
+
+```ts db.ts icon="/icons/typescript.svg" highlight={4}
+import { Database } from "bun:sqlite";
+
+const db = new Database(":memory:");
+db.function("add2", (a, b) => a + b);
+
+db.query("SELECT add2(12, 4) AS sum").get();
+```
+
+```txt
+{ sum: 16 }
+```
+
+SQL 函数的实参数量与 `fn` 的形参数量（`fn.length`）相同。名称相同而参数数量不同的函数可以共存。名称和参数数量均相同时，新定义会替换旧定义，包括 SQLite 内置的函数。
+
+将选项作为第二个参数传入：
+
+```ts db.ts icon="/icons/typescript.svg"
+db.function("count_args", { varargs: true }, (...args) => args.length);
+
+db.query("SELECT count_args(1, 2, 3) AS n").get(); // { n: 3 }
+```
+
+| 选项               | 默认值  | 描述                                                                                                         |
+| --------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `varargs` | `false` | SQL 函数可接收任意数量的实参。 |
+| `deterministic` | `false` | 保证相同的实参总是得到相同的结果。SQLite 随后允许在索引和生成列中使用此函数。 |
+| `directOnly` | `false` | 只有传给 `Database` 的 SQL 才能调用此函数，视图和触发器无法调用。数据库文件来自他人时，可为有副作用的函数启用此选项。 |
+| `safeIntegers` | `Database` 的选项 | `INTEGER` 参数会作为 `bigint` 传递，默认数值类型是 `number`。`bigint` 返回值超出 64 位范围时会抛出错误。 |
+
+**值。** 实参的类型与查询结果行中对应列的类型一致，例如 `BLOB` 会作为 `Uint8Array`。Bun 像处理[绑定参数](#datatypes)一样存储返回值，并将 `undefined` 当作 `NULL`。返回对象或 Promise 等其他值时，查询抛出 `TypeError`。
+
+**错误。** 函数抛出异常时，查询结束。执行查询的调用会抛出相同的值。
+
+```ts db.ts icon="/icons/typescript.svg"
+db.function("fail", () => {
+  throw new RangeError("not today");
+});
+
+db.query("SELECT fail()").get(); // throws RangeError: not today
+```
+
+**函数内不可执行查询。** 函数运行时，SQLite 正在执行语句。此时对同一个 `Database` 或其语句执行其他操作都会抛出 `TypeError: This database connection is busy executing a query`，可使用另一个 `Database`。
+
+### `.aggregate()`
+
+`db.aggregate(name, options)` 定义一个类似 `sum()` 的聚合函数。Bun 对组中的每一行调用 `step`，传入累加器和实参。`step` 返回的值会成为新的累加器。
+
+```ts db.ts icon="/icons/typescript.svg" highlight={2-5}
+db.run("CREATE TABLE expenses (category TEXT, dollars INTEGER)");
+db.aggregate("add_all", {
+  start: 0,
+  step: (total, value) => total + value,
+});
+
+db.run("INSERT INTO expenses VALUES ('rent', 80), ('food', 7), ('food', 5)");
+db.query("SELECT category, add_all(dollars) AS total FROM expenses GROUP BY category").all();
+```
+
+```txt
+[ { category: "food", total: 12 }, { category: "rent", total: 80 } ]
+```
+
+| 选项        | 描述                                                                                                                                                                                                                     |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start` | 每个分组的初始累加器。默认为 `null`。如果初始值是函数，Bun 会为每个分组调用一次。初始值是数组或对象时，请使用函数，避免分组间共享它。 |
+| `step` | 必填。调用时会传入累加器和实参。返回 `undefined` 时保留当前累加器。 |
+| `result` | 根据累加器生成结果。省略时直接以累加器为结果。 |
+| `inverse` | 在一行离开窗口时撤销 `step` 对该行的操作。有了这个选项，函数就可以作为[窗口函数](https://www.sqlite.org/windowfunctions.html)使用。 |
+
+`.aggregate()` 也接受 [`.function()`](#function) 的四个选项。SQL 函数的实参数量与 `step` 在累加器之后的形参数量相同。
+
+```ts db.ts icon="/icons/typescript.svg"
+db.aggregate("list", {
+  start: () => [],
+  step: (items, value) => {
+    items.push(value);
+  },
+  inverse: items => {
+    items.shift();
+  },
+  result: items => items.join("+"),
+});
+
+db.query("SELECT list(dollars) OVER (ROWS 1 PRECEDING) AS pair FROM expenses").values();
+```
+
+```txt
+[ [ "80" ], [ "80+7" ], [ "7+5" ] ]
+```
+
+对于窗口函数，Bun 会对每一行调用一次 `result`。`result` 必须保持累加器不变。
+
+---
+
+<a id="update-hooks" />
+
+## 更新钩子
+
+将 `db.onInsert`、`db.onUpdate` 或 `db.onDelete` 设置为函数。此 `Database` 中的语句每插入、更新或删除一行，SQLite 就会调用相应函数。
+
+```ts db.ts icon="/icons/typescript.svg" highlight={5-7}
+import { Database } from "bun:sqlite";
+
+const db = new Database(":memory:");
+db.run("CREATE TABLE cats (id INTEGER PRIMARY KEY, name TEXT)");
+db.onInsert = (db, tableName, rowid) => {
+  console.log(`inserted ${tableName} ${rowid}`);
+};
+
+db.run("INSERT INTO cats (name) VALUES ('Salem'), ('Keanu')");
+```
+
+```txt
+inserted cats 1
+inserted cats 2
+```
+
+参数如下：
+
+- `database`：对应的 `Database`，也是 `this` 的值。
+- `tableName`：该行所属的表。
+- `rowid`：该行的 [rowid](https://www.sqlite.org/rowidtable.html)，也是 `INTEGER PRIMARY KEY` 列的值。如果更新操作更改了 rowid，将传入新值。如果 `Database` 设置了 `safeIntegers: true`，则此参数为 `bigint`。
+- `schemaName`：`"main"`、`"temp"` 或附加数据库的名称。
+
+若要移除钩子，将它设为 `null`。
+
+三个属性共用一个 [`sqlite3_update_hook`](https://www.sqlite.org/c3ref/update_hook.html)，遵循相同规则：
+
+- SQLite 在语句运行期间、事务提交之前调用钩子。即便之后回滚某次更改，钩子也已收到通知。
+- 钩子不能使用其 `Database`。对该 `Database` 或其语句的任何调用都会抛出 `TypeError: This database connection is busy executing a query`。若要读取新的行，请待语句结束，例如使用 `queueMicrotask()`。
+- 钩子无法停止语句。Bun 会将钩子抛出的值报告为[未捕获异常](https://nodejs.org/api/process.html#event-uncaughtexception)，语句则继续执行。
+- SQLite 不会报告对 `WITHOUT ROWID` 表的更改、因 `INSERT OR REPLACE` 删除的行，或由其他连接或进程进行的更改。对没有触发器的表执行不带 `WHERE` 的 `DELETE` 可一步清空表，这时 SQLite 也不会报告删除的行。
+- 对于 FTS5 等虚拟表，SQLite 报告的是存储数据的表（`docs_content`、`docs_data`）中的行。
+
+---
+
+<a id="reference" />
+
 ## 参考
 
-```ts 类型参考 icon="/icons/typescript.svg" expandable
+```ts Type Reference icon="/icons/typescript.svg" expandable
 class Database {
   constructor(
     filename: string,
@@ -688,15 +889,46 @@ class Database {
   );
 
   query<ReturnType, ParamsType>(sql: string): Statement<ReturnType, ParamsType>;
-  prepare<ReturnType, ParamsType>(sql: string): Statement<ReturnType, ParamsType>;
-  run(sql: string, params?: SQLQueryBindings): { lastInsertRowid: number; changes: number };
+  prepare<ReturnType, ParamsType>(sql: string, params?: ParamsType): Statement<ReturnType, ParamsType>;
+  run(sql: string, params?: SQLQueryBindings): { lastInsertRowid: number | bigint; changes: number };
   exec = this.run;
+  clearQueryCache(): void;
 
   transaction(insideTransaction: (...args: any) => void): CallableFunction & {
     deferred: (...args: any) => void;
     immediate: (...args: any) => void;
     exclusive: (...args: any) => void;
   };
+
+  function(name: string, fn: (...args: any[]) => SQLFunctionResult): this;
+  function(name: string, options: FunctionOptions, fn: (...args: any[]) => SQLFunctionResult): this;
+  aggregate<T>(
+    name: string,
+    options: FunctionOptions & {
+      start?: T | (() => T);
+      step: (accumulator: T, ...args: any[]) => T | void;
+      inverse?: (accumulator: T, ...args: any[]) => T | void;
+      result?: (accumulator: T) => SQLFunctionResult;
+    },
+  ): this;
+
+  onInsert: UpdateHook | null;
+  onUpdate: UpdateHook | null;
+  onDelete: UpdateHook | null;
+
+  readonly inTransaction: boolean;
+  readonly filename: string;
+
+  serialize(name?: string): Buffer;
+  static deserialize(
+    serialized: TypedArray | ArrayBufferLike,
+    options?: boolean | { readonly?: boolean; strict?: boolean; safeIntegers?: boolean },
+  ): Database;
+
+  loadExtension(extension: string, entryPoint?: string): void;
+  static setCustomSQLite(path: string): boolean;
+  fileControl(op: number, arg?: ArrayBufferView | number | null): number;
+  fileControl(zDbName: string, op: number, arg?: ArrayBufferView | number | null): number;
 
   close(throwOnError?: boolean): void;
 }
@@ -705,19 +937,28 @@ class Statement<ReturnType, ParamsType> {
   all(...params: ParamsType[]): ReturnType[];
   get(...params: ParamsType[]): ReturnType | null;
   run(...params: ParamsType[]): {
-    lastInsertRowid: number;
+    lastInsertRowid: number | bigint;
     changes: number;
   };
   values(...params: ParamsType[]): unknown[][];
+  raw(...params: ParamsType[]): (Uint8Array | null)[][];
+  iterate(...params: ParamsType[]): IterableIterator<ReturnType>;
+  [Symbol.iterator](): IterableIterator<ReturnType>;
 
-  finalize(): void; // 销毁语句，释放资源
-  toString(): string; // 序列化为 SQL
+  safeIntegers(enabled: boolean): this; // return integers as bigint
+  safeIntegers(): boolean;
 
-  columnNames: string[]; // 结果列名
-  columnTypes: string[]; // 基于首行实际值的类型（需先调用 .get()/.all()）
-  declaredTypes: (string | null)[]; // CREATE TABLE 模式中的类型（需先调用 .get()/.all()）
-  paramsCount: number; // 语句期望参数数量
-  native: any; // 语句的底层对象
+  finalize(): void; // destroy statement and clean up resources
+  toString(): string; // serialize to SQL
+
+  columnNames: string[]; // the column names of the result set
+  columnTypes: string[]; // types based on actual values in first row (runs the statement; read-only statements only)
+  declaredTypes: (string | null)[]; // types from CREATE TABLE schema
+  paramsCount: number; // the number of parameters expected by the statement
+  reader: boolean; // whether the statement returns rows
+  readonly: boolean; // whether the statement makes no direct change to the database
+  isFinalized: boolean;
+  native: any; // the native object representing the statement
 
   as<T>(Class: new (...args: any[]) => T): Statement<T, ParamsType>;
 }
@@ -726,20 +967,43 @@ type SQLQueryBindings =
   | string
   | bigint
   | TypedArray
+  | ArrayBufferLike
   | number
   | boolean
   | null
-  | Record<string, string | bigint | TypedArray | number | boolean | null>;
+  | Record<string, string | bigint | TypedArray | ArrayBufferLike | number | boolean | null>;
+
+type SQLFunctionResult = string | bigint | TypedArray | ArrayBufferLike | number | boolean | null | undefined | void;
+
+type FunctionOptions = {
+  varargs?: boolean;
+  deterministic?: boolean;
+  directOnly?: boolean;
+  safeIntegers?: boolean;
+};
+
+type UpdateHook = (
+  this: Database,
+  database: Database,
+  tableName: string,
+  rowid: number | bigint,
+  schemaName: string,
+) => void;
 ```
+
+一个库如果接受多个运行时提供的数据库，可通过 `db[Symbol.for("sqlite-type")]` 加以区分。对于 `Database`，其值是 `"bun:sqlite"`；对于 `DatabaseSync`，其值是 `"node:sqlite"`。
+
+<a id="datatypes" />
 
 ### 数据类型
 
 | JavaScript 类型  | SQLite 类型           |
-| --------------- | --------------------- |
-| `string`        | `TEXT`                |
-| `number`        | `INTEGER` 或 `DECIMAL`|
+| --------------- | ------------------- |
+| `string`        | `TEXT`              |
+| `number` | `INTEGER` 或 `REAL` |
 | `boolean`       | `INTEGER` (1 或 0)    |
-| `Uint8Array`    | `BLOB`                |
-| `Buffer`        | `BLOB`                |
-| `bigint`        | `INTEGER`             |
-| `null`          | `NULL`                |
+| `Uint8Array`    | `BLOB`              |
+| `Buffer`        | `BLOB`              |
+| `ArrayBuffer`   | `BLOB`              |
+| `bigint`        | `INTEGER`           |
+| `null`          | `NULL`              |

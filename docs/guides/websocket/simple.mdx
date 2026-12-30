@@ -13,21 +13,19 @@ const server = Bun.serve({
   fetch(req, server) {
     const success = server.upgrade(req);
     if (success) {
-      // 如果升级成功，Bun 会自动返回 101 Switching Protocols
+      // Bun automatically returns a 101 Switching Protocols
+      // if the upgrade succeeds
       return undefined;
     }
 
-    // 正常处理 HTTP 请求
+    // handle HTTP request normally
     return new Response("Hello world!");
   },
   websocket: {
-    // TypeScript：像这样指定 ws.data 的类型
-    data: {} as { authToken: string },
-
-    // 当接收到消息时调用此函数
+    // this is called when a message is received
     async message(ws, message) {
       console.log(`Received ${message}`);
-      // 发送回复消息
+      // send back a message
       ws.send(`You said: ${message}`);
     },
   },

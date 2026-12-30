@@ -5,6 +5,8 @@ description: "了解 Bun test 的运行时集成、环境变量、超时和错�
 
 `bun test` 与 Bun 的运行时深度集成。此集成是 `bun test` 能够快速运行的原因之一。
 
+<a id="environment-variables" />
+
 ## 环境变量
 
 ### NODE_ENV
@@ -25,6 +27,8 @@ test("NODE_ENV 被设置为 test", () => {
 NODE_ENV=development bun test
 ```
 
+<a id="tz-timezone" />
+
 ### TZ（时区）
 
 除非 `TZ` 环境变量对其进行覆盖，否则 `bun test` 会使用 UTC（`Etc/UTC`）作为时区。这可以确保日期和时间行为在不同机器上保持一致。
@@ -44,9 +48,54 @@ test("默认时区为 UTC", () => {
 TZ=America/New_York bun test
 ```
 
+### `import.meta.env`
+
+在 `bun test` 中，`import.meta.env` 也包含 [Vite](https://vite.dev/guide/env-and-mode) 定义的变量，因此为 Vite 编写的代码可以直接运行。
+
+| 变量 | 值 |
+| ---------- | ------------------------------------------------------------------------- |
+| `MODE`     | `"test"`                                                                  |
+| `DEV` | `true`。以 `bun test` 启动 `false` 时为 `NODE_ENV=production` |
+| `PROD` | 与 `DEV` 相反 |
+| `SSR` | `true`。存在 `document` 时为 `false`（参阅 [DOM 测试](/test/dom)） |
+| `BASE_URL` | `"/"`                                                                     |
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect } from "bun:test";
+
+test("Vite's variables", () => {
+  expect(import.meta.env.MODE).toBe("test");
+  expect(import.meta.env.DEV).toBe(true);
+});
+```
+
+其他属性均会读写 `process.env`。这五个变量未保存在 `process.env` 中，因此子进程不会继承它们。
+
+如果你在 `process.env` 中显式设置其中一个变量，则会采用该值。对于 `DEV`、`PROD` 和 `SSR`，`""` 转换为 `false`，其他字符串则转换为 `true`。
+
+```bash terminal icon="terminal"
+MODE=staging bun test
+```
+
+在测试中使用 `vi.stubEnv()` 更改这些变量：
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect, vi } from "bun:test";
+
+test("in production", () => {
+  vi.stubEnv("PROD", true);
+  expect(import.meta.env.PROD).toBe(true);
+  vi.unstubAllEnvs();
+});
+```
+
+<a id="test-timeouts" />
+
 ## 测试超时
 
 每个测试的默认超时时间为 5000 毫秒（5 秒）。超出该时间的测试将失败。
+
+<a id="global-timeout" />
 
 ### 全局超时
 
@@ -55,6 +104,8 @@ TZ=America/New_York bun test
 ```bash terminal icon="terminal"
 bun test --timeout 10000  # 10 秒
 ```
+
+<a id="per-test-timeout" />
 
 ### 每个测试的超时
 
@@ -72,6 +123,8 @@ test("慢速测试", async () => {
 }, 10000); // 10 秒超时
 ```
 
+<a id="infinite-timeout" />
+
 ### 无限超时
 
 使用 `0` 或 `Infinity` 可禁用超时：
@@ -83,11 +136,23 @@ test("无超时测试", async () => {
 }, 0);
 ```
 
+<a id="timers" />
+
+## 计时器
+
+与 Node.js 一样，Bun 中小于 1 毫秒的 `setTimeout()` 延迟会等待 1 毫秒。在 `bun test` 里，如果事件循环没有其他工作，`setTimeout(callback, 0)` 会立即运行。与 Node.js 一样，已入队的消息、immediate 回调和更早到期的计时器会先执行。Testing Library 和 user-event 在各步骤后都会等待一个这样的计时器，因此包含多次点击和键入的测试会累积相应的延迟。
+
+`setInterval()` 的最短间隔仍为 1 毫秒。
+
+<a id="error-handling" />
+
 ## 错误处理
+
+<a id="unhandled-errors" />
 
 ### 未捕获的错误
 
-`bun test` 会跟踪未处理的 Promise 拒绝以及测试之间发生的错误。如果发生任何此类情况，即使没有测试失败，`bun test` 也会以非零退出码退出。在下面两个示例中，错误都发生在加载文件时，因此完全不会运行该文件中的测试。
+`bun test` 会追踪测试间发生的未处理 Promise 拒绝和错误。如果发生任一情况，即使所有测试通过，`bun test` 也会以非零状态码退出。以下两个示例的错误均发生在加载文件时，其中的测试仍会运行。
 
 这有助于捕获异步代码中的错误，否则可能被忽略：
 
@@ -107,9 +172,11 @@ test("test 2", () => {
   expect(true).toBe(true);
 });
 
-// bun test reports this as "Unhandled error between tests", does not run
-// this file's tests (0 pass, 1 error), and exits with code 1
+// bun test reports this as "Unhandled error between tests", runs both tests
+// (2 pass, 1 error), and exits with code 1
 ```
+
+<a id="promise-rejections" />
 
 ### Promise 拒绝
 
@@ -122,10 +189,32 @@ test("test 1", () => {
   expect(1).toBe(1);
 });
 
-// bun test reports this as "Unhandled error between tests", does not run
-// this file's tests, and exits with code 1
+// bun test reports this as "Unhandled error between tests", runs the test
+// (1 pass, 1 error), and exits with code 1
 Promise.reject(new Error("Unhandled rejection"));
 ```
+
+如果文件在顶层抛出异常，或顶层 `await` 拒绝，加载文件将失败，其中的测试都不会运行。
+
+<a id="unsettled-top-level-await" />
+
+### 尚未兑现的顶层 await
+
+测试文件加载过程没有超时限制。如果顶层 `await` 或 `import` 仍在等待，而事件循环中没有任何任务可以让它完成，`bun test` 会将该文件标为失败，输出卡住的模块，然后继续下一个文件。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+await new Promise(() => {});
+```
+
+```txt
+error: "/path/to/test.ts" never finished loading
+note: the event loop is empty, so nothing can settle it anymore
+note: unsettled top-level await in "/path/to/test.ts"
+```
+
+同样适用于 `--preload` 脚本、异步 `describe()` 回调以及超时为 `0` 的测试或钩子。未关闭的计时器、套接字、子进程或 worker 也有可能使 Promise 结束，即使已经对它调用 `.unref()`。
+
+<a id="custom-error-handling" />
 
 ### 自定义错误处理
 
@@ -143,9 +232,15 @@ process.on("unhandledRejection", (reason, promise) => {
 });
 ```
 
+测试或钩子从 `"vitest"` 导入时，未处理的错误会先交给这些监听器。如果已注册对应的监听器，则错误不会使该测试失败，与 Vitest 一样。如果测试或钩子来自 `bun:test` 或 `@jest/globals`，错误会使测试失败，也不会调用监听器，与 Jest 一样。
+
+<a id="cli-flags-integration" />
+
 ## CLI 选项集成
 
 多个 Bun CLI 标志也适用于 `bun test`：
+
+<a id="memory-usage" />
 
 ### 内存使用
 
@@ -154,6 +249,8 @@ process.on("unhandledRejection", (reason, promise) => {
 bun test --smol
 ```
 
+<a id="debugging" />
+
 ### 调试
 
 ```bash terminal icon="terminal"
@@ -161,6 +258,8 @@ bun test --smol
 bun test --inspect
 bun test --inspect-brk
 ```
+
+<a id="module-loading" />
 
 ### 模块加载
 
@@ -184,6 +283,8 @@ bun test --conditions development
 bun test --env-file .env.test
 ```
 
+<a id="installation-related-flags" />
+
 ### 相关安装选项
 
 ```bash
@@ -192,7 +293,11 @@ bun test --prefer-offline
 bun test --frozen-lockfile
 ```
 
+<a id="watch-and-hot-reloading" />
+
 ## 监视和热重载
+
+<a id="watch-mode" />
 
 ### 监视模式
 
@@ -201,6 +306,8 @@ bun test --frozen-lockfile
 ```bash terminal icon="terminal"
 bun test --watch
 ```
+
+<a id="hot-reloading" />
 
 ### 热重载
 
@@ -211,6 +318,8 @@ bun test --hot
 ```
 
 对于大多数测试，请使用 `--watch`：它能在运行之间提供更好的隔离。
+
+<a id="global-variables" />
 
 ## 全局变量
 
@@ -245,7 +354,15 @@ vi.fn();
 import { test, it, describe, expect, beforeAll, beforeEach, afterAll, afterEach, jest, vi } from "bun:test";
 ```
 
+如果文件只导入其中部分名称，其余名称仍可作为全局变量访问。
+
+与 Jest 和 Vitest 一样，测试中未定义 `console.timeStamp`。如果 React 的开发构建找到此函数，就会向浏览器性能分析器记录每次渲染，并在记录时读取组件的 props。如果其中有 getter 抛出异常，当次渲染会中断，后续渲染也都会报错「Should not already be working.」。
+
+<a id="process-integration" />
+
 ## 进程集成
+
+<a id="exit-codes" />
 
 ### 退出码
 
@@ -253,6 +370,8 @@ import { test, it, describe, expect, beforeAll, beforeEach, afterAll, afterEach,
 
 - `0`: 所有测试通过，没有未处理的错误
 - `1`: 发生测试失败或未处理的错误
+
+<a id="signal-handling" />
 
 ### 信号处理
 
@@ -265,6 +384,8 @@ kill -SIGTERM <测试进程 PID>
 # 立即停止测试执行
 kill -SIGKILL <测试进程 PID>
 ```
+
+<a id="environment-detection" />
 
 ### 环境检测
 
@@ -282,7 +403,11 @@ if (process.env.CI) {
 }
 ```
 
+<a id="performance-considerations" />
+
 ## 性能考虑
+
+<a id="single-process" />
 
 ### 单进程
 
@@ -298,6 +423,8 @@ if (process.env.CI) {
 - 一个测试崩溃可能影响其他测试
 - 不支持真正的单个测试并行
 
+<a id="memory-management" />
+
 ### 内存管理
 
 ```bash terminal icon="terminal"
@@ -308,6 +435,8 @@ bun test --smol  # 降低内存占用
 bun test src/unit/
 bun test src/integration/
 ```
+
+<a id="test-isolation" />
 
 ### 测试隔离
 

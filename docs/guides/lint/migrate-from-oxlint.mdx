@@ -1,0 +1,165 @@
+---
+title: 从 oxlint 迁移到 bun lint
+sidebarTitle: 从 oxlint 迁移
+mode: center
+---
+
+`bun lint` 读取 `.oxlintrc.json` 并报告与 oxlint 1.87 相同的问题。大多数项目只需更改命令。
+
+```json package.json icon="file-json"
+{
+  "scripts": {
+    "lint": "oxlint --deny-warnings", // [!code --]
+    "lint": "bun lint --deny-warnings" // [!code ++]
+  }
+}
+```
+
+标志和参数保持一致。将 `oxlint -D no-console src` 改为 `bun lint -D no-console src`，也请更新 CI、lint-staged 配置和 Git 钩子。
+
+先编辑脚本。如果 `package.json` 中有 `lint` 脚本，`bun lint` 会执行它，因此原命令若未改，仍会调用 oxlint。
+
+---
+
+运行脚本，问题、消息、帮助文本和退出码与 oxlint 一致。
+
+```sh terminal icon="terminal"
+bun run lint
+```
+
+```txt
+$ bun lint --deny-warnings
+1 | export function label(value: unknown) {
+2 |   console.log(value);
+      ^
+warn: Unexpected console statement.  no-console
+   at src/index.ts:2:3
+
+note: Delete this console statement.
+
+1 | export function label(value: unknown) {
+2 |   console.log(value);
+3 |   return typeof value === "strng" ? value : "none";
+                              ^
+error: Invalid `typeof` comparison value.  valid-typeof
+    at src/index.ts:3:27
+
+note: Did you mean `"string"`?
+
+Linted 1 file [6.46ms]
+error: script "lint" exited with code 1
+```
+
+Bun 只改变默认布局。`-f unix`、`-f json` 或 `-f github` 等其他格式的输出与 oxlint 一致。
+
+---
+
+可运行 `--doctor` 查看 Bun 如何处理现有配置。它不会检查代码或写入文件。
+
+```sh terminal icon="terminal"
+bun lint --doctor
+```
+
+```txt
+Using .oxlintrc.json (oxlint config)
+
+    1 file to lint
+
+  116 rules run natively
+    0 rules run in JavaScript
+   25 rules do not run
+       25 need types, use --type-aware: @typescript-eslint/await-thenable, @typescript-eslint/consistent-return, @typescript-eslint/no-array-delete, ..
+
+You can remove: oxlint
+Not checked:    other tools' configs, CI files, Git hooks
+```
+
+oxlint 同样会跳过类型感知规则，除非传入 `--type-aware`，因此此处能力相同。
+
+---
+
+卸载 oxlint。
+
+```sh terminal icon="terminal"
+bun remove oxlint oxlint-tsgolint
+```
+
+`oxlint.config.ts` 中的 `import { defineConfig } from "oxlint"` 在没有该包时仍可用。
+
+没有配置文件时，只有 `package.json` 中依赖 `oxlint` 才会采用 oxlint 的默认值。要保留它们，请在卸载前新建空的 `.oxlintrc.json`。否则会采用 [Bun 的默认设置](/lint#default-rules)。`oxlint-disable` 注释在两种情况下均可用。
+
+```json .oxlintrc.json icon="file-json"
+{}
+```
+
+请不要使用 `oxlint --init` 来完成此迁移。它会将 `correctness` 类别设为 `"error"`，而 oxlint 默认为 `"warn"`。这样原本的警告会变成错误，退出码也会改变。
+
+---
+
+可移除 lint-staged。`--staged` 只检查已暂存文件。与 `--fix` 搭配时会重新暂存修复后的文件。
+
+```sh .husky/pre-commit icon="terminal"
+npx lint-staged # [!code --]
+bun lint --staged --fix # [!code ++]
+```
+
+---
+
+`--type-aware` 和 `--type-check` 无需 `oxlint-tsgolint`。类型来自 Bun 内置类型检查器（[`bun check`](/runtime/check)）。
+
+```sh terminal icon="terminal"
+oxlint --type-aware # [!code --]
+bun lint --type-aware # [!code ++]
+```
+
+---
+
+支持 `jsPlugins`。Bun 以 JavaScript 执行这些插件，参见 [ESLint 插件](/lint/plugins)。
+
+```json .oxlintrc.json icon="file-json"
+{
+  "jsPlugins": ["./lint/plugin.js"],
+  "rules": { "local/no-todo": "warn" }
+}
+```
+
+---
+
+若项目还有 ESLint 配置，Bun 会采用 oxlint 配置。可通过 `--config` 选择另一份配置。
+
+```json package.json icon="file-json"
+{
+  "scripts": {
+    "lint": "oxlint && eslint", // [!code --]
+    "lint": "bun lint && bun lint --config eslint.config.js" // [!code ++]
+  }
+}
+```
+
+---
+
+<a id="differences-from-oxlint" />
+
+## 与 oxlint 的差异
+
+除以下有意保留的差异外，若 `bun lint` 对规则的判断与 oxlint 1.87 不一致，请[提交问题](https://github.com/oven-sh/bun/issues)。
+
+- **固定使用 oxlint 1.87 的规则**，此前安装的版本不影响它。
+- **没有 `jsdoc/*` 或 `vue/*` 规则。** 按名称启用其中一项时，运行会以 `2` 退出。只列出插件会给出提示。如需运行 `eslint-plugin-jsdoc` 或 `eslint-plugin-vue`，可像 oxlint 那样，以另一名称将其添加到 [`jsPlugins`](/lint/plugins)，例如 `{ "name": "jsdoc-js", "specifier": "eslint-plugin-jsdoc" }`。
+- **未知规则不会停止检查。** oxlint 会拒绝这份配置。Bun 运行其他规则后以 `2` 退出。`--allow-unsupported` 可将它改成警告。
+- **输出按文件和行排序**。oxlint 按线程完成顺序打印结果。
+- **语法错误的措辞可能不同。** oxlint 也会拒绝一些 Bun 可检查的程序，例如 `let a; let a;`。
+- **规则选项中的模式是 JavaScript 正则表达式。** oxlint 使用 Rust 的 `regex` crate。
+- **支持 Extglob 模式。** `?(a)`、`*(a)`、`+(a)`、`@(a|b)` 和 `!(a)` 在 `overrides` 的 `files` 和 `excludeFiles` 中，以及规则选项的 Glob 中，与 ESLint 的含义一致。oxlint 将圆括号视为普通字符，因此 `@oxlint/migrate` 从 ESLint 配置原样复制的 `**/*.?([cm])ts` 覆盖项永远不匹配。要匹配字面量 `@(`，请转义为 `"@\\("`。`ignorePatterns` 使用 `.gitignore` 行规则，不支持分组。
+- **控制流规则沿用 ESLint**，包含和 oxlint 有差异的 `no-unreachable`、`no-fallthrough`、`getter-return`、`array-callback-return`、`constructor-super`、`no-this-before-super`、`no-useless-assignment`。
+- **`--fix` 不会写入解析失败的文件。** Bun 保持文件原样并发出警告。
+- **`--init` 会在 `bunfig.toml` 中添加 `[lint]`。** 不会生成 `.oxlintrc.json`。如果已有 oxlint 配置，则保持原样。
+- **无语言服务器。** `--lsp` 会报错。如果编辑器的 oxc 扩展需要 `oxlint`，请保留它。
+
+---
+
+另外参见
+
+- [`bun lint`](/lint)
+- [ESLint 插件](/lint/plugins)
+- [从 oxfmt 迁移到 bun fmt](/guides/format/migrate-from-oxfmt)

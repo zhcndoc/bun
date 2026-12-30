@@ -5,6 +5,8 @@ description: "学习如何在 Bun 中使用快照测试，在测试运行之间�
 
 快照测试会保存某个值的输出，并将其与未来测试运行中的输出进行比较。它适用于 UI 组件、复杂对象，或任何需要保持一致的输出。
 
+<a id="basic-snapshots" />
+
 ## 基本快照
 
 使用 `.toMatchSnapshot()` 匹配器编写快照测试：
@@ -19,11 +21,13 @@ test("snap", () => {
 
 第一次运行此测试时，Bun 会将传递给 `expect` 的参数序列化，并将其写入测试文件旁 `__snapshots__` 目录中的快照文件。
 
+<a id="snapshot-files" />
+
 ### 快照文件
 
 第一次运行后，Bun 会创建：
 
-```text title="目录结构" icon="file-directory"
+```text title="directory structure" icon="file-directory"
 your-project/
 ├── snap.test.ts
 └── __snapshots__/
@@ -40,6 +44,8 @@ exports[`snap 1`] = `"foo"`;
 
 在之后的运行中，Bun 会将参数与磁盘上的快照进行比较。
 
+<a id="updating-snapshots" />
+
 ## 更新快照
 
 使用以下命令重新生成快照：
@@ -49,6 +55,8 @@ bun test --update-snapshots
 ```
 
 当你有意更改输出时，请执行此操作。在 CI 环境中，除非传递此标志，否则 Bun 不会写入新的快照。
+
+<a id="inline-snapshots" />
 
 ## 内联快照
 
@@ -77,12 +85,16 @@ test("inline snapshot", () => {
 });
 ```
 
+<a id="using-inline-snapshots" />
+
 ### 使用内联快照步骤
 
 1. 使用 `.toMatchInlineSnapshot()` 编写测试
 2. 运行一次测试
 3. Bun 会自动使用快照更新你的测试文件
 4. 后续运行时，Bun 会将该值与内联快照进行比较
+
+<a id="error-snapshots" />
 
 ## 错误快照
 
@@ -116,7 +128,30 @@ test("error snapshot", () => {
 });
 ```
 
+<a id="file-snapshots" />
+
+## 文件快照
+
+`.toMatchFileSnapshot()` 将值与保存在独立文件中的快照比较。文件可以使用合适的扩展名，像其他普通文件那样打开。路径相对于测试文件。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect } from "bun:test";
+
+test("renders the page", async () => {
+  await expect(render(page)).toMatchFileSnapshot("./snapshots/page.html");
+});
+```
+
+- 字符串会直接与文件内容比较。
+- 其他值会先格式化。即使 `test` 是从 `"bun:test"` 导入的，Bun 也会使用与 Vitest（[`pretty-format`](#snapshots-from-jest-and-vitest)）一致的输出格式。
+- 如果文件不存在，Bun 会创建文件，但在 CI 中除外。
+- `--update-snapshots` 会重写不匹配的文件。
+
+<a id="advanced-snapshot-usage" />
+
 ## 高级快照用法
+
+<a id="complex-objects" />
 
 ### 复杂对象
 
@@ -144,6 +179,8 @@ test("complex object snapshot", () => {
 });
 ```
 
+<a id="array-snapshots" />
+
 ### 数组快照
 
 数组同样适合快照测试：
@@ -156,6 +193,8 @@ test("array snapshot", () => {
   expect(numbers).toMatchSnapshot();
 });
 ```
+
+<a id="function-output-snapshots" />
 
 ### 函数输出快照
 
@@ -182,6 +221,8 @@ test("report generation", () => {
 });
 ```
 
+<a id="react-component-snapshots" />
+
 ## React 组件快照
 
 快照非常适合 React 组件：
@@ -202,6 +243,8 @@ test("Button component snapshots", () => {
   expect(secondary.innerHTML).toMatchSnapshot();
 });
 ```
+
+<a id="property-matchers" />
 
 ## 属性匹配器
 
@@ -226,7 +269,7 @@ test("snapshot with dynamic values", () => {
 
 快照文件存储：
 
-```txt title="快照文件" icon="file-code"
+```txt title="snapshot file" icon="file-code"
 exports[`snapshot with dynamic values 1`] = `
 {
   "createdAt": Any<String>,
@@ -236,7 +279,60 @@ exports[`snapshot with dynamic values 1`] = `
 `;
 ```
 
+<a id="custom-serializers" />
+
+## 自定义序列化器
+
+使用 `expect.addSnapshotSerializer()` 可更改快照匹配器输出特定值的方式。它适用于快照中任意深度的这些值：
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect } from "bun:test";
+
+expect.addSnapshotSerializer({
+  test: value => value instanceof Money,
+  serialize: value => `${value.amount} ${value.currency}`,
+});
+
+test("price", () => {
+  expect({ price: new Money(5, "EUR") }).toMatchInlineSnapshot(`
+    {
+      "price": 5 EUR,
+    }
+  `);
+});
+```
+
+序列化器是 [`pretty-format` 插件](https://github.com/jestjs/jest/tree/main/packages/pretty-format#writing-plugins)，因此为 Jest 和 Vitest 编写的序列化器也适用。要输出 `value` 中嵌套的值，请调用 `serialize(value, config, indentation, depth, refs, printer)` 的 `printer` 参数。
+
+最后添加的序列化器会最先尝试。在测试文件中添加的序列化器有效至该文件结束。在[预加载脚本](/test/configuration#preload-scripts)或测试文件导入的模块中添加的序列化器适用于其后的所有文件。
+
+<a id="snapshots-from-jest-and-vitest" />
+
+## Jest 和 Vitest 快照
+
+Bun 采用首次创建快照的测试运行器的格式读写各文件。文件第一行会说明运行器的名称。Jest 或 Vitest 项目的 `.snap` 文件会继续通过匹配。Bun 添加或更新条目后，这两个运行器仍能读取文件。
+
+| 第一行 | 键 | 值 | `toThrowErrorMatchingSnapshot()` |
+| ----------------------- | ----------------- | --------------- | -------------------------------- |
+| `// Bun Snapshot v1` | `outer inner 1` | Bun 的格式 | 错误消息 |
+| `// Jest Snapshot v1` | `outer inner 1` | `pretty-format` | 错误消息 |
+| `// Vitest Snapshot v1` | `outer > inner 1` | `pretty-format` | 错误对象 |
+
+Bun 的格式和 `pretty-format` 对大多数值采用相同的输出方式。函数（Bun 格式为 `[Function: name]`，Jest 和 Vitest 为 `[Function]`）、类、模拟函数、正则表达式、符号键、React 元素以及其他少数值的输出有差异。
+
+如果 `test` 从 `"vitest"` 导入，新的快照文件采用 Vitest 格式，否则采用 Bun 格式。
+
+内联快照不会记录生成它的运行器，因此 Bun 接受任何受支持的运行器格式。写入和更新时，采用 `test` 所导入的运行器的格式。
+
+使用 `--update-snapshots` 时，Bun 从 Jest 或 Vitest 格式的文件中移除没有测试使用的条目，并保留跳过、过滤掉或失败的测试所对应的条目。对于 Bun 格式的文件，只保留实际运行的测试的条目。
+
+早期 Bun 版本会将访问器显示成 `[native code]`，包含不可枚举的自有属性，并将 DOM 节点显示为普通对象。使用这种格式的快照仍会通过。Bun 会保留这些快照，直到 `--update-snapshots` 重写它们。
+
+<a id="best-practices" />
+
 ## 最佳实践
+
+<a id="keep-snapshots-small" />
 
 ### 保持快照文件简洁
 
@@ -254,6 +350,8 @@ test("entire page render", () => {
 });
 ```
 
+<a id="use-descriptive-test-names" />
+
 ### 使用描述性测试名称
 
 ```ts title="test.ts" icon="/icons/typescript.svg"
@@ -267,6 +365,8 @@ test("format test", () => {
   expect(format(99.99)).toMatchInlineSnapshot(`"$99.99"`);
 });
 ```
+
+<a id="group-related-snapshots" />
 
 ### 分组相关快照
 
@@ -290,6 +390,8 @@ describe("Button component", () => {
   });
 });
 ```
+
+<a id="handle-dynamic-data" />
 
 ### 处理动态数据
 
@@ -320,7 +422,11 @@ test("API response with matchers", () => {
 });
 ```
 
+<a id="managing-snapshots" />
+
 ## 管理快照
+
+<a id="reviewing-snapshot-changes" />
 
 ### 复查快照变更
 
@@ -338,11 +444,13 @@ git add __snapshots__/
 git commit -m "Update snapshots after UI changes"
 ```
 
+<a id="organizing-large-snapshot-files" />
+
 ### 组织大型快照文件
 
 对于大型项目，建议合理组织测试以保持快照文件可管理：
 
-```text title="目录结构" icon="file-directory"
+```text title="directory structure" icon="file-directory"
 tests/
 ├── components/
 │   ├── Button.test.tsx
@@ -354,7 +462,11 @@ tests/
 │       └── formatters.test.ts.snap
 ```
 
+<a id="troubleshooting" />
+
 ## 故障排除
+
+<a id="snapshot-failures" />
 
 ### 快照失败
 
@@ -376,6 +488,8 @@ tests/
 - 无意更改（修正代码）
 - 动态数据（使用属性匹配器）
 - 环境差异（标准化数据）
+
+<a id="platform-differences" />
 
 ### 平台差异
 

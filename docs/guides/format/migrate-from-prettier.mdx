@@ -1,0 +1,179 @@
+---
+title: 从 Prettier 迁移到 bun fmt
+sidebarTitle: 从 Prettier 迁移
+mode: center
+---
+
+`bun fmt` 读取 `.prettierrc` 并输出与 Prettier 3 一致的结果。大多数项目只需改命令。
+
+先运行 `--doctor`。它会显示 Bun 将如何处理现有配置，不会格式化或写入文件。
+
+```sh terminal icon="terminal"
+bun fmt --doctor
+```
+
+```txt
+Using .prettierrc (Prettier config)
+
+    4 files are formatted natively
+
+Built-in plugins: @ianvs/prettier-plugin-sort-imports
+
+You can remove: @ianvs/prettier-plugin-sort-imports
+Still needed:   prettier (the "format" script runs it)
+Not checked:    other tools' configs, CI files, Git hooks
+```
+
+---
+
+更改脚本。
+
+```json package.json icon="file-json"
+{
+  "scripts": {
+    "format": "prettier --write .", // [!code --]
+    "format:check": "prettier --check .", // [!code --]
+    "format": "bun fmt", // [!code ++]
+    "format:check": "bun fmt --check" // [!code ++]
+  }
+}
+```
+
+`bun fmt` 默认写入文件并格式化当前目录，因此无需保留 `--write .`。其他标志和参数保持一致。也请更新 CI 和 Git 钩子。
+
+若脚本名为 `fmt`，也要更改脚本里的命令。若 `package.json` 中有 `fmt` 脚本，`bun fmt` 会运行它，仍会调用 Prettier。
+
+在钩子和 shell 脚本中需留意两处差异。
+
+- **不传参数会格式化当前目录。** 此时 Prettier 会报错。因此，在 `git diff --cached --name-only | xargs bun fmt` 或 `bun fmt $(git ls-files '*.foo')` 等文件列表可能为空的情形下，Bun 会格式化全部文件。可在预提交钩子中用 `bun fmt --staged`，或用 `xargs -r`。
+- **`bun fmt file.ts` 写回文件并打印文件名。** `prettier file.ts` 打印格式化的代码。要通过 Bun 打印代码，可将代码导入标准输入，例如 `bun fmt --stdin-filepath file.ts < file.ts`。
+
+将输入通过管道传给 `--parser` 的用法与 Prettier 相同，例如 `generate | bun fmt --parser typescript > out.ts`。
+
+---
+
+检查输出是否相同。使用 Prettier 配置时，`--check` 的输出与 Prettier 一致。
+
+```sh terminal icon="terminal"
+bun fmt --check
+```
+
+```txt
+$ bun fmt --check
+Checking formatting...
+All matched files use Prettier code style!
+```
+
+---
+
+再次运行 `--doctor`。脚本均已停止调用 Prettier 后，可将其卸载。
+
+```txt
+You can remove: @ianvs/prettier-plugin-sort-imports, prettier
+Not checked:    other tools' configs, CI files, Git hooks
+```
+
+```sh terminal icon="terminal"
+bun remove prettier @ianvs/prettier-plugin-sort-imports
+```
+
+保留 `.prettierrc` 原样，包括 `plugins` 列表。
+
+如果编辑器的 Prettier 扩展仍依赖 `prettier`，请保留它。
+
+---
+
+Bun 能读取 Prettier 支持的配置。
+
+- JSON、YAML、TOML、JavaScript 或 TypeScript 格式的 `.prettierrc`、`prettier.config.*`，以及包含于 `package.json` 的 `"prettier"` 配置，含 `overrides`
+- `.editorconfig`，以及当前目录的 `.prettierignore` 和 `.gitignore`
+- `// prettier-ignore` 注释及 `@format`、`@noformat` 指示符
+- Prettier 3 的所有标志，`--file-info` 和 `--support-info` 除外
+
+---
+
+Bun 不加载 Prettier 插件。下列插件及其选项已内置，仍可保留在 `plugins` 中。
+
+- `prettier-plugin-tailwindcss`
+- `@trivago/prettier-plugin-sort-imports`
+- `@ianvs/prettier-plugin-sort-imports`
+- `prettier-plugin-organize-imports`
+- `@prettier/plugin-oxc`
+- `prettier-plugin-svelte`
+- `prettier-plugin-packagejson`
+
+Svelte 文件采用 `prettier-plugin-svelte` 4.1.1 的格式规则，与已安装版本无关。其他版本对部分组件的格式不同，从它们迁移时首次运行可能出现少量差异。
+
+支持 4.1.1 的插件选项 `svelteSortOrder`、`svelteAllowShorthand` 和 `svelteIndentScriptAndStyle`。4.1.1 没有 `svelteStrictMode`，因此 Bun 会像处理其他未知选项一样忽略它并发出警告。
+
+使用 `rangeStart` 或 `rangeEnd` 时，Svelte 文件与 HTML 或 CSS 文件一样保持原样，因为 Prettier 无法只格式化其中一部分。
+
+要让 Svelte 文件保持原样，可[在 `bunfig.toml` 中设置 `svelte = false`](/runtime/bunfig#format-svelte)。
+
+`package.json` 键顺序与 `prettier-plugin-packagejson` 3.0.2 使用 `sort-package-json` 3.7.1 时一致，并支持 `packageSortOrder`。
+
+Bun 采用插件的键顺序并保留各个值原样。插件重新解析并写入文件，因此会将 `1.0` 转为 `1`，将 `12345678901234567890` 转为 `12345678901234567000`，以及将 `"\u00e9"` 转为 `"é"`。插件还会舍弃重复键的早期项，并将 `"10"` 等键移到所属对象的前面。Bun 保留这些值和成员，并能排序带末尾逗号的文件，而插件遇到末尾逗号会报错。
+
+---
+
+Astro 和其他由插件支持的语言交给已安装的 Prettier 处理。请保留 `prettier` 和 `plugins` 中的各个插件。`--doctor` 会显示哪些文件交给 Prettier。
+
+```txt
+Using .prettierrc (Prettier config)
+
+    3 files are formatted natively
+    1 file goes to your installed Prettier: 1 *.astro
+
+Built-in plugins: @ianvs/prettier-plugin-sort-imports
+Plugins that use your installed Prettier: prettier-plugin-astro
+
+Still needed:   @ianvs/prettier-plugin-sort-imports, prettier, prettier-plugin-astro (some files go to them)
+```
+
+---
+
+如果配置包含其他插件，Bun 会跳过该配置覆盖的文件并以 `2` 退出，因为插件可能产生不同格式。若可接受不用插件进行格式化，请传入 `--allow-unsupported`。
+
+```txt
+error: 3 files were not formatted because the Prettier config uses plugins that bun fmt does not include: prettier-plugin-brace-style
+  Use --allow-unsupported to format them without the plugins.
+```
+
+---
+
+可将 `.prettierrc` 中的各选项按相同名称迁到 [`bunfig.toml`](/format#options)，之后删除旧配置文件。`overrides` 写为 [`[[fmt.overrides]]`](/runtime/bunfig#format-overrides)。
+
+```toml bunfig.toml icon="settings"
+[fmt]
+semi = false
+singleQuote = true
+```
+
+没有 Prettier 配置时，`bun fmt` 也会格式化 TOML 文件，且无需在配置中列出插件即可格式化 Svelte 文件。`--check` 的报告也会更简短。
+
+---
+
+<a id="differences-from-prettier" />
+
+## 与 Prettier 的差异
+
+除以下有意保留的差异外，如果 `bun fmt` 与 Prettier 3 输出不同，请[提交问题](https://github.com/oven-sh/bun/issues)。
+
+- **默认写回文件。** 接受 `--write`，但无需设置它。
+- **无参数时处理当前目录。**
+- **只列出有改动的文件**，随后在 stderr 打印汇总。
+- **未知标志会报错。** Prettier 会发出警告并继续。
+- **`--cache` 无效。** 每次都格式化所有文件。
+- **退出码 `2` 表示出现问题**，例如语法错误或跳过文件。Prettier 在其中部分情形使用 `1`。
+- **无效的 UTF-8 字节会被保留。** Prettier 会将其替换。
+- **当 Prettier 的输出改变文件含义时，Bun 的结果不同。** 这种情况很少见。在 Handlebars 模板中，Prettier 会丢弃 `<!DOCTYPE html>`、合并 `<script>` 代码块的行，使 `// comment` 吞掉后续代码。在 CSS 中，它会将 `Font\ Awesome` 变为 `Font\Awesome`。在 Svelte 中，插件会丢弃 `{#if a /* b */}` 内的注释、`<hr />some <b>words</b>` 内的空格和空 `{:catch}`，也会清空提到 `<style>` 的注释之后的 `<script>`。Bun 会保留以上内容。
+- **函数的唯一参数不会在第二次运行时换行。** 当返回类型中的对象类型无法放在一行时，Prettier 首次会将参数放在单独的一行，下次又将 `m(a: string): {` 合到一行。Bun 首次就使用合并后的形式。
+- **跳过指向仓库外的符号链接，避免写入链接目标。**
+- **配置文件中的 `console.log` 输出会被隐藏**，除非该配置加载失败。
+
+---
+
+另外参见
+
+- [`bun fmt`](/format)
+- [从 ESLint 迁移到 bun lint](/guides/lint/migrate-from-eslint)

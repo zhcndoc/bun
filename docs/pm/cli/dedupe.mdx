@@ -22,6 +22,10 @@ bun dedupe v1.4.0 (abc12345)
 
 `bun dedupe` 只会在 lockfile 中已有的版本之间进行选择，绝不会修改 `package.json`。它绝不会从 registry 获取新版本，也绝不会将依赖项移出其版本范围。如需执行这些操作，请使用 [`bun update`](/pm/cli/update)。
 
+`bun install` 和 `bun update` 对新增版本执行相同的处理，因此全新安装时，不会保留可以用一个版本满足的重复项。两者都会保留已在 `bun.lock` 中的版本，只有 `bun dedupe` 会删除这些重复版本。
+
+<a id="check-and-dry-run" />
+
 ### `--check` 和 `--dry-run`
 
 `--check` 会报告 Bun 将移除的内容，但不会进行任何更改；如果存在重复版本，则以 `1` 退出。可在 CI 中使用：
@@ -43,6 +47,8 @@ bun dedupe v1.4.0 (abc12345)
 `--dry-run` 会打印相同的输出，但始终以 `0` 退出
 
 `--lockfile-only` 会重写 `bun.lock`，但不会执行安装
+
+<a id="notes" />
 
 ### 注意事项
 

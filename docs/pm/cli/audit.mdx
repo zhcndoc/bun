@@ -28,6 +28,8 @@ No vulnerabilities found
   bun audit fix --latest  also cross major versions
 ```
 
+<a id="filtering-options" />
+
 ### 过滤选项
 
 **`--audit-level=<low|moderate|high|critical>`** - 仅报告严重性达到此级别或更高的漏洞：
@@ -72,13 +74,15 @@ JSON 未经过过滤——`--audit-level` 和 `--ignore` 只会影响退出代�
 bun audit fix
 ```
 
-运行审计，然后将每个存在漏洞的包升级到所有依赖方的版本范围都允许的最低无漏洞版本，并进行安装。只有 `bun.lock` 和 `node_modules` 会发生变化，但有一个例外：Bun 会将固定为确切版本的直接依赖视为 `^version`。如果 Bun 找到修复版本，它会重写 `package.json`（或 catalog）中的固定版本。
+运行审计，将每个存在漏洞的软件包升级到所有依赖方声明的范围都允许的最低安全版本，然后安装。除你自己的 `package.json` 中固定的确切版本外，只会改动 `bun.lock` 和 `node_modules`。Bun 将固定的依赖项、目录条目或[`overrides`](/pm/overrides)规则视为 `^version`，找到修复版本时会改写相应的固定版本。
 
 ```
 fixing:
   ms@0.7.0 → 0.7.1
   lodash@4.17.20 → 4.17.21
     package.json: 4.17.20 → 4.17.21
+  tar@6.1.11 → 6.1.12
+    package.json (overrides): 6.1.11 → 6.1.12
 
 blocked by a dependent's range:
   minimatch@0.3.0 → 3.0.2
@@ -86,25 +90,34 @@ blocked by a dependent's range:
   semver@5.7.1 → 6.3.1
     my-app depends on semver@^5.0.0
     bun audit fix --latest
+  qs@6.5.2 → 6.11.0
+    package.json overrides qs@~6.5.0 (express>qs)
+    bun audit fix --latest
 
 no published version fixes:
   left-pad@1.3.0  GHSA-xxxx-xxxx-xxxx
     bun audit fix --ignore GHSA-xxxx-xxxx-xxxx
 
-Fixed 2 vulnerabilities in 2 packages
+Fixed 3 vulnerabilities in 3 packages
 5 vulnerabilities remaining
 ```
 
-- **被依赖方的版本范围阻止**——没有安全版本符合某个依赖方声明的版本范围。如果该范围位于你自己的 `package.json` 或 catalog 中，`bun audit fix --latest` 可以绕过此限制。否则，请更新该依赖方或添加 [`overrides`](/pm/overrides) 条目。
-- **没有已发布的修复版本**——所有已发布的版本都存在漏洞。请替换该包，或使用打印出的 `--ignore` 命令忽略此安全公告。
-- 如果没有更高版本是安全的，但存在更低版本，Bun 会降级并将该行标记为 `(downgrade)`。
-- 如果安全版本仍比 `--minimum-release-age` 更新，Bun 仍会安装该版本，并将该行标记为 `(newer than --minimum-release-age)`。
-- Bun 会像升级其他包一样升级已修补的依赖（`patchedDependencies`）。之后使用 `bun patch` 重新创建补丁。
-- 安装后，Bun 会重新审计新的 lockfile。`remaining` 数量和退出代码会根据第二次审计结果确定，因此与后续运行 `bun audit` 报告的结果一致。
-- `--dry-run` 会打印计划，但不进行安装。
-- `--json` 会打印一个描述计划和结果的 JSON 对象（`fixes`、`blocked`、`unfixable`、`unmatched`、`unaudited`、`vulnerableAfterInstall`、`fixed`、`remaining`、`dryRun`）。如果生命周期脚本可能会向 stdout 写入内容，请传入 `--ignore-scripts`。
-- 在 `bunfig.toml` 中配置的[安全扫描器](/pm/security-scanner-api)会像运行 `bun update` 一样，对即将安装的包进行扫描。
-- Bun 不接受 `--prod`、`--frozen-lockfile` 和 `--no-save`，因为这些选项会阻止写入 `bun.lock`。
+报告分为三组：
+
+| 分组 | 含义 | 处理方式 |
+| ---------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **fixing** | Bun 会安装的升级版本及会改写的 `package.json` 固定版本 | 无需操作 |
+| **blocked by a dependent's range** | 没有符合某依赖方所声明范围的安全版本 | 如果范围位于你的 `package.json`、目录或 `overrides` 规则中，请运行 `bun audit fix --latest`。否则更新依赖方或添加 [`overrides`](/pm/overrides) 条目 |
+| **no published version fixes** | Bun 能安装的每个已发布版本都存在漏洞 | 替换软件包，或用报告给出的 `--ignore` 命令忽略此公告 |
+
+- 如果没有更新的安全版本，但有较旧的安全版本，Bun 会降级并标为 `(downgrade)`。降级只发生在已安装的主版本内，低于 1.0.0 时则限于当前次版本内。
+- 依赖方的 `peerDependencies` 范围不会阻止升级根 `package.json` 直接依赖的软件包。Bun 会升级根项目的副本，同时将该软件包列在 **blocked by a dependent's range** 一组，并将该依赖方标为 `(peer)`。
+- 发布时长未达到 `--minimum-release-age` 门槛的修复版本仍会安装，并标为 `(newer than --minimum-release-age)`。
+- 打过补丁的依赖项按普通依赖升级，升级后请用 `bun patch` 重新创建补丁。
+- 安装结束后，Bun 会重新审计。`remaining` 计数及退出码与接下来运行 `bun audit` 的结果一致。
+- `--dry-run` 会打印计划，不执行安装。`--json` 会将计划和执行结果打印为同一个 JSON 对象。如果生命周期脚本可能向标准输出写入内容，也请传入 `--ignore-scripts`。
+- 与 `bun update` 一样，`bunfig.toml` 中配置的[安全扫描器](/pm/security-scanner-api)会检查即将安装的软件包。
+- `--prod`、`--frozen-lockfile` 和 `--no-save` 会导致报错，因为它们都会阻止 Bun 写入 `bun.lock`。
 
 ### `bun audit fix --latest`
 
@@ -112,10 +125,12 @@ Fixed 2 vulnerabilities in 2 packages
 bun audit fix --latest
 ```
 
-与 `bun audit fix` 相同，但你自己的 `package.json` 文件和 catalog 中的版本范围不再阻止修复。Bun 会重写这些范围以接受新版本，同时保留其格式（`^5.0.0` → `^6.3.1`、`~5.7.1` → `~6.3.1`，确切版本则保持为确切版本）。第三方包声明的版本范围仍会阻止修复；对于这些情况，请使用 `overrides`。
+行为与 `bun audit fix` 相同，但你自己的 `package.json` 文件、目录和 `overrides` 中的范围不会再阻止修复。Bun 会改写范围以接受新版本，并保留版本范围的风格（`^5.0.0` → `^6.3.1`、`~5.7.1` → `~6.3.1`，确切版本仍保持为确切版本）。第三方软件包声明的范围依然会阻止修复，可以通过 `overrides` 为其设置覆盖。
+
+<a id="exit-code" />
 
 ### 退出代码
 
 如果 Bun 应用 `--audit-level` 和 `--ignore` 后没有剩余漏洞，则退出代码为 `0`；否则为 `1`。对于 `bun audit fix`，退出代码根据安装后的重新审计结果确定（或者在使用 `--dry-run` 时，根据计划确定）。
 
-如果注册表请求失败，两个命令都会向 stderr 打印 `audit request failed`，并以 `1` 退出。
+如果默认注册表的请求失败，或其响应不是安全公告报告（例如返回代理的 HTML 页面或空响应体），两个命令都会打印错误并以 `1` 退出。注册表 URL 未使用 `http://` 或 `https://` 时也一样，作用域的注册表也适用。Bun 无法读取的响应不会被视为审计通过。

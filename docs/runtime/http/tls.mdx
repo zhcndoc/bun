@@ -27,6 +27,8 @@ Bun.serve({
 });
 ```
 
+<a id="passphrase" />
+
 ### 密码短语
 
 如果您的私钥使用密码短语加密，请提供 `passphrase` 以解密。
@@ -41,9 +43,29 @@ Bun.serve({
 });
 ```
 
+<a id="protocol-versions" />
+
+### 协议版本
+
+要限制连接可使用的 TLS 协议版本，请设置 `minVersion` 和 `maxVersion`。与 `node:tls` 使用相同的版本名：`"TLSv1"`、`"TLSv1.1"`、`"TLSv1.2"` 和 `"TLSv1.3"`。默认范围为 `"TLSv1.2"` 至 `"TLSv1.3"`。
+
+```ts
+Bun.serve({
+  tls: {
+    key: Bun.file("./key.pem"),
+    cert: Bun.file("./cert.pem"),
+    minVersion: "TLSv1.3", // [!code ++]
+  },
+});
+```
+
+同样的两个选项适用于所有接收 `tls` 对象的 API，例如 `fetch`、`Bun.connect` 和 `Bun.listen`。`tls` 是数组时（参阅下文的 [SNI](#server-name-indication-sni)），所有条目都使用第一项的协议版本范围。
+
+<a id="ca-certificates" />
+
 ### CA 证书
 
-传入 `ca` 可以覆盖受信任的 CA 证书。默认情况下，服务器信任由 Mozilla 整理的知名 CA 列表；设置 `ca` 后将替换该列表。
+传入 `ca` 可以覆盖可信 CA 证书。默认情况下，服务器信任 Mozilla 维护的常用 CA 列表。设置 `ca` 会替换列表，空数组也会替换它，因此 `ca: []` 不信任任何 CA。
 
 ```ts
 Bun.serve({
@@ -51,6 +73,43 @@ Bun.serve({
     key: Bun.file("./key.pem"), // TLS 密钥路径
     cert: Bun.file("./cert.pem"), // TLS 证书路径
     ca: Bun.file("./ca.pem"), // 根 CA 证书路径  // [!code ++]
+  },
+});
+```
+
+<a id="client-certificates-mtls" />
+
+### 客户端证书（mTLS）
+
+仅当 `requestCert` 为 `true` 时，服务器才会向客户端请求证书。只配置 `ca` 不会向客户端请求证书，它用于指定验证客户端证书的 CA。
+
+```ts
+Bun.serve({
+  tls: {
+    key: Bun.file("./key.pem"),
+    cert: Bun.file("./cert.pem"),
+    ca: Bun.file("./client-ca.pem"), // CA that issues the client certificates
+    requestCert: true, // [!code ++]
+  },
+});
+```
+
+启用 `requestCert: true` 时，服务器会拒绝未提供证书或无法由 `ca` 验证其证书的客户端。设置 `rejectUnauthorized: false` 会允许这些客户端连接，因此不能把握手成功当作证书身份验证通过。环境变量 `NODE_TLS_REJECT_UNAUTHORIZED` 不会改变服务器的该项设置。
+
+<a id="certificate-revocation-lists" />
+
+### 证书吊销列表
+
+传入 `crl` 可拒绝已被 CA 吊销的对端证书。它接受一份或多份 CRL 的 PEM 内容，值类型与 `ca` 相同。用于服务器时，它对客户端证书生效，因此请搭配 `requestCert` 使用。
+
+```ts
+Bun.serve({
+  tls: {
+    key: Bun.file("./key.pem"),
+    cert: Bun.file("./cert.pem"),
+    ca: Bun.file("./client-ca.pem"),
+    requestCert: true,
+    crl: Bun.file("./client-ca.crl.pem"), // [!code ++]
   },
 });
 ```
@@ -68,6 +127,8 @@ Bun.serve({
 ```
 
 ---
+
+<a id="server-name-indication-sni" />
 
 ## 服务器名称指示（SNI）
 
@@ -99,3 +160,5 @@ Bun.serve({
   ],
 });
 ```
+
+如果两个条目拥有相同的 `serverName`，后面的条目会替换前面的条目，与 `tls.Server#addContext()` 的行为一致。尾随点号被忽略，因此 `my-server1.com.` 和 `my-server1.com` 指向同一主机。名称按不区分大小写的方式比较，而且无论何种传输方式，`*` 只代表一级标签，所以 `*.my-server1.com` 匹配 `a.my-server1.com`，不匹配 `a.b.my-server1.com`。

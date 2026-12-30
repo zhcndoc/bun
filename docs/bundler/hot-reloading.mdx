@@ -7,6 +7,8 @@ description: Bun 开发服务器的热模块替换（HMR）
 
 <Note>在使用 Bun 全栈开发服务器时，HMR 默认启用。</Note>
 
+<a id="import-meta-hot-api-reference" />
+
 ## `import.meta.hot` API 参考
 
 Bun 实现了一个客户端 HMR API，其设计参考了 [Vite 的 `import.meta.hot` API](https://vite.dev/guide/api-hmr)。你可以通过 `if (import.meta.hot)` 检查它，在生产环境中该代码会被摇树优化移除。
@@ -55,6 +57,8 @@ doSomething(import.meta.hot.data);
 HMR API 仍在开发中，部分功能尚未实现。要在 `Bun.serve` 中禁用 HMR，请将 development 选项设置为 `{ hmr: false }`。
 </Note>
 
+<a id="api-methods" />
+
 ## API 方法
 
 | 方法                 | 状态 | 备注                                                                  |
@@ -94,6 +98,8 @@ export function getNegativeCount() {
   如果没有模块调用 `import.meta.hot.accept()`（并且没有 React Fast Refresh 或插件代你调用），文件更新时页面会重新加载。控制台警告会显示哪些文件失效了。如果依赖完整页面重新加载更合适，可以放心忽略此警告。
 </Info>
 
+<a id="with-callback" />
+
 ### 带回调
 
 传入回调时，`import.meta.hot.accept` 的行为与在 Vite 中相同。它不会修补此模块的导入者，而是使用新模块调用回调。
@@ -111,6 +117,8 @@ import.meta.hot.accept(newModule => {
 
 <Tip>通常建议调用不带参数的 `import.meta.hot.accept()`，这样代码会更清晰。</Tip>
 
+<a id="accepting-other-modules" />
+
 ### 接受其它模块
 
 ```ts title="index.ts" icon="/icons/typescript.svg"
@@ -124,6 +132,10 @@ import.meta.hot.accept("./foo", newModule => {
 ```
 
 表示可以接受某个依赖项的模块。依赖项更新时，Bun 会使用新模块调用回调。
+
+依赖也可为图片或 JSON 文件等资源。通过 `import source` 导入 `.wasm` 文件时，`newModule.default` 为新的 `WebAssembly.Module`。如果还导入了该文件的 URL，Bun 会针对两次导入各调用一次回调。
+
+<a id="with-multiple-dependencies" />
 
 ### 多依赖
 
@@ -195,6 +207,8 @@ import.meta.hot.prune(() => {
   如果改用 `dispose`，WebSocket 会在每次热更新时关闭并重新打开。这两个版本的代码在更新导入的文件时，都会阻止页面重新加载。
 </Info>
 
+<a id="import-meta-hot-on-and-off" />
+
 ## import.meta.hot.on() 和 off()
 
 使用 `on()` 和 `off()` 监听来自 HMR 运行时的事件。事件名称带有前缀，因此插件之间不会发生冲突。
@@ -206,6 +220,8 @@ import.meta.hot.on("bun:beforeUpdate", () => {
 ```
 
 替换文件时，Bun 会自动移除该文件的所有事件监听器。
+
+<a id="built-in-events" />
 
 ### 内置事件
 

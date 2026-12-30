@@ -37,11 +37,15 @@ console.log(`你的随机数是 ${0.6805550949689833}`);
 
 `random` 函数的源代码不会出现在 bundle 中。相反，该函数会在打包期间运行，Bun 会将调用（`random()`）替换为其结果。由于源代码不会包含在 bundle 中，宏可以安全地执行读取数据库等特权操作。
 
+<a id="when-to-use-macros" />
+
 ## 何时使用宏
 
-对于一些原本需要编写一次性构建脚本才能完成的小任务，在打包时执行代码会更易于维护。它与其余代码放在一起，也会随其余构建流程一起运行。Bun 会自动并行执行宏；如果宏执行失败，构建也会失败。
+对通常会写一次性构建脚本的小任务，打包时执行代码更易维护。代码和其余项目代码放在一起，随构建运行。若执行失败，构建也会失败。
 
 不过，如果你发现自己在打包时运行大量代码，考虑改为运行服务器。
+
+<a id="import-attributes" />
 
 ## 导入属性
 
@@ -49,6 +53,8 @@ console.log(`你的随机数是 ${0.6805550949689833}`);
 
 - `with { type: 'macro' }` — 导入属性，是一项 Stage 4 ECMAScript 提案
 - `assert { type: 'macro' }` — 导入断言，是导入属性的早期形式，现已被弃用（但一些浏览器和运行时已经支持它）
+
+<a id="security-considerations" />
 
 ## 安全注意事项
 
@@ -107,13 +113,22 @@ import { macro } from "my-package" with { type: "macro" }; // 宏导入
 
 第一个导入解析为 `./node_modules/my-package/index.js`；Bun 的打包器会将第二个导入解析为 `./node_modules/my-package/index.macro.js`。
 
+<a id="execution" />
+
 ## 执行
 
 当 Bun 的转译器看到宏导入时，它会使用 Bun 的 JavaScript 运行时调用该函数，并将返回值转换为 AST 节点。
 
 宏会在转译器的访问阶段同步运行，此时转译器已经将文件解析为 AST。它们按照调用在文件中出现的顺序运行；转译器只有在遇到对某个宏模块导出的函数的调用时，才会加载或运行该宏模块。转译器会等待每个宏完成后再继续，并会等待宏返回的任何 Promise。
 
-Bun 的打包器是多线程的，因此宏会在多个生成的 JavaScript“工作线程”中并行执行。
+所有宏使用同一条独立线程，直到进程退出。
+
+- 宏与导入宏的代码隔离，各自拥有全局变量、模块、`Bun.plugin()` 注册项、对 `process.env` 的修改、IPC 通道及调试器。
+- 宏之间则共享上述状态。单个进程只加载一次宏导入的文件。
+- 宏导入的文件采用命令行标志和 `bunfig.toml`，不读取传给 `Bun.build()` 或 `Bun.Transpiler` 的选项。不会[自动安装](/runtime/auto-install)它们的依赖包。
+- 加载入口、测试文件或 `onLoad` 插件提供的模块，或者调用 `require()`、`transformSync()` 或 `scan()` 的线程会等待宏运行结束。如果宏还要等待该线程，就会出现互相等待。
+
+<a id="dead-code-elimination" />
 
 ## 死代码消除
 
@@ -134,6 +149,8 @@ if (returnFalse()) {
   console.log("这段代码会被消除");
 }
 ```
+
+<a id="serializability" />
 
 ## 可序列化性
 
@@ -179,6 +196,8 @@ export function getText(url: string) {
 }
 ```
 
+<a id="arguments" />
+
 ## 参数
 
 宏可以接受输入，但仅限于有限情况。参数值必须是静态已知的。例如，以下用法不被允许：
@@ -218,7 +237,11 @@ function howLong() {
 export { howLong };
 ```
 
+<a id="examples" />
+
 ## 示例
+
+<a id="embed-latest-git-commit-hash" />
 
 ### 嵌入最新 git 提交哈希
 
@@ -252,6 +275,8 @@ console.log(`当前 Git 提交哈希是 3ee3259104e4507cf62c160f0ff5357ec4c7a7f8
 <Info>
   你可能会想：“为什么不使用 `process.env.GIT_COMMIT_HASH`？”当然也可以。但你能用环境变量做到这件事吗？
 </Info>
+
+<a id="make-fetch-requests-at-bundle-time" />
 
 ### 在打包时执行 fetch() 请求
 

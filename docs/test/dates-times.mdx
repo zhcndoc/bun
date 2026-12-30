@@ -27,6 +27,8 @@ test("它是2020年", () => {
 });
 ```
 
+`setSystemTime` 接受 `Date`、以毫秒计的时间戳，或 `new Date()` 可解析的日期字符串。`jest.setSystemTime` 和 `vi.setSystemTime` 是同一个函数。
+
 `bun:test` 也支持 Jest 的 `useFakeTimers` 和 `useRealTimers`，因此使用这些函数的现有测试仍可正常运行：
 
 ```ts title="test.ts" icon="/icons/typescript.svg"
@@ -54,6 +56,8 @@ test("与 jest 不同", () => {
 });
 ```
 
+<a id="reset-the-system-time" />
+
 ## 重置系统时间
 
 要重置系统时间，请调用 `setSystemTime` 并不传入参数：
@@ -72,6 +76,8 @@ test("曾经是2020年，只有一会儿。", () => {
   expect(new Date().getFullYear()).toBeGreaterThan(2020);
 });
 ```
+
+<a id="get-mocked-time-with-jest-now" />
 
 ## 使用 jest.now() 获取模拟时间
 
@@ -92,6 +98,145 @@ test("获取当前模拟时间", () => {
 ```
 
 使用它可以读取模拟时间，而无需创建新的 `Date` 对象。
+
+`vi.getMockedSystemTime()` 以 `Date` 返回模拟时间。如果未模拟时间，则返回 `null`。`vi.getRealSystemTime()` 和 `jest.getRealSystemTime()` 返回真实的时间戳。
+
+<a id="fake-timers" />
+
+## 模拟计时器
+
+`useFakeTimers()` 将 `globalThis` 上的 `setTimeout`、`setInterval`、`clearTimeout` 和 `clearInterval` 替换为基于模拟时钟运行的版本。`Date`、`performance.now()` 和 `process.hrtime()` 读取同一时钟。模拟时钟仅在测试主动推进它时才移动。`jest` 和 `vi` 提供相同的函数。
+
+如果传入 `now`，时钟从该值开始。否则，`vi.useFakeTimers()` 会从 `setSystemTime()` 设置的时间开始，未设置时使用 `Date.now()` 的返回值，因此可以用 `Date.now` 上的 spy 设定起始时间。`jest.useFakeTimers()` 从真实时间开始。使用模拟时钟期间，该 spy 不生效，调用 `useRealTimers()` 后便恢复。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect, jest } from "bun:test";
+
+test("fires after a minute", () => {
+  jest.useFakeTimers();
+  const callback = jest.fn();
+  setTimeout(callback, 60_000);
+
+  jest.advanceTimersByTime(59_999);
+  expect(callback).not.toHaveBeenCalled();
+  jest.advanceTimersByTime(1);
+  expect(callback).toHaveBeenCalledTimes(1);
+
+  jest.useRealTimers();
+});
+```
+
+| 函数 | 用途 |
+| --------------------------------- | ----------------------------------------------------------------------- |
+| `advanceTimersByTime(ms)` | 将时钟推进 `ms` 毫秒，并运行到期的计时器 |
+| `advanceTimersToNextTimer(steps)` | 将时钟推进至下一个计时器，重复 `steps` 次（默认 1 次） |
+| `advanceTimersToNextFrame()` | 将时钟推进至下一个 16 毫秒的整数倍 |
+| `runOnlyPendingTimers()` | 将时钟推进至当前待执行的最后一个计时器 |
+| `runAllTimers()` | 持续执行计时器，直到全部执行完成 |
+| `runAllTicks()` | 运行模拟的 `process.nextTick` 和 `queueMicrotask` 回调 |
+| `getTimerCount()` | 返回待执行的模拟计时器数量 |
+| `clearAllTimers()` | 移除所有待执行的模拟计时器 |
+| `isFakeTimers()` | 返回是否已启用模拟计时器 |
+| `useRealTimers()` | 恢复真实的函数和时钟，并移除待执行的模拟计时器 |
+
+若计时器回调抛出异常，执行该计时器的函数会重新抛出该错误。如果模拟的 `process.nextTick` 或 `queueMicrotask` 回调抛出异常，该函数也会立即停止。时钟停留在当前位置，尚未运行的任务继续等待执行。
+
+使用 `vi.useFakeTimers()` 时，`runAllTimers()` 在运行 10,000 个计时器后抛出错误。使用 `jest.useFakeTimers()` 时，上限是 100,000 个，这可防止 `setInterval` 使它无休止地运行。任何推进时钟的函数在连续处理相同数量的模拟 `process.nextTick` 或 `queueMicrotask` 回调后也会抛出相同的错误。可使用 `loopLimit` 选项（Jest 中是 `timerLimit`）调整上限。
+
+每个测试文件结束时，Bun 都会恢复真实的计时器和时间。
+
+在[预加载脚本](/test/configuration#preload-scripts)顶层设置的模拟计时器或系统时间会在文件之间保持生效。未用 `--isolate` 时，所有文件共享该时钟。它会保留上一个文件留下的时间和待执行的计时器，直到某个文件自行调用 `useFakeTimers()`、`useRealTimers()` 或 `setSystemTime()`。要让每个测试开始时都使用模拟计时器，请在预加载脚本中的 `beforeEach()` 内调用 `useFakeTimers()`。
+
+<a id="timers-scheduled-after-an-await" />
+
+### 在 `await` 之后安排的计时器
+
+上面的函数返回之前不会运行 Promise 任务，因此回调在 `await` 之后的操作还没有执行。
+
+`advanceTimersByTimeAsync`、`advanceTimersToNextTimerAsync`、`runAllTimersAsync` 和 `runOnlyPendingTimersAsync` 返回 Promise。在模拟计时器之间，它们会运行 Promise 任务和一轮真实事件循环，因此也能处理回调在 `await` 之后安排的计时器。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, expect, vi } from "bun:test";
+
+test("a retry that waits between attempts", async () => {
+  vi.useFakeTimers();
+  let attempts = 0;
+  (async () => {
+    while (++attempts < 3) await new Promise(resolve => setTimeout(resolve, 1000));
+  })();
+
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(attempts).toBe(3);
+
+  vi.useRealTimers();
+});
+```
+
+<a id="choose-what-to-fake" />
+
+### 选择要模拟的 API
+
+`toFake` 列出要模拟的 API。`doNotFake`（Vitest 中为 `toNotFake`）从默认列表中移除指定的名称。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+vi.useFakeTimers({ toFake: ["Date"] }); // setTimeout stays real
+jest.useFakeTimers({ doNotFake: ["performance"] }); // performance.now() stays real
+```
+
+| 名称 | 默认模拟 |
+| ------------------------------------------------------------ | ------------------------- |
+| `setTimeout`、`clearTimeout`、`setInterval`、`clearInterval` | 是 |
+| `Date`、`performance`、`hrtime` | 是 |
+| `requestAnimationFrame`、`cancelAnimationFrame` | 使用 DOM 时模拟 |
+| `setImmediate`、`clearImmediate` | 使用从 `"vitest"` 导入的 `vi` 时模拟 |
+| `nextTick`、`queueMicrotask` | 否 |
+
+Vitest 和 Jest 默认模拟 `setImmediate`。从 `"vitest"` 导入的 `vi` 也一样。对于从 `"bun:test"` 导入的 `vi` 和 `jest`，要将它加入 `toFake` 才会模拟，因为为 `bun:test` 编写的测试可能会在启用模拟计时器时等待这个函数。只有 DOM 库在 `globalThis` 上定义了 `requestAnimationFrame`，Bun 才会模拟它。
+
+与 Vitest 和 Jest 一样，省略延迟时，模拟的 `setTimeout()` 会立即到期，因此 `advanceTimersByTime(0)` 无需推进时钟便可运行它。如果在模拟计时器回调运行期间设置它，则会在 1 毫秒后到期。
+
+当 `setTimeout` 被模拟时，`AbortSignal.timeout()`、`Bun.sleep()` 和 `Bun.cron()` 都会使用模拟时钟。如果使用从 `"vitest"` 导入的 `vi`，`AbortSignal.timeout()` 仍使用真实时钟，行为与 Vitest 一致。
+
+<a id="wait-for-real-time-while-fake-timers-are-on" />
+
+### 在启用模拟计时器时等待真实时间
+
+调用 `useFakeTimers()` 前保存的计时器函数仍使用真实时钟。`node:timers` 和 `node:timers/promises` 的导出同样如此。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+import { test, vi } from "bun:test";
+
+const savedSetTimeout = setTimeout;
+
+test("waits 10 real milliseconds", async () => {
+  vi.useFakeTimers();
+  await new Promise(resolve => savedSetTimeout(resolve, 10));
+  vi.useRealTimers();
+});
+```
+
+<a id="advance-the-clock-automatically" />
+
+### 自动推进时钟
+
+使用 `shouldAdvanceTime: true`（Jest 中为 `advanceTimers: true`）时，每经过 20 毫秒真实时间，模拟时钟也会前进 20 毫秒。可以使用 `advanceTimeDelta` 调整间隔（在 Jest 中向 `advanceTimers` 传入数字）。
+
+```ts title="test.ts" icon="/icons/typescript.svg"
+vi.useFakeTimers({ shouldAdvanceTime: true });
+await new Promise(resolve => setTimeout(resolve, 30)); // resolves without an advance
+```
+
+`vi.setTimerTickMode()` 会在模拟计时器保持开启时更改模式：
+
+- `"manual"`：仅由测试主动推进时钟。这是默认模式。
+- `"nextTimerAsync"`：真实事件循环每运行一轮都会执行下一个计时器，无论它何时到期。
+- `"interval"`：与 `shouldAdvanceTime` 相同。第二个参数以毫秒为单位。
+
+`jest.setTimerTickMode()` 接受 `{ mode: "manual" | "nextAsync" | "interval", delta }`。
+
+时钟自动推进时，如果计时器回调抛出错误，会成为未捕获错误。如果模拟的 `process.nextTick` 或 `queueMicrotask` 回调抛错，模式会回到 `"manual"`。
+
+<a id="set-the-time-zone" />
 
 ## 设置时区
 
@@ -119,5 +264,7 @@ test("欢迎来到纽约！", () => {
   expect(new Intl.DateTimeFormat().resolvedOptions().timeZone).toBe("America/New_York");
 });
 ```
+
+`delete process.env.TZ` 将时区重置为 UTC。
 
 <Info>与 Jest 不同，你可以在运行时多次更改时区。</Info>

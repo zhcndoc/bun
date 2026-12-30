@@ -5,7 +5,11 @@ description: 在 Windows 上构建 Bun
 
 请使用 [PowerShell 7 (`pwsh.exe`)](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows?view=powershell-7.4)，而不是默认的 `powershell.exe`。如果遇到问题，请在我们的 Discord 上的 [#contributing 频道](http://bun.com/discord) 中提问。
 
+<a id="prerequisites" />
+
 ## 前置条件
+
+<a id="enable-scripts" />
 
 ### 启用脚本执行
 
@@ -15,9 +19,11 @@ description: 在 Windows 上构建 Bun
 Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy Unrestricted
 ```
 
+<a id="system-dependencies" />
+
 ### 系统依赖
 
-Bun v1.1 或更高版本。构建过程使用 Bun 运行其自身的代码生成器。
+Bun 的近期发布版本。构建及代码生成器都依靠它运行。
 
 ```ps1
 irm bun.sh/install.ps1 | iex
@@ -37,8 +43,6 @@ winget install "Visual Studio Community 2022" --override "--add Microsoft.Visual
 - Go
 - Rust（通过 rustup）
 - NASM
-- Perl
-- Ruby
 - Node.js
 
 <Note>rustup 会在首次构建时安装 `rust-toolchain.toml` 中固定的 Rust nightly 工具链。</Note>
@@ -47,7 +51,7 @@ winget install "Visual Studio Community 2022" --override "--add Microsoft.Visual
 
 ```ps1 Scoop (x64)
 irm https://get.scoop.sh | iex
-scoop install nodejs-lts go rustup nasm ruby perl ccache
+scoop install nodejs-lts go rustup nasm ccache
 # scoop seems to be buggy if you install llvm and the rest at the same time
 scoop install llvm@23.1.1
 ```
@@ -60,15 +64,15 @@ Invoke-WebRequest -Uri "https://github.com/llvm/llvm-project/releases/download/l
 Start-Process msiexec.exe -ArgumentList "/i `"$env:TEMP\LLVM-23.1.1-woa64.msi`" /qn" -Wait
 ```
 
-<Note>
-  不要使用 WinGet 或其他包管理器安装这些工具：你很可能会获得 Strawberry Perl，而不是更精简的 Perl 安装。Strawberry Perl 会向 `$Env:PATH` 添加许多其他实用工具，这些工具会与 MSVC 冲突并导致构建失败。
-</Note>
-
 若要在本地构建 WebKit（可选，仅限 x64），请安装以下软件包：
 
 ```ps1 Scoop
-scoop install make cygwin python
+scoop install make cygwin python perl
 ```
+
+<Note>
+  不要使用 WinGet 或其他包管理器安装这些工具：你很可能会获得 Strawberry Perl，而不是更精简的 Perl 安装。Strawberry Perl 会向 `$Env:PATH` 添加许多其他实用工具，这些工具会与 MSVC 冲突并导致构建失败。
+</Note>
 
 <Note>ARM64 构建不需要 Cygwin，因为 WebKit 以预构建二进制文件的形式提供。</Note>
 
@@ -84,9 +88,7 @@ scoop install make cygwin python
 Get-Command mt
 ```
 
-<Note>
-  避免将 `ninja` / `cmake` 安装到全局路径中：否则你可能会在未加载 `.\scripts\vs-shell.ps1` 的情况下构建 Bun。
-</Note>
+<a id="building" />
 
 ## 构建
 
@@ -102,9 +104,13 @@ bun run build
 
 将此文件夹添加到 `$Env:PATH`：打开“开始”菜单，输入“Path”，然后使用环境变量菜单，将 `C:\.....\bun\build\debug` 添加到用户环境变量 `PATH` 中。然后重新启动编辑器（如果仍未生效，请注销后重新登录）。
 
+<a id="extra-paths" />
+
 ## 额外路径
 
 - 构建会将 WebKit 解压到 `$Env:BUN_INSTALL\build-cache\webkit-<version>-debug`（ARM64 上为 `webkit-<version>-arm64-debug`）；`BUN_INSTALL` 默认为 `~\.bun`。设置 `$Env:BUN_BUILD_CACHE_DIR` 可将构建缓存放到其他位置。
+
+<a id="tests" />
 
 ## 测试
 
@@ -120,40 +126,44 @@ bun-debug test node\fs
 bun-debug test "C:\bun\test\js\bun\resolve\import-meta.test.js"
 ```
 
+<a id="troubleshooting" />
+
 ## 故障排查
-
-### .rc 文件构建失败
-
-`llvm-rc.exe` 很奇怪；不要使用它。请改用 `rc.exe`：确保你处于 Visual Studio 开发人员终端中，并检查 `rc /?`，确认它是 `Microsoft Resource Compiler`。
 
 ### 输出写入失败 ‘bun-debug.exe’: 权限被拒绝
 
 `bun-debug.exe` 处于打开状态时无法覆盖它。你可能有一个正在运行的实例，也可能是在 VS Code 调试器中运行。
 
+<a id="cross-compiling-from-linux" />
+
 ## 从 Linux 交叉编译
 
 你也可以在 Linux 主机上构建 Windows 二进制文件（x64 和 arm64）。构建过程使用主机 LLVM 的 `clang-cl`、`lld-link`、`llvm-lib` 和 `llvm-rc`（这些工具包含在每个 LLVM 发行版中）。对于头文件和导入库，构建还会使用 MSVC CRT/STL 和 Windows SDK 的“xwin splat”。
+
+<a id="prerequisites-2" />
 
 ### 前置条件
 
 1. 与原生构建相同版本的 LLVM（`scripts/build/ci-images/spec.ts` 中的 `pins.llvm`），并确保 `clang-cl`、`lld-link`、`llvm-lib` 和 `llvm-rc` 可用。在 Debian/Ubuntu 上，`apt.llvm.org` 软件包提供这些工具。
 2. `nasm`（仅 Windows x64 构建需要；BoringSSL 的 x64 汇编采用 NASM 语法）。
 3. Windows 目标的 Rust std（`rust-toolchain.toml` 中列出了这些目标；如果缺少，可运行 `rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc`）。
-4. Windows sysroot：一个 [xwin](https://github.com/Jake-Shadle/xwin) splat，其中包含 MSVC CRT、Windows SDK 和 ATL，目录结构与 Visual Studio 安装目录相同。下载这些组件即表示接受 Microsoft 对这些组件的许可条款。
+4. Windows sysroot。用 [xwin](https://github.com/Jake-Shadle/xwin) 展开的 MSVC CRT 和 Windows SDK，布局与 Visual Studio 安装一致。下载这些组件即接受 Microsoft 对它们规定的许可条款。
 
 ```bash
-cargo install xwin # 或下载一个发布版二进制文件
-xwin --accept-license --arch x86_64,aarch64 --sdk-version 10.0.26100 --crt-version 14.44.17.14 --include-atl splat \
+cargo install xwin # or download a release binary
+xwin --accept-license --arch x86_64,aarch64 --sdk-version 10.0.26100 --crt-version 14.44.17.14 splat \
   --use-winsysroot-style --preserve-ms-arch-notation --include-debug-libs \
   --output /opt/winsysroot
-# clang-cl/lld-link 将 SDK 路径视为 "Include"/"Lib"；
-# splat 会用小写写入这些路径，所以需要把两种拼写都做别名（需要与
-# splat 相同的权限——当目录可写时，configure 会自行创建这些别名）。
+# clang-cl/lld-link look up SDK paths as "Include"/"Lib"; the splat writes
+# them lowercase, so alias both spellings (needs the same privileges as the
+# splat — configure creates these itself when the directory is writable).
 ln -s include "/opt/winsysroot/Windows Kits/10/Include"
 ln -s lib "/opt/winsysroot/Windows Kits/10/Lib"
 ```
 
 构建过程会自动在 `/opt/winsysroot`（或 `/opt/xwin`）查找 sysroot。如果 sysroot 位于其他位置，请设置 `WINDOWS_SYSROOT=<path>` 或传入 `--winsysroot=<path>`。使用用户可写的路径，也可以让 configure 自动管理这些别名。每次交叉构建开始时，configure 都会验证 splat。CI 代理会将相同的 splat 预置到其镜像中（使用 `scripts/build/ci-images/spec.ts` 中的 `windowsSysroot` 工具）；如果代理上没有该工具，构建过程会在 configure 时将其下载到缓存目录。
+
+<a id="building-2" />
 
 ### 构建
 
@@ -173,11 +183,9 @@ bun run build --profile=windows-arm64-release
 
 ### LTO
 
-x64 release 交叉构建使用 ThinLTO，并进行跨语言（Rust↔C++）LTO，与所有 release 构建一样（加上 `--lto=off` 可加快重新链接）：
+正式版交叉构建与其他正式版构建一样，使用 ThinLTO，支持跨语言（Rust↔C++）的 LTO。使用 `--lto=off` 可以加快重新链接：
 
 - Bun 的 C/C++ 使用 `-flto=thin` 进行编译
 - rustc 会生成 LLVM bitcode（`-Clinker-plugin-lto`）
-- `bun-webkit-windows-amd64-lto` ThinLTO 预构建版本是被链接的 WebKit
+- 实际链接的 WebKit 为 `-lto` ThinLTO 预构建产物（`bun-webkit-windows-amd64-lto`、`bun-webkit-windows-arm64-lto`）
 - 所有内容都使用 LLVM 的 `lld-link` 进行链接，它会读取两种编译器的 bitcode：构建要求 clang 和 rustc 使用相同的主版本
-
-arm64 不支持 LTO，因为没有 `-lto` WebKit 预构建版本：LLVM 的 CodeView 发射器在 LTO 代码生成期间无法处理 ARM64 NEON tuple 寄存器。

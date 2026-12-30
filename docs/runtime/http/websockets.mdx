@@ -22,6 +22,8 @@ Bun 内部的 WebSocket 实现基于 [uWebSockets](https://github.com/uNetworkin
 
 ---
 
+<a id="start-a-websocket-server" />
+
 ## 启动 WebSocket 服务器
 
 以下服务器使用 `Bun.serve` 构建，会在 `fetch` 处理程序中将每个传入请求[升级](https://developer.mozilla.org/en-US/docs/Web/HTTP/Protocol_upgrade_mechanism)为 WebSocket 连接。你可以在 `websocket` 参数中声明套接字处理程序。
@@ -43,21 +45,26 @@ Bun 支持以下 WebSocket 事件处理程序：
 
 ```ts server.ts icon="/icons/typescript.svg"
 Bun.serve({
-  fetch(req, server) {}, // 升级逻辑
+  fetch(req, server) {}, // upgrade logic
   websocket: {
-    message(ws, message) {}, // 接收到消息
-    open(ws) {}, // 连接打开
-    close(ws, code, message) {}, // 连接关闭
-    drain(ws) {}, // 套接字准备好接收更多数据
+    message(ws, message) {}, // a message is received
+    open(ws) {}, // a socket is opened
+    close(ws, code, message) {}, // a socket is closed
+    drain(ws) {}, // the socket is ready to receive more data
+    ping(ws, data) {}, // a ping is received
+    pong(ws, data) {}, // a pong is received
+    error(error, ws) {}, // one of the handlers above threw
   },
 });
 ```
+
+所有处理器都是可选的。
 
 <Accordion title="为速度设计的 API">
 
 在 Bun 中，你只需为每个服务器声明一次处理程序，而不是为每个套接字分别声明。
 
-你可以将单个 `WebSocketHandler` 对象传递给 `Bun.serve()`，其中包含 `open`、`message`、`close`、`drain` 和 `error` 方法。这种设计不同于客户端的 `WebSocket` 类，后者扩展了 `EventTarget`（`onmessage`、`onopen`、`onclose`）。
+可向 `Bun.serve()` 传入一个 `WebSocketHandler` 对象，通过其方法处理 `open`、`message`、`close`、`drain`、`ping`、`pong` 和 `error`。客户端的 `WebSocket` 类则继承 `EventTarget`，并使用 `onmessage`、`onopen`、`onclose` 等事件处理器。
 
 客户端通常只会打开少量套接字连接，因此基于事件的 API 在客户端很适用。
 
@@ -84,23 +91,27 @@ Bun.serve({
 });
 ```
 
+<a id="sending-messages" />
+
 ### 发送消息
 
 每个 `ServerWebSocket` 实例都有 `.send()` 方法用于向客户端发送消息，支持多种输入类型。
 
 ```ts server.ts icon="/icons/typescript.svg" focus={4-6}
 Bun.serve({
-  fetch(req, server) {}, // 升级逻辑
+  fetch(req, server) {}, // upgrade logic
   websocket: {
     message(ws, message) {
-      ws.send("Hello world"); // 字符串
-      ws.send(response.arrayBuffer()); // ArrayBuffer
+      ws.send("Hello world"); // string
+      ws.send(new ArrayBuffer(8)); // ArrayBuffer
       ws.send(new Uint8Array([1, 2, 3])); // TypedArray | DataView
       ws.send(new Blob(["binary"])); // Blob
     },
   },
 });
 ```
+
+<a id="headers" />
 
 ### 头信息
 
@@ -109,7 +120,7 @@ Bun.serve({
 {/* prettier-ignore */}
 ```ts server.ts icon="/icons/typescript.svg"
 Bun.serve({
-  fetch(req, server) {
+  async fetch(req, server) {
     const sessionId = await generateSessionId();
     server.upgrade(req, {
       headers: { // [!code ++]
@@ -117,9 +128,11 @@ Bun.serve({
       }, // [!code ++]
     });
   },
-  websocket: {}, // 处理程序
+  websocket: {}, // handlers
 });
 ```
+
+<a id="contextual-data" />
 
 ### 上下文数据
 
@@ -134,27 +147,35 @@ type WebSocketData = {
   authToken: string;
 };
 
+const ALLOWED_ORIGINS = new Set(["https://my-app.example"]);
+
 Bun.serve({
   fetch(req, server) {
-    const cookies = new Bun.CookieMap(req.headers.get("cookie")!);
+    // browsers always send Origin, so reject requests from other sites
+    const origin = req.headers.get("origin");
+    if (origin && !ALLOWED_ORIGINS.has(origin)) {
+      return new Response("Forbidden", { status: 403 });
+    }
+
+    const cookies = new Bun.CookieMap(req.headers.get("cookie") ?? "");
 
     server.upgrade(req, {
-      // 此对象必须符合 WebSocketData 类型
+      // this object must conform to WebSocketData
       data: {
         createdAt: Date.now(),
-        channelId: new URL(req.url).searchParams.get("channelId"),
-        authToken: cookies.get("X-Token"),
+        channelId: new URL(req.url).searchParams.get("channelId") ?? "general",
+        authToken: cookies.get("X-Token") ?? "",
       },
     });
 
     return undefined;
   },
   websocket: {
-    // TypeScript：如此指定 ws.data 类型
+    // TypeScript: specify the type of ws.data like this
     data: {} as WebSocketData,
-    // 收到消息时调用的处理函数
+    // handler called when a message is received
     async message(ws, message) {
-      // ws.data 现已正确类型为 WebSocketData
+      // ws.data is now properly typed as WebSocketData
       const user = getUserFromToken(ws.data.authToken);
 
       await saveMessageToDatabase({
@@ -181,12 +202,16 @@ socket.addEventListener("message", event => {
 });
 ```
 
-<Info>
-**用户身份识别**
+<Warning>
+**使用 Cookie 识别用户**
 
 浏览器会将页面上设置的 Cookie 与 WebSocket 升级请求一同发送。它们可在 `fetch` 处理程序中的 `req.headers` 上获取。解析这些 Cookie 以识别连接的用户，并据此设置 `data`。
 
-</Info>
+同源策略不适用于 WebSocket 握手。根据 Cookie 的 `SameSite` 属性，其他站点的页面可能打开同时发送用户 Cookie 的连接（[跨站 WebSocket 劫持](https://portswigger.net/web-security/websockets/cross-site-websocket-hijacking)）。请在调用 `server.upgrade()` 前用允许列表检查 `Origin` 标头。
+
+</Warning>
+
+<a id="pub/sub" />
 
 ### 发布/订阅
 
@@ -197,53 +222,56 @@ const server = Bun.serve({
   fetch(req, server) {
     const url = new URL(req.url);
     if (url.pathname === "/chat") {
-      console.log(`开始升级!`);
+      console.log(`upgrade!`);
       const username = getUsernameFromReq(req);
       const success = server.upgrade(req, { data: { username } });
-      return success ? undefined : new Response("WebSocket 升级错误", { status: 400 });
+      return success ? undefined : new Response("WebSocket upgrade error", { status: 400 });
     }
 
     return new Response("Hello world");
   },
   websocket: {
-    // TypeScript：如此指定 ws.data 类型
+    // TypeScript: specify the type of ws.data like this
     data: {} as { username: string },
     open(ws) {
-      const msg = `${ws.data.username} 加入了聊天室`;
+      const msg = `${ws.data.username} has entered the chat`;
       ws.subscribe("the-group-chat");
       server.publish("the-group-chat", msg);
     },
     message(ws, message) {
-      // 群聊功能
-      // 服务器将收到的消息转发给所有人
+      // this is a group chat
+      // so the server re-broadcasts incoming message to everyone
       server.publish("the-group-chat", `${ws.data.username}: ${message}`);
 
-      // 查看当前订阅
+      // inspect current subscriptions
       console.log(ws.subscriptions); // ["the-group-chat"]
     },
     close(ws) {
-      const msg = `${ws.data.username} 离开了聊天室`;
-      ws.unsubscribe("the-group-chat");
+      // Bun unsubscribes closed sockets from all topics automatically
+      const msg = `${ws.data.username} has left the chat`;
       server.publish("the-group-chat", msg);
     },
   },
 });
 
-console.log(`监听在 ${server.hostname}:${server.port}`);
+console.log(`Listening on ${server.hostname}:${server.port}`);
 ```
 
 调用 `.publish(topic, data)` 会向主题的所有订阅者发送消息，_但不包括_调用 `.publish()` 的套接字。要向主题的所有订阅者发送消息，请使用 `Server` 实例上的 `.publish()` 方法。
 
 ```ts
 const server = Bun.serve({
+  fetch(req, server) {}, // upgrade logic
   websocket: {
     // ...
   },
 });
 
-// 监听某个外部事件
+// listen for some external event
 server.publish("the-group-chat", "Hello world");
 ```
+
+<a id="compression" />
 
 ### 压缩
 
@@ -251,31 +279,136 @@ server.publish("the-group-chat", "Hello world");
 
 ```ts server.ts icon="/icons/typescript.svg"
 Bun.serve({
+  fetch(req, server) {}, // upgrade logic
   websocket: {
     perMessageDeflate: true, // [!code ++]
   },
 });
 ```
 
-要压缩单条消息，请将一个 `boolean` 作为第二个参数传递给 `.send()`。
+Bun 会与支持压缩的客户端协商。你可以逐条消息决定是否压缩，只有把 `true` 作为最后一个实参传入时，`ws.send()` 和 `ws.publish()` 才会压缩。
 
 ```ts
 ws.send("Hello world", true);
+ws.publish("the-group-chat", "Hello world", true);
 ```
 
-要对压缩特性进行精细控制，请参考[参考文档](#reference)。
+`server.publish()` 是例外，除非传入 `false`，否则会压缩。压缩会使短消息变大，这类消息可传入 `false`。
+
+```ts
+server.publish("the-group-chat", "Hello world"); // compressed
+server.publish("the-group-chat", "Hello world", false); // uncompressed
+```
+
+未协商压缩的客户端始终接收未经压缩的消息。
+
+若要分别配置各个方向，请传入一个对象。
+
+```ts server.ts icon="/icons/typescript.svg"
+Bun.serve({
+  fetch(req, server) {}, // upgrade logic
+  websocket: {
+    perMessageDeflate: {
+      compress: "16KB", // messages the server sends
+      decompress: "shared", // messages the server receives
+    },
+  },
+});
+```
+
+| 值 | `compress` | `decompress` |
+| --------------------- | -------------------------------------------------------- | -------------------------------------------------------------------- |
+| `"shared"`、`true` | 所有套接字共享一个压缩器，每次处理完消息后重置 | 所有套接字共享一个解压器 |
+| `"3KB"` 至 `"256KB"` | 每个套接字有自己的压缩器，跨消息保留上下文 | 每个套接字有指定窗口大小的解压器（最多 32 KB） |
+| `"dedicated"` | 与 `"256KB"` 相同 | 与 `"32KB"` 相同 |
+| `"disable"`、`false` | 即使 `send()` 传入 `true` 也不会压缩 | 不为每条连接配置解压器，启用 `compress` 时采用 `"shared"` |
+
+各连接独立使用压缩器可以提高压缩效果，但每条连接会占用相应的内存（`"16KB"` 每条连接占 16 KB）。关闭两个方向会禁用该扩展。
+
+<a id="backpressure" />
 
 ### 背压管理
 
 `ServerWebSocket` 的 `.send(message)` 方法返回一个 `number` 表示操作结果。
 
 - `-1` — 消息已入队，但存在背压（backpressure）
-- `0` — 由于连接问题，消息已丢弃
+- `0`：因连接已关闭，或连接已缓冲超过 `backpressureLimit` 字节，消息被丢弃
 - `1+` — 发送的字节数
+
+发送空的消息内容（`ws.send("")`、`ws.ping()`、`ws.pong()`）会成功，也会返回 `0`。
+
+返回 `-1` 后，Bun 会在缓冲数据写完之后调用 `drain` 处理器。
+
+Bun 会在消息入队前检查 `backpressureLimit`，因此连接最多可缓冲上限再加一条消息。`.publish()` 会按订阅者各自缓存未发送的字节，因此当主题有许多订阅者时，请保持消息简短。
+
+如果客户端的发送速度超过处理速度，可调用 `ws.pause()`。Bun 会停止从套接字读取，客户端因此感受到 TCP 背压。`ws.resume()` 会恢复读取，`ws.isPaused` 报告当前状态。套接字暂停期间，空闲超时计时也会暂停。已读取的消息仍会通知相应处理器。
+
+```ts
+import { createWriteStream } from "node:fs";
+
+const file = createWriteStream("messages.log");
+
+Bun.serve({
+  fetch(req, server) {}, // upgrade logic
+  websocket: {
+    message(ws, message) {
+      if (!file.write(message)) {
+        ws.pause();
+        file.once("drain", () => ws.resume());
+      }
+    },
+  },
+});
+```
+
+<a id="closing-connections" />
+
+### 关闭连接
+
+`ws.close(code, reason)` 会发送一个关闭帧，然后关闭连接。`close` 处理器会收到相同的状态码和原因。
+
+```ts
+ws.close(); // 1000
+ws.close(1011, "Something went wrong");
+ws.terminate(); // no Close frame
+```
+
+- 客户端只接受 `1000`–`1003`、`1007`–`1014` 和 `3000`–`4999`。浏览器收到任何其他代码时会报告 `1006`。
+- `0`、`1005` 和 `1006` 会发送没有状态码的关闭帧，因此可以将 `close` 处理器收到的代码转发给另一个套接字。
+- 原因会截断到最多 123 字节的 UTF-8。
+
+客户端违反协议时，Bun 会发送带 `1002`（协议错误）、`1007`（无效 UTF-8 或压缩数据）或 `1009`（消息过大）的关闭帧。无法为消息分配缓冲区时，Bun 会发送 `1011`，只关闭这一条连接。`close` 处理器会收到 `1006`，原因中带有问题的描述。
+
+`server.stop()` 不会关闭打开的 WebSocket。`server.stop(true)` 会以 `1001` 关闭每条连接。
+
+<a id="errors" />
+
+### 错误
+
+处理器抛出异常时，Bun 会把错误和套接字传给 `error` 处理器。与其他处理器不同，套接字是第二个实参。未配置 `error` 处理器时，错误是未捕获异常。`open` 处理器抛出异常时，Bun 会关闭套接字。
+
+```ts
+Bun.serve({
+  fetch(req, server) {}, // upgrade logic
+  websocket: {
+    message(ws, message) {
+      throw new Error("oops");
+    },
+    error(error, ws) {
+      console.error(ws.remoteAddress, error);
+      ws.close(1011);
+    },
+  },
+});
+```
+
+`error` 处理器返回的 Promise 被拒绝时，Bun 不会调用 `async`，该拒绝会作为未处理拒绝。
+
+<a id="timeouts-and-limits" />
 
 ### 超时和限制
 
-默认情况下，Bun 会关闭处于空闲状态超过 120 秒的 WebSocket 连接。使用 `idleTimeout` 参数进行配置。
+默认情况下，Bun 会关闭已空闲 120 秒的 WebSocket 连接。可以通过 `idleTimeout` 参数配置，接受 `0` 至 `960` 的整秒数。`1` 至 `7` 会向上取整到 `8`。
 
 ```ts
 Bun.serve({
@@ -286,7 +419,9 @@ Bun.serve({
 });
 ```
 
-如果收到的消息大于 16 MB，Bun 也会关闭 WebSocket 连接。使用 `maxPayloadLength` 参数进行配置。
+Bun 会在即将超时前 Ping 客户端，客户端的 Pong 响应会保持空闲连接。可设置 `sendPings: false` 禁用此功能。`idleTimeout: 0` 会同时禁用超时和自动 Ping。
+
+Bun 收到大于 16 MB 的消息时，也会以 `1009` 关闭 WebSocket 连接。可通过 `maxPayloadLength` 参数配置。对于压缩消息，上限作用于解压后的大小。
 
 ```ts
 Bun.serve({
@@ -297,7 +432,15 @@ Bun.serve({
 });
 ```
 
+| 选项 | 默认值 | 范围 | `0` 表示 |
+| ------------------- | ------- | ----------------- | -------------------------------- |
+| `idleTimeout` | 120 秒 | `0` 至 `960` | 无超时，不自动发送 Ping |
+| `maxPayloadLength` | 16 MB | `0` 至 `2^32 - 1` | 只接受空消息 |
+| `backpressureLimit` | 16 MB | `0` 至 `2^32 - 1` | 无限制 |
+
 ---
+
+<a id="connect-to-a-websocket-server" />
 
 ## 连接到 WebSocket 服务器
 
@@ -312,15 +455,30 @@ const socket2 = new WebSocket("ws://localhost:3000", ["soap", "wamp"]);
 
 浏览器会将页面上设置的 Cookie 与 WebSocket 升级请求一同发送。这是 `WebSocket` API 的标准特性。
 
-在 Bun 中，你还可以直接在构造函数中设置自定义请求头。这是 Bun 对 `WebSocket` 标准的特有扩展。_在浏览器中无法使用。_
+在 Bun 中，第二个实参也可以是选项对象。这是 Bun 对 `WebSocket` 标准的扩展。_浏览器不支持此用法。_
 
 ```ts
-const socket = new WebSocket("ws://localhost:3000", {
-  headers: {
-    /* 自定义头部 */
-  }, // [!code ++]
+const socket = new WebSocket("wss://localhost:3000", {
+  headers: { Authorization: "Bearer token" }, // custom headers for the upgrade request
+  protocols: ["soap", "wamp"], // subprotocols to offer
+  tls: { ca: Bun.file("./ca.pem") }, // TLS options, as in fetch()
+  proxy: "http://proxy.example.com:8080", // HTTP or HTTPS proxy
+  perMessageDeflate: false, // don't offer compression (default: true)
 });
 ```
+
+采用 `https://` 代理时，`tls` 同时适用于代理和服务器。要分别配置两者，请传入 `proxy.tls`。此时代理仅采用 `proxy.tls`，服务器仅采用 `tls`。`serverName` 和 `checkServerIdentity` 始终不共享，`tls` 中的两项用于服务器，`proxy.tls` 中的两项用于代理。
+
+```ts
+const socket = new WebSocket("wss://example.com", {
+  proxy: {
+    url: "https://proxy.internal:8443",
+    tls: { ca: Bun.file("./proxy-ca.pem") }, // only for the connection to the proxy
+  },
+});
+```
+
+Bun 客户端还支持 `ping()`、`pong()` 和 `terminate()` 方法，`ping` 和 `pong` 事件，以及默认的 `binaryType = "nodebuffer"`，使二进制消息以 `Buffer` 的形式交付。
 
 给套接字添加事件监听器的方法：
 
@@ -338,11 +496,18 @@ socket.addEventListener("close", event => {});
 socket.addEventListener("error", event => {});
 ```
 
+`socket.close(code, reason)` 发送关闭帧并将 `readyState` 设为 `CLOSING`。连接关闭后触发 `close` 事件。其 `code` 和 `reason` 来自服务器的关闭帧（没有状态码时为 `1005`）。如果连接未收到关闭帧就结束，`code` 为 `1006`。如果服务器在 30 秒后仍未关闭连接（[`BUN_CONFIG_WS_CLOSE_TIMEOUT`](/runtime/environment-variables)），Bun 就会关闭连接。`socket.terminate()` 会立即关闭。
+
+<a id="backpressure-2" />
+
 ### 背压管理
 
 浏览器的 `WebSocket` API 无法减慢发送速度超过你处理速度的对端：传入的消息会无限制地缓存在内存中。Bun 添加了 `pause()` 和 `resume()`，用于暂停和恢复从底层套接字读取数据，从而让发送方感受到 TCP 背压。这是 Bun 特有的扩展。_在浏览器中无法使用。_
 
 ```ts
+import { createWriteStream } from "node:fs";
+
+const file = createWriteStream("messages.log");
 const socket = new WebSocket("ws://localhost:3000");
 
 socket.addEventListener("message", event => {
@@ -356,74 +521,21 @@ socket.addEventListener("message", event => {
 
 `pause()` 和 `resume()` 在操作生效时（或连接中的套接字打开后生效时）返回 `true`，没有可操作的套接字时则返回 `false`；`socket.isPaused` 用于报告当前状态。调用 `pause()` 时已经解码的消息仍可能被传递。`ws` 包中的 `pause()`、`resume()` 和 `isPaused` 对应相同的方法。
 
+暂停状态的客户端不从套接字读数据，因此直到调用 `resume()` 才会回复 Ping 或察觉关闭帧和断开连接。`send()`、`ping()` 和 `pong()` 仍可使用。如果暂停可能超过服务器空闲超时（`Bun.serve` 默认 120 秒），请通过定时器发送一帧。
+
+```ts
+socket.pause();
+const heartbeat = setInterval(() => socket.pong(), 30_000);
+file.once("drain", () => {
+  clearInterval(heartbeat);
+  socket.resume();
+});
+```
+
 ---
+
+<a id="reference" />
 
 ## 参考
 
-```ts See Typescript Definitions expandable
-namespace Bun {
-  export function serve(params: {
-    fetch: (req: Request, server: Server) => Response | Promise<Response>;
-    websocket?: {
-      message: (ws: ServerWebSocket, message: string | ArrayBuffer | Uint8Array) => void;
-      open?: (ws: ServerWebSocket) => void;
-      close?: (ws: ServerWebSocket, code: number, reason: string) => void;
-      error?: (ws: ServerWebSocket, error: Error) => void;
-      drain?: (ws: ServerWebSocket) => void;
-
-      maxPayloadLength?: number; // 默认值：16 * 1024 * 1024 = 16 MB
-      idleTimeout?: number; // 默认值：120（秒）
-      backpressureLimit?: number; // 默认值：16 * 1024 * 1024 = 16 MB
-      closeOnBackpressureLimit?: boolean; // 默认值：false
-      sendPings?: boolean; // 默认值：true
-      publishToSelf?: boolean; // 默认值：false
-
-      perMessageDeflate?:
-        | boolean
-        | {
-            compress?: boolean | Compressor;
-            decompress?: boolean | Compressor;
-          };
-    };
-  }): Server;
-}
-
-type Compressor =
-  | `"disable"`
-  | `"shared"`
-  | `"dedicated"`
-  | `"3KB"`
-  | `"4KB"`
-  | `"8KB"`
-  | `"16KB"`
-  | `"32KB"`
-  | `"64KB"`
-  | `"128KB"`
-  | `"256KB"`;
-
-interface Server {
-  pendingWebSockets: number;
-  publish(topic: string, data: string | ArrayBufferView | ArrayBuffer | Blob, compress?: boolean): number;
-  upgrade(
-    req: Request,
-    options?: {
-      headers?: HeadersInit;
-      data?: any;
-    },
-  ): boolean;
-}
-
-interface ServerWebSocket {
-  readonly data: any;
-  readonly readyState: number;
-  readonly remoteAddress: string;
-  readonly subscriptions: string[];
-  send(message: string | ArrayBuffer | Uint8Array | Blob, compress?: boolean): number;
-  close(code?: number, reason?: string): void;
-  subscribe(topic: string): boolean;
-  unsubscribe(topic: string): boolean;
-  publish(topic: string, message: string | ArrayBuffer | Uint8Array | Blob): void;
-  isSubscribed(topic: string): boolean;
-  cork(cb: (ws: ServerWebSocket) => void): void;
-}
-```
+请参阅 [`WebSocketHandler`](https://bun.com/reference/bun/WebSocketHandler)（`websocket` 选项）、[`ServerWebSocket`](https://bun.com/reference/bun/ServerWebSocket)、[`Server`](https://bun.com/reference/bun/Server) 和 [`WebSocket`](https://bun.com/reference/globals/WebSocket) 客户端的 API 参考。

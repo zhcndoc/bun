@@ -5,6 +5,8 @@ description: "在 Bun 中读取和配置环境变量，包括自动支持 .env �
 
 Bun 会自动读取你的 `.env` 文件，并提供符合惯用方式的 API，以便以编程方式读取和写入环境变量。你还可以使用 Bun 特有的环境变量来配置 Bun 运行时行为的部分内容。
 
+<a id="setting-environment-variables" />
+
 ## 设置环境变量
 
 Bun 会自动读取以下文件（按优先级升序排列）。
@@ -63,15 +65,21 @@ process.env.FOO = "hello";
 
 ---
 
+<a id="manually-specifying-env-files" />
+
 ## 手动指定 `.env` 文件
 
-`--env-file` 标志会覆盖 Bun 加载的 `.env` 文件。无论是使用 `bun` 运行文件，还是运行 `package.json` 脚本，都可以使用该标志。
+`--env-file` 标志可以覆盖 Bun 要加载的 `.env` 文件。它适用于通过 `bun` 运行文件、运行 `package.json` 脚本，以及 `bun install` 和其他包管理命令。在包管理命令中，这些值用于替换 `bunfig.toml` 和 `.npmrc` 中的 `$VARIABLE`，也会传给生命周期脚本和安全扫描器。
 
 ```sh
 bun --env-file=.env.1 src/index.ts
 
 bun --env-file=.env.abc --env-file=.env.def run build
+
+bun install --env-file=.env.ci
 ```
+
+应用 `--cwd` 之后，Bun 会以命令运行的目录为基准解析相对路径。`bun install` 会从项目根目录加载默认的 `.env` 文件，但解析 `--env-file` 的方式与其他命令相同。
 
 路径不必是常规文件。Bun 会读取管道、FIFO 或设备，直到输入结束，因此无需将密钥存储在磁盘文件中，也能将其传递给进程：
 
@@ -83,12 +91,16 @@ echo "API_KEY=..." | bun --env-file=/dev/stdin src/index.ts
 
 管道只能读取一次。Bun 会在进程启动时读取管道，`Worker` 线程和 `bun test --parallel` 工作进程会复用这些值。使用相同参数再次启动的进程会再次读取该路径：例如 `--watch` 重新加载，以及继承 `execArgv` 的 `child_process.fork()` 或 `cluster.fork()` 子进程。此时管道已为空，而 FIFO 会等待新的写入方，这与 Node.js 的情况相同。
 
+<a id="disabling-automatic-env-loading" />
+
 ## 禁用自动加载 `.env`
 
 使用 `--no-env-file` 可禁用 Bun 自动加载 `.env` 文件，例如在生产环境或 CI/CD 流程中，如果你希望完全依赖系统环境变量。
 
 ```sh
 bun run --no-env-file index.ts
+
+bun install --no-env-file
 ```
 
 你也可以在 `bunfig.toml` 中禁用此功能：
@@ -104,6 +116,8 @@ env = false
 
 ---
 
+<a id="quotation-marks" />
+
 ## 引号
 
 Bun 支持双引号、单引号和模板字符串反引号：
@@ -113,6 +127,8 @@ FOO='hello'
 FOO="hello"
 FOO=`hello`
 ```
+
+<a id="expansion" />
 
 ### 扩展
 
@@ -152,6 +168,8 @@ process.env.BAR; // => "hello$FOO"
 
 Bun 会自动读取 `.env` 文件，因此无需使用 `dotenv` 和 `dotenv-expand`。
 
+<a id="reading-environment-variables" />
+
 ## 读取环境变量
 
 从 `process.env` 读取当前环境变量。
@@ -166,6 +184,8 @@ Bun 也通过 `Bun.env` 和 `import.meta.env` 暴露这些变量，它们都是 
 Bun.env.API_TOKEN; // => "secret"
 import.meta.env.API_TOKEN; // => "secret"
 ```
+
+在 `bun test` 中，`import.meta.env` 还提供 [Vite 的 `MODE`、`DEV`、`PROD`、`SSR` 和 `BASE_URL`](/test/runtime-behavior#import-meta-env)。
 
 要打印当前设置的所有环境变量，请运行 `bun --print process.env`。
 
@@ -201,6 +221,8 @@ declare module "bun" {
 process.env.AWESOME; // => 字符串
 ```
 
+<a id="configuring-bun" />
+
 ## 配置 Bun
 
 Bun 读取以下环境变量来配置其行为的各个方面。
@@ -208,15 +230,25 @@ Bun 读取以下环境变量来配置其行为的各个方面。
 | 名称                                     | 描述                                                                                                                                                                                                                                                                                                                                                                   |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NODE_TLS_REJECT_UNAUTHORIZED`           | `NODE_TLS_REJECT_UNAUTHORIZED=0` 会禁用 SSL 证书验证。适用于测试和调试，但在生产环境中使用时务必谨慎。Node.js 引入了此变量；Bun 为了兼容性保留了该名称。                                                                                                                                                 |
+| `SSL_CERT_FILE` | CA 证书 PEM 文件路径。除内置根证书外，Bun 还会信任这些证书。未设置时读取 `/etc/ssl/cert.pem`，设置为空字符串时不读取任何文件。传入 `--use-openssl-ca` 时，Bun 会改用这些证书，替代内置根证书。 |
+| `SSL_CERT_DIR` | CA 证书目录。Bun 在信任内置根证书的同时，还会信任其中证书。各文件用其主题哈希命名（如 `openssl rehash` 生成的 `<hash>.0`）。用 `:` 分隔目录，在 Windows 上使用 `;`。未设置时读取 `/etc/ssl/certs`。使用 `--use-openssl-ca` 时，会用这些证书替代内置根证书。 |
+| `NODE_USE_SYSTEM_CA` | `NODE_USE_SYSTEM_CA=1` 会让 Bun 也信任系统的证书颁发机构，与 `--use-system-ca` 同样。`--use-openssl-ca` 优先于此选项。 |
 | `BUN_CONFIG_VERBOSE_FETCH`               | 如果 `BUN_CONFIG_VERBOSE_FETCH=curl`，那么 fetch 请求会将 URL、方法、请求标头和响应标头记录到控制台。此设置也适用于 `node:http`。`BUN_CONFIG_VERBOSE_FETCH=1` 与 `BUN_CONFIG_VERBOSE_FETCH=curl` 等效，但不会输出 `curl` 格式的内容。                                                                                           |
 | `BUN_RUNTIME_TRANSPILER_CACHE_PATH`      | 运行时转译器会缓存大于 4 KB 的源文件转译输出，从而加快使用 Bun 的 CLI 的加载速度。如果设置了 `BUN_RUNTIME_TRANSPILER_CACHE_PATH`，Bun 会将缓存写入该目录。如果将其设置为空字符串或字符串 `"0"`，则会禁用缓存。如果未设置，Bun 会将缓存写入平台特定的缓存目录。 |
-| `TMPDIR`                                 | 在打包或执行其他操作期间，Bun 偶尔需要一个目录来存储中间资源。如果未设置，则默认为平台特定的临时目录：Linux 上为 `/tmp`，macOS 上为 `/private/tmp`。                                                                                                                                                            |
+| `TMPDIR` | Bun 有时需要在打包或其他操作中用一个目录存放中间产物。未设置的话，默认使用平台的临时目录，在 Linux 上是 `/tmp`，在 macOS 上是 `/private/tmp`。在 Windows 上，如果 `TMPDIR`、`TMP` 或 `TEMP` 指向只属于当前用户的目录且为绝对路径，就使用该位置，否则采用 Windows 提供的临时目录。 |
 | `NO_COLOR`                               | 如果 `NO_COLOR=1`，则会[禁用](https://no-color.org/) ANSI 颜色输出。                                                                                                                                                                                                                                                                                                 |
 | `FORCE_COLOR`                            | 如果 `FORCE_COLOR=1`，则会强制启用 ANSI 颜色输出，即使设置了 `NO_COLOR` 也是如此。                                                                                                                                                                                                                                                                                           |
-| `BUN_CONFIG_MAX_HTTP_REQUESTS`           | 设置 fetch 和 `bun install` 发送的最大并发 HTTP 请求数。默认为 `256`。如果遇到速率限制或连接问题，请调低此值。                                                                                                                                                                                                            |
+| `BUN_CONFIG_MAX_HTTP_REQUESTS` | 设置 `fetch` 和 `bun install` 发送 HTTP 请求的最大并发数。`fetch` 默认为 `256`。`bun install` 默认为 `64`，其 `--network-concurrency` 标志会覆盖此变量。如果遇到限流或连接问题，可以降低此值。 |
+| `BUN_CONFIG_HTTP_IDLE_TIMEOUT` | `fetch` 或 `bun install` 发出的 HTTP 请求在因超时失败前，可以有多少秒没有进展。计时覆盖 TLS 握手、响应标头和响应体。默认为 `300`。`0` 会禁用计时。 |
+| `BUN_INSTALL_WINDOWS_RENAME_RETRY_MS` | 仅限 Windows。若重命名因其他进程（通常是杀毒软件）已打开目录内的文件而失败，此值指定 `bun install` 持续重试的毫秒数。默认为 `5000`。 |
+| `BUN_CONFIG_CONNECT_ATTEMPT_DELAY_MS` | Bun 连接主机名的某个地址后，等待多少毫秒才同时尝试下一个。默认为 `250`。`0` 会同时连接前四个地址。参阅 [DNS](/runtime/networking/dns)。 |
+| `BUN_CONFIG_WS_CLOSE_TIMEOUT` | `WebSocket` 客户端发送关闭帧后，等待服务器回复并关闭连接的秒数。超时后 Bun 会关闭连接。如果服务器没有发送关闭帧，`close` 事件会采用代码 `1006`。默认为 `30`。`0` 禁用超时。 |
 | `BUN_CONFIG_NO_CLEAR_TERMINAL_ON_RELOAD` | 如果 `BUN_CONFIG_NO_CLEAR_TERMINAL_ON_RELOAD=true`，则 `bun --watch` 重新加载时不会清空控制台                                                                                                                                                                                                                                                                     |
 | `DO_NOT_TRACK`                           | 在崩溃时禁用向 `bun.report` 上传崩溃报告。在 macOS 和 Windows 上，默认启用崩溃报告上传。Bun 不会发送其他遥测数据，不过我们计划添加一些遥测数据。如果 `DO_NOT_TRACK=1`，则会[禁用](https://do-not-track.dev/)自动上传崩溃报告和遥测数据。                                                                     |
 | `BUN_OPTIONS`                            | 将命令行参数添加到每次 Bun 执行的参数前面。例如，`BUN_OPTIONS="--hot"` 会使 `bun run dev` 的行为等同于 `bun --hot run dev`。                                                                                                                                                                                                                                 |
+| `DATABASE_URL` | 默认 [`Bun.sql`](/runtime/sql) 客户端的连接 URL。`Bun.sql` 也会读取 `POSTGRES_URL`、`MYSQL_URL`、`PGHOST` 等变量，请参阅[数据库环境变量](/runtime/sql#database-environment-variables)。 |
+
+<a id="runtime-transpiler-caching" />
 
 ## 运行时转译器缓存
 
@@ -226,6 +258,8 @@ Bun 读取以下环境变量来配置其行为的各个方面。
 
 在使用 Docker 等临时文件系统时，请禁用此缓存。Bun 的 Docker 镜像会自动禁用它。
 
+<a id="disable-the-runtime-transpiler-cache" />
+
 ### 禁用运行时转译器缓存
 
 要禁用该缓存，将 `BUN_RUNTIME_TRANSPILER_CACHE_PATH` 设置为空字符串或字符串 `"0"`。
@@ -233,6 +267,8 @@ Bun 读取以下环境变量来配置其行为的各个方面。
 ```sh
 BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun run dev
 ```
+
+<a id="what-does-it-cache" />
 
 ### 它缓存什么？
 

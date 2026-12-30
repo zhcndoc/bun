@@ -15,6 +15,8 @@ bun pm pack
 
 `bun pm pack` 会创建一个包含所有将发布到 npm 的文件的 `.tgz` 文件，并遵循与 `npm pack` 相同的规则。
 
+<a id="examples" />
+
 ## 示例
 
 基本用法：
@@ -42,6 +44,8 @@ bun pm pack --destination ./dist
 # 在 ./dist/ 目录保存 tar 包
 ```
 
+<a id="options" />
+
 ## 选项
 
 - `--dry-run`：执行所有任务，但不将压缩包写入磁盘。显示将包含的内容。
@@ -52,6 +56,8 @@ bun pm pack --destination ./dist
 - `--quiet`：仅输出压缩包文件名，抑制其余输出。在脚本中很有用。
 
 > **注意：** `--filename` 和 `--destination` 不能同时使用。
+
+<a id="output-modes" />
 
 ## 输出模式
 
@@ -163,6 +169,40 @@ bun list --trusted
 └── esbuild@0.21.5
 ```
 
+要跳过 `devDependencies` 及仅由它们依赖的软件包，可以传入 `--production`（或 `--omit=dev`，`--omit` 也接受 `optional` 和 `peer`）：
+
+```bash terminal icon="terminal"
+bun pm ls --production
+bun pm ls --all --omit=dev
+```
+
+与 `npm ls` 一样，`--depth=0` 会列出直接依赖，这也是默认行为。Bun 不接受其他深度。
+
+要打印某个软件包的每个已安装版本，无论它是否为直接依赖，请传入其名称。找不到同名软件包时退出码为 1。[`bun why`](/pm/cli/why) 可以列出依赖它的软件包。
+
+```bash terminal icon="terminal"
+bun pm ls ansi-regex
+```
+
+```txt
+/path/to/project node_modules
+├── ansi-regex@5.0.1
+└── ansi-regex@6.0.1
+```
+
+要打印用 `bun add -g` 全局安装的软件包：
+
+```bash terminal icon="terminal"
+bun pm ls -g
+# or
+bun list --global
+```
+
+```txt
+<$HOME>/.bun/install/global node_modules (1 installed)
+└── typescript@5.0.4
+```
+
 ## licenses
 
 列出所有已安装的软件包，并按许可证分组；许可证信息取自 `node_modules` 中每个软件包的 `package.json`。对于没有 `license` 字段的软件包，Bun 会将其列在 `Unknown` 下。Bun 会为仅通过 `devDependencies` 可访问的软件包标记 `(dev)`。
@@ -224,71 +264,96 @@ bun pm licenses --json --prod
 
 ## diff
 
-显示软件包两个版本之间的变化：已修改文件和行的摘要、值得再次检查的 `package.json` 变更（新的安装脚本、依赖、入口点、二进制文件），然后显示每个文件的统一差异。每一侧都可以是注册表规格、本地文件夹或 `.tgz`。
+可以在更新软件包前查看两个版本的差异。Bun 会逐个显示改动文件的差异，再汇总审查者通常会先查看的内容，例如新的 `postinstall` 脚本。任一侧可以是注册表说明符、本地文件夹或 `.tgz`。
 
 ```bash terminal icon="terminal"
 bun pm diff react                     # the version in bun.lock → latest
+bun pm diff react 19.0.0              # the version in bun.lock → 19.0.0
 bun pm diff react@18.2.0 19.0.0       # two published versions
 bun pm diff react@18.2.0..19.0.0      # same thing
 bun pm diff ./vendored-pkg pkg@2.1.0  # a folder against a published version
 bun pm diff                           # in a package folder: what is published → this folder
 ```
 
+```bash terminal icon="terminal"
+bun pm diff is-number@6.0.0 7.0.0 --stat
+```
+
 ```txt
 is-number@6.0.0 → is-number@7.0.0
+
+ LICENSE      |     2 +-
+ README.md    |    69 +++++++++++++++++++++++++++++++----------
+ index.js     |    25 ++++------------
+ package.json |    21 +++++++++-----
+
+is-number@6.0.0 → is-number@7.0.0
 4 files changed, 0 added, 0 removed  (+73 -44 lines)
-
   ! engines changed: { "node": ">=0.10.0" } → { "node": ">=0.12.0" }
-
-diff --bun a/index.js b/index.js
---- a/index.js
-+++ b/index.js
-@@ -9,10 +9,10 @@
- module.exports = function(num) {
-   if (typeof num === 'number') {
--    return num - num === 0;
-+    return num - num === 0;
-   }
-...
 ```
 
-在终端中，代码会按含义进行比较，并按原样显示。每个 `.js`/`.mjs`/`.cjs`/`.jsx`/`.ts`/`.tsx` 文件的两侧都会被解析并以统一的规范形式重新打印（等价语法会折叠，不可达代码会丢弃）；该规范形式决定_发生了什么变化_，而差异块显示_原始_行——注释、类型、JSX 和名称均保持原样：
+<a id="choosing-what-to-compare" />
 
-- `1 + 1` 与 `2`、`'a'` 与 `"a"`、`!0` 与 `true`、重新换行的调用、整个文件的重新格式化，或在各处保持一致的局部重命名（打包器将 `utils` 改为 `utils$1`）都不算变化——两侧的局部变量会根据用法进行匹配，而非根据名称。以这种方式折叠的行会计入文件标头（`3 folded`），没有剩余内容的文件会显示为 `formatting only`。
-- 注释编辑、类型标注变更或任何控制流变化都算作变化，并以作者原本的措辞显示。
-- 含义发生变化的未更改文本——变得不可达的代码，或因其他位置的条件翻转而重新激活的死代码——会标记为 `~`。
-- 压缩后的包没有可读的原始内容，因此会用未压缩的重新打印结果代替（每行一个声明、调用和属性，并按原始文件中的 `line:col` 标注）；相同的折叠比较方式会决定发生了什么变化，同时两个构建版本的压缩器以不同方式分配的短名称会被同步重命名；`dist/*.min.js` 的差异会精确缩小到实际变化的行，而不是显示成一对巨大的 `-`/`+`。`.json` 和 `.css` 文件会按规范打印形式（`normalized`）进行比较和显示，因此围绕一处编辑的重新格式化只算一处编辑；打印结果完全相同则显示为 `formatting only`。
-- 末尾的摘要会列出审查者首先关注的内容：新的 `install`/`postinstall` 脚本、依赖和入口点变更、新导入 `child_process`/`fs`/`net`/`http`/`vm`/… 的文件、新的软件包导入、`eval()`/`new Function()`/`process.env`/`fetch()` 用法增加、新增的可执行文件，以及发布内容中出现的终端转义序列或双向文本控制字符。`*.map` 文件会摘要为已重新生成，而不显示具体内容。超过 64 MB 的文件会按文本进行差异比较（`too large to normalize`）。
-- 行颜色会遵循终端设置：亮色或暗色模式取自 `COLORFGBG`，或通过查询终端背景颜色（OSC 11）确定；当 `COLORTERM=truecolor` 时会使用精确颜色。
-- 软件包中的任何内容都不能控制你的终端：文件内容中的控制字符、转义序列和双向文本覆盖字符会显示为 `␛`、`^M`、`‹U+202E›`。权限变更会显示为 `mode 644 → 755` / `new file mode 100755`。
+### 选择比较对象
 
-若要查看软件包的部分内容，可指定文件：将其作为规格的 `:path` 后缀、单独的 `:path` 参数，或在两侧参数之后添加额外参数。路径可以精确匹配文件、目录、软件包中任意位置的文件名，或 glob：
+只提供一个软件包名称时，Bun 会比较 `bun.lock` 与 `latest` 所指版本。因此 `bun pm diff <pkg>` 会显示更新将引入的改动。在工作区内，使用的是该工作区自身的依赖解析出的版本。`"legacy": "npm:pkg@1"` 等别名会用来指代它背后的软件包。
 
-```bash
-$ bun pm diff axios@1.6.0:lib/adapters 1.6.1          # one directory
-$ bun pm diff axios@1.6.0 axios@1.6.1 dist/node/axios.cjs README.md
-$ bun pm diff lodash :trimEnd.js                       # installed → latest, one file
-$ bun pm diff react-dom@18.2.0 18.3.1 '*.min.js'
-$ bun pm diff react-dom@18.2.0 18.3.1 'cjs/**/*.production.min.js'
+包含 `package.json` 的本地目录按 `bun pm pack` 将要发布的内容比较。遵循 `files` 字段和 `.npmignore`、`.gitignore`，因此不会发到注册表的 `node_modules` 等文件不会比较。
+
+与 `bun install` 一样，注册表、作用域和身份验证设置来自 `bunfig.toml` 和 `.npmrc`。在项目外，仅支持注册表说明符、绝对路径或 `./` 路径。
+
+若要比较软件包的一部分，请在两侧参数后列出文件，或在说明符上附加 `:path`。路径可以是文件、文件夹、文件名或通配模式：
+
+```bash terminal icon="terminal"
+bun pm diff axios@1.6.0:lib/adapters 1.6.1          # one folder
+bun pm diff axios@1.6.0 axios@1.6.1 dist/node/axios.cjs README.md
+bun pm diff lodash :trimEnd.js                      # installed → latest, one file
+bun pm diff react-dom@18.2.0 18.3.1 '*.min.js'
 ```
 
-对于包含 `package.json` 的本地文件夹，Bun 会按照 `bun pm pack` 发布文件夹的方式读取它——包括 `files` 字段、`.npmignore` / `.gitignore` 和 `bin`——因此将检出目录与注册表版本进行差异比较时，对比的是实际将发布的内容，而不是 `node_modules/`、`vendor/` 或构建输出。
+<a id="what-the-summary-flags" />
 
-通过管道传输或设置 `NO_COLOR` 时，输出会是实际文件内容的纯文本统一补丁（因此 `bun pm diff a b > changes.patch` 可应用该补丁）；`--raw` 也会在终端中关闭重新打印。
+### 汇总标记的内容
+
+最后的汇总会列出需要进一步查看的改动：
+
+- 新增或改动的生命周期脚本，例如 `postinstall`，以及依赖项、入口点、`engines` 和其他字段的改动
+- 开始导入 `child_process`、`fs`、`net`、`http` 或 `vm` 等 Node.js 内置模块的文件，以及新增的软件包导入
+- 更多对 `eval()`、`new Function()`、`process.env` 的使用，以及对 `fetch()` 等网络 API 的调用
+- 变为可执行的文件，或由文本变为二进制的文件
+- 新的终端转义序列、双向文本控制符和不可见字符
+
+对于已发布的版本，`bun install` 从注册表元数据取得依赖、`bin`、`os` 和 `cpu`，无需读取压缩包中的 `package.json`。两者不一致时，汇总会同时展示。
+
+如果只有一侧包含 `package.json`、Bun 无法解析，或某字段嵌套太深而无法比较，汇总会说明情况。没有文件变化时，不会打印汇总，除非传入 `--json`。如果路径过滤器排除了 `package.json`，会跳过这些检查。
+
+<a id="on-a-terminal" />
+
+### 在终端中查看
+
+Bun 根据代码含义比较 JavaScript、TypeScript、JSON 和 CSS。JavaScript、TypeScript 的代码行以原样显示，重新格式化 JSON 和 CSS 后显示，并标为 `normalized`：
+
+- 仅含格式改动、等价写法（`'a'` 与 `"a"`、`1 + 1` 与 `2`），或全局重命名某个局部变量的文件会标记为 `formatting only`。如果文件还有其他改动，其标题会将这些行归到 `folded`。
+- 注释、类型标注以及控制流变化都会作为改动显示。
+- 文本没有变化但含义改变的行（例如变为不可达的代码）会标记为 `~`。
+- 压缩文件会以一行一条语句的形式打印，因此 `.min.js` 的差异只显示实际发生变化的行。
+- 软件包中的转义序列、控制字符及不可见字符会显示成 `␛` 和 `‹U+202E›` 等符号，避免软件包接管终端。
+
+`--raw` 会按字节比较。`-w` 仅隐藏不会改变程序行为的空格，例如 `.md` 或 `.d.ts` 文件中的空格。Python、YAML 或 shell 脚本中的空格差异仍会显示。与 `--raw` 一起使用时，`-w` 会隐藏所有文件的空格差异。
+
+当输出通过管道传递或指定 `NO_COLOR` 时，会得到纯统一格式补丁。`bun pm diff a b > changes.patch` 生成的补丁可用 `git apply` 或 `patch -p1` 应用。二进制文件和源码映射会列在 `diff --bun` 头部下，这两个工具都会跳过它们。
 
 | Flag                     | Description                                                                                          |
 | ------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `--raw`、`--unformatted` | 按原始字节进行比较；跳过 JS/CSS/JSON 的重新打印                                                   |
 | `--minify`               | 同时折叠等价语法（`!0`/`true`、引号风格、多余括号），仅比较含义 |
 | `--unminify`             | 在每个 JS 文件中同步重命名短局部变量，而不只是看起来经过压缩的文件                   |
-| `-w`、`--ignore-space`   | 在终端中，对于仅空白字符不同的文件，显示为 `whitespace only`，而不是差异块       |
+| `-w`、`--ignore-space` | 在终端上，将只有空格和空行差异的文件标为 `whitespace only` |
 | `--stat`                 | 每个文件用一行显示变更数量和条形图，而不是差异块                                   |
 | `--name-only`            | 仅列出存在差异的文件，并标记为新增（`A`）、修改（`M`）或删除（`D`）                             |
 | `-U <n>`、`--unified`    | 每处变更周围的上下文行数（默认为 3）                                                      |
 | `--diff <spec>`          | 以兼容 npm 的方式指定一侧；可指定两次                                                |
 | `--json`                 | 输出一个 JSON 文档：包含 `from`/`to`、每个文件的 `status`/计数/`patch`、纯文本 `notes` 和 `totals`   |
-
-只提供一个名称且不指定版本时，左侧为此项目的 `bun.lock` 解析到的版本，右侧为 `latest`，因此 `bun pm diff <pkg>` 可以回答“更新此软件包会引入什么？”。注册表、作用域和身份验证设置与 `bun install` 一样，来自 `bunfig.toml` / `.npmrc`；在项目外部，只接受注册表规格以及绝对路径或 `./` 路径。
 
 ## whoami
 
@@ -297,6 +362,8 @@ $ bun pm diff react-dom@18.2.0 18.3.1 'cjs/**/*.production.min.js'
 ```bash terminal icon="terminal"
 bun pm whoami
 ```
+
+<a id="hash" />
 
 ## 哈希
 
@@ -318,6 +385,8 @@ bun pm hash-string
 bun pm hash-print
 ```
 
+<a id="cache" />
+
 ## 缓存
 
 打印 Bun 的全局模块缓存路径：
@@ -330,7 +399,78 @@ bun pm cache
 
 ```bash terminal icon="terminal"
 bun pm cache rm
+bun pm cache rm --dry-run   # print the directories that would be deleted
 ```
+
+这会删除缓存目录中的所有内容，包括 `<cache>/links/` 中的[全局存储](/pm/global-store)。之后请在启用了 `bun install` 的每个项目中重新运行 `globalStore = true`。目录本身会保留，因此可以是符号链接或挂载点。不能单独移除某个软件包，`bun pm cache rm <package>` 会报错。
+
+如果目录是项目目录、主目录或 Bun 安装目录，或者包含这些目录，Bun 会拒绝清除。
+
+若要刷新已过时的注册表元数据而不删除缓存，请使用 `bun add <pkg> --force` 或 `bun update <pkg>`。请参阅[缓存](/pm/cli/install#cache)。
+
+要仅移除超过 30 天的软件包：
+
+```bash terminal icon="terminal"
+bun pm cache prune
+bun pm cache prune --max-age 7   # older than 7 days
+bun pm cache prune --dry-run     # list what would be removed
+```
+
+- 软件包的存放时长从 Bun 下载它时算起。即使每天仍从缓存安装某个软件包，它也可能属于较早下载的内容。
+- 在记录访问时间的文件系统上（例如采用默认 `relatime` 的 Linux），软件包的存放时长从安装程序上次从缓存建立链接时算起。macOS、Windows 和 `noatime` 挂载通常不记录访问时间。
+- 下一次 `bun install` 需要已移除的软件包时，会重新下载它。在使用 `bun install --offline` 前请留意。
+- `<cache>/links/` 中的[全局存储](/pm/global-store)、已缓存的 Git 克隆和软件包清单会保留。
+- 汇总中的大小是移除文件的体积。如果有 `node_modules` 目录树通过硬链接引用文件，它仍会留在磁盘上，直到该目录树也被移除。
+
+`rm` 和 `prune` 从 `$BUN_INSTALL_CACHE_DIR`、`--cache-dir` 或 `$BUN_INSTALL` 取得缓存目录。它们会忽略 `bunfig.toml`、`.npmrc` 或 `.env` 里的目录设置，因此项目文件无法决定删除目标。要清理或裁剪这类目录，请使用 `--cache-dir` 显式传入。
+
+要在机器之间以单个文件转移锁文件所需的缓存条目，例如通过 CI 缓存：
+
+```bash terminal icon="terminal"
+# after an install
+bun pm cache pack .ci/bun-cache.pack
+
+# on another runner, before the install
+bun pm cache unpack .ci/bun-cache.pack
+bun install --frozen-lockfile
+```
+
+- `pack` 会将 `bun.lock` 中已存在于本地缓存的每个软件包写入包文件。它会对不得不省略的软件包发出警告，其他平台的可选软件包除外。
+- `unpack` 只添加缓存中缺少的条目，已有条目始终保持原样。损坏或不完整的打包文件会被整体拒绝。
+- 使用 `--dry-run` 时，`pack` 会读取缓存但不写文件，`unpack` 则检查整个打包文件并保留缓存现状。两条命令都会打印实际执行时的操作。
+- 文件不会压缩，CI 缓存会自行压缩。
+- 每个操作系统应使用单独的打包文件。升级 Bun 后请创建一个新文件。
+
+<Warning>
+  `bun install` 信任自己的缓存，因此打包文件与缓存目录有相同的信任要求。校验和可以检测损坏，无法证明未被篡改。只解包自己打包的文件。
+</Warning>
+
+## fetch
+
+要将所有依赖下载到 Bun 的全局模块缓存，不执行安装：
+
+```bash terminal icon="terminal"
+bun pm fetch
+```
+
+```txt
+bun pm fetch v1.5.0 (ca7428e9)
+
+Fetched 42 packages into cache [1.20s]
+Cache: /home/user/.bun/install/cache
+```
+
+- 依赖解析方式与 `bun install` 相同，但不会创建 `node_modules`、不会运行生命周期脚本，而且会保留 `package.json` 和锁文件的现状。
+- 存在锁文件时，仅下载缓存中缺少的内容，即锁文件中记录的压缩包 URL 和 Git 提交。
+- 在 monorepo 中，只需要根 `package.json` 和锁文件。Bun 会下载锁文件中每个工作区的依赖，即使某个工作区尚未出现在磁盘上。因此包含 `COPY package.json bun.lock ./` 和 `RUN bun pm fetch` 的 Docker 层只会在这两个文件之一变化时重建。
+- 如果 `bunfig.toml` 或 `.npmrc` 指定了注册表，也要复制它们，因为缓存条目按注册表主机区分。不复制时，后续 `bun install` 会重新下载所有内容。该构建层还需要锁文件记录的补丁文件和本地压缩包，以及根 `package.json` 通过 `workspace:` 依赖的所有工作区。
+- 后续运行的 `bun install`（或 `bun install --offline`）会从缓存安装。没有锁文件时，`--offline` 无法确定 `github:` 引用指向哪个 Git 提交，也无法确定压缩包 URL 对应哪个文件，因此如果依赖这些形式，请提交锁文件。
+- 默认跳过适用于其他操作系统或 CPU 的软件包。可传入 `--os` / `--cpu` 下载它们。
+- `-g` 下载全局安装的软件包的依赖。
+- `--dry-run` 只打印缓存中缺少的软件包数量，不下载这些软件包。
+- 这一步不会链接或执行内容，因此不会运行[安全扫描器](/pm/security-scanner-api)。接下来的 `bun install` 会运行扫描器。
+
+<a id="migrate" />
 
 ## 迁移
 
@@ -339,6 +479,10 @@ bun pm cache rm
 ```bash terminal icon="terminal"
 bun pm migrate
 ```
+
+传入 `--dry-run` 可运行迁移而不写入 `bun.lock` 或 `package.json`。
+
+<a id="untrusted" />
 
 ## 未受信任
 
@@ -366,6 +510,9 @@ bun pm trust <names>
 `trust` 命令选项：
 
 - `--all`：信任所有未受信任的依赖。
+- `--dry-run`：打印原本会运行的脚本和会被信任的软件包，不运行脚本，也不写入 `package.json` 或 `bun.lock`。
+
+非 npm 注册表来源的软件包（压缩包、`git`、`file:` 或 `link:` 依赖）还必须在项目或工作区的 `package.json` 中声明。`bun install`、`bun pm trust` 和 `bun add --trust` 不会运行其他此类软件包的脚本，`bun pm untrusted` 会将它们标为 `cannot be trusted by name`。
 
 ## default-trusted
 
@@ -387,9 +534,9 @@ bun pm version
 
 ```txt
 bun pm version v1.3.3 (ca7428e9)
-当前包版本：v1.0.0
+Current package version: v1.0.0
 
-版本增量：
+Increment:
   patch      1.0.0 → 1.0.1
   minor      1.0.0 → 1.1.0
   major      1.0.0 → 2.0.0
@@ -397,17 +544,18 @@ bun pm version v1.3.3 (ca7428e9)
   prepatch   1.0.0 → 1.0.1-0
   preminor   1.0.0 → 1.1.0-0
   premajor   1.0.0 → 2.0.0-0
-  from-git   使用最新 git 标签的版本
-  1.2.3      设置指定版本
+  from-git   Use version from latest git tag
+  1.2.3      Set specific version
 
-选项：
-  --no-git-tag-version 跳过 git 操作
-  --allow-same-version 避免版本相同时报错
-  --message=<val>、-m  自定义提交信息，使用 %s 代替版本号
-  --preid=<val>        预发行标识（例如 beta → 1.0.1-beta.0）
-  --force、-f          跳过检查 git 是否脏状态
+Options:
+  --no-git-tag-version Skip git operations
+  --allow-same-version Prevents throwing error if version is the same
+  --message=<val>, -m  Custom commit message, use %s for version substitution
+  --preid=<val>        Prerelease identifier (i.e beta → 1.0.1-beta.0)
+  --force, -f          Bypass dirty git history check
+  --dry-run            Print the new version without writing, running scripts, or tagging
 
-示例：
+Examples:
   bun pm version patch
   bun pm version 1.2.3 --no-git-tag-version
   bun pm version prerelease --preid beta --message "Release beta: %s"
@@ -423,7 +571,11 @@ bun pm version patch
 v1.0.1
 ```
 
-支持 `patch`、`minor`、`major`、`premajor`、`preminor`、`prepatch`、`prerelease`、`from-git`，或类似 `1.2.3` 的指定版本。默认情况下会创建 git 提交和标签；传入 `--no-git-tag-version` 可跳过这些操作。
+支持 `patch`、`minor`、`major`、`premajor`、`preminor`、`prepatch`、`prerelease`、`from-git` 或 `1.2.3` 等具体版本。默认会创建 Git 提交和标签，在 Git 工作树或子模块中也一样。传入 `--no-git-tag-version` 可跳过。传入 `--dry-run` 只打印新版本，不写入 `package.json`、不运行生命周期脚本，也不改动 Git。
+
+版本递增与 `npm version` 的结果相同。对 `1.0.0-rc.1` 执行 `major` 会得到 `1.0.0`，即该预发布版本所对应的正式版。
+
+`preversion`、`version` 和 `postversion` 脚本可读取 `$npm_old_version` 与 `$npm_new_version`。`$npm_package_version` 在 `preversion` 中表示旧版本，之后表示新版本。
 
 ## pkg
 
@@ -432,30 +584,36 @@ v1.0.1
 所有命令支持点号和中括号路径表示法：
 
 ```bash terminal icon="terminal"
-scripts.build              # 点号表示法
-contributors[0]            # 访问数组项
-workspaces.0               # 数字索引的点号表示法
-scripts[test:watch]        # 中括号表示特殊字符
+scripts.build              # dot notation
+contributors[0]            # array access
+workspaces.0               # dot with numeric index
+scripts[test:watch]        # bracket for special chars
+exports[./package.json]    # a bracketed name is literal, dots included
+contributors.name          # get: the name of every element
 ```
 
 示例：
 
 ```bash terminal icon="terminal"
-# 获取
-bun pm pkg get name                               # 单个属性
-bun pm pkg get name version                       # 多个属性
-bun pm pkg get                                    # 整个 package.json
-bun pm pkg get scripts.build                      # 嵌套属性
+# get
+bun pm pkg get name                               # single property
+bun pm pkg get name version                       # multiple properties
+bun pm pkg get                                    # entire package.json
+bun pm pkg get scripts.build                      # nested property
 
-# 设置
-bun pm pkg set name="my-package"                  # 简单属性
-bun pm pkg set scripts.test="jest" version=2.0.0  # 多个属性
-bun pm pkg set private=true --json                # 使用 --json 标志的 JSON 值
+# set
+bun pm pkg set name="my-package"                  # simple property
+bun pm pkg set scripts.test="jest" version=2.0.0  # multiple properties
+bun pm pkg set private=true --json                # JSON values with --json flag
+bun pm pkg set 'keywords[]=cli'                   # append to an array (created if missing)
+bun pm pkg set 'contributors[0].name=Jane'        # update an array element
 
-# 删除
-bun pm pkg delete description                     # 单个属性
-bun pm pkg delete scripts.test contributors[0]    # 多个或嵌套属性
+# delete
+bun pm pkg delete description                     # single property
+bun pm pkg delete scripts.test contributors[0]    # multiple/nested
 
-# 修复
-bun pm pkg fix                                    # 自动修复常见问题
+# fix
+bun pm pkg fix                                    # auto-fix common issues
 ```
+
+使用 `--json` 时，值不是有效的 JSON 就会报错。`set`、`delete` 和 `fix` 接受 `--dry-run`，该标志会打印新的 `package.json` 内容，不实际写入。

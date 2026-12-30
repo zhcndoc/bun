@@ -4,161 +4,198 @@ sidebarTitle: 在 Bun 中使用 Prisma Postgres
 mode: center
 ---
 
+[Prisma Postgres](https://www.prisma.io/postgres) 是一个托管 PostgreSQL 数据库。本指南会使用 [Prisma ORM](https://www.prisma.io/docs/orm) 8 创建 Bun 项目及 Prisma Postgres 数据库，执行类型化查询，通过 `Bun.serve` 提供结果，再将服务器部署到 [Prisma Compute](https://www.prisma.io/docs/compute)。
+
 <Steps>
 	<Step title="创建新项目">
-		首先，创建一个目录并用 `bun init` 初始化它。
+		使用 `create-prisma` 初始化项目。它的 `minimal` 模板会在 `src/prisma/` 下配置 Prisma ORM 8，并通过 Bun 安装依赖。`--authoring psl` 会按 Prisma Schema Language 将 schema 写入本指南要编辑的 `src/prisma/contract.prisma`。`--yes` 会对选择为哪些编码代理安装技能的问题采用默认值，即全部安装。要手动选择代理，可省略 `--yes`。
 
-    	```bash terminal icon="terminal"
-    	mkdir prisma-postgres-app
-    	cd prisma-postgres-app
-    	bun init
-    	```
+        ```bash terminal icon="terminal"
+        bun create prisma@latest prisma-postgres-app --template minimal --provider postgres --authoring psl --package-manager bun --no-deploy --yes
+        cd prisma-postgres-app
+        ```
     </Step>
 
-    <Step title="安装 Prisma 依赖">
-    	然后将 Prisma CLI（`prisma`）、Prisma Client（`@prisma/client`）和 Postgres 驱动适配器（`@prisma/adapter-pg`）作为依赖项安装。
+    <Step title="Create a Prisma Postgres database">
+        使用 `create-db` 创建数据库，无需账户。命令会打印 `postgres://` 连接字符串及认领链接。未认领的数据库将在 24 小时后删除，如需保留请打开链接。也可以使用其他尚无数据的 PostgreSQL 15 或更高版本数据库的连接字符串。
 
-    	```bash terminal icon="terminal"
-    	bun add -d prisma
-    	bun add @prisma/client @prisma/adapter-pg
-    	```
+        ```bash terminal icon="terminal"
+        bunx create-db
+        ```
+
+        将连接字符串放入 `.env` 文件。`create-db` 生成的字符串以 `sslmode=require` 结尾，`pg` 驱动会在每次连接时打印安全警告，可将其改为 Prisma Postgres 支持的 `sslmode=verify-full`。使用其他提供商时，请遵循其文档中的 SSL 配置。
+
+        ```ini .env icon="settings"
+        DATABASE_URL="postgres://USER:PASSWORD@db.prisma.io:5432/postgres?sslmode=verify-full"
+        ```
     </Step>
 
-    <Step title="使用 PostgreSQL 初始化 Prisma">
-    	使用 `bunx` 和 Prisma CLI 初始化 schema 与迁移目录，并将 PostgreSQL 作为数据库。
+    <Step title="Initialize the database">
+        Prisma ORM 8 会把 `src/prisma/contract.prisma` 中的 schema 编译为用于检查查询类型的契约，所以要先生成契约，再创建数据表。第二条命令依赖连接字符串。Bun 执行文件时会加载 `.env`，但执行 `package.json` 脚本时不同，需要用 [`--env-file`](/runtime/environment-variables#manually-specifying-env-files) 传入文件。
 
-    	```bash terminal icon="terminal"
-    	bunx --bun prisma init --db
-    	```
+        ```bash terminal icon="terminal"
+        bun run contract:emit
+        bun run --env-file=.env db:init
+        ```
 
-    	这将创建一个基础 schema。将其更新为使用针对 Bun 优化的无 Rust 客户端：打开 `prisma/schema.prisma` 并修改 generator 块，然后添加一个 `User` 模型。
+        ```txt
+        ✔ Applied 5 operation(s) across 1 contract space
 
-    	```prisma prisma/schema.prisma icon="/icons/ecosystem/prisma.svg"
-    	generator client {
-    		provider = "prisma-client"
-    		output = "../generated/prisma" // [!code --]
-    		output = "./generated" // [!code ++]
-    		engineType = "client" // [!code ++]
-    		runtime = "bun" // [!code ++]
-    	}
+        App space
+        ├─ Create table "Post"
+        ├─ Create table "User"
+        ├─ Add unique constraint on "User" (email)
+        ├─ Create index "Post_authorId_idx_e47547ed" on "Post"
+        ├─ Add foreign key "Post_authorId_fkey" on "Post"
+        └─ marker a51b4833fdaffe730572670ccc27dd89af7e0726ab3de7f428d21702d687cc15
+        ```
 
-    	datasource db {
-    		provider = "postgresql"
-    	}
-
-    	model User { // [!code ++]
-    		id    Int     @id @default(autoincrement()) // [!code ++]
-    		email String  @unique // [!code ++]
-    		name  String? // [!code ++]
-    	} // [!code ++]
-    	```
-    </Step>
-
-    <Step title="配置数据库连接">
-    	在 `.env` 文件中设置你的 Postgres 数据库 URL。
-
-    	```ini .env icon="settings"
-    	DATABASE_URL="postgresql://username:password@localhost:5432/mydb?schema=public"
-    	```
-    </Step>
-
-    <Step title="创建并运行数据库迁移">
-    	然后生成并运行初始迁移。
-
-    	该命令会将 `.sql` 迁移文件写入 `prisma/migrations`，并在你的 Postgres 数据库上执行该文件。Bun 使用 `--bun` 运行 CLI 时[不会自动加载 `.env`](/runtime/environment-variables)。`prisma init` 生成的 `prisma.config.ts` 会从环境变量中读取 `DATABASE_URL`，因此请显式传入 `--env-file=.env`。
-
-    	```bash terminal icon="terminal"
-    	bun run --bun --env-file=.env prisma migrate dev --name init
-    	```
-
-    	```txt
-    	Loaded Prisma config from prisma.config.ts.
-
-    	Prisma schema loaded from prisma/schema.prisma.
-    	Datasource "db": PostgreSQL database "mydb", schema "public" at "localhost:5432"
-
-    	应用迁移 `20250114141233_init`
-
-    	以下迁移已根据新 schema 变更创建并应用：
-
-    	prisma/migrations/
-    	  └─ 20250114141233_init/
-    	    └─ migration.sql
-
-    	Your database is now in sync with your schema.
-    	```
-    </Step>
-
-    <Step title="生成 Prisma Client">
-    	`prisma migrate dev` 不会生成 _Prisma client_，因此请使用 Prisma CLI 生成它。该客户端提供了一个完全类型安全的 API，用于读取和写入数据库。
-
-    	```sh terminal icon="terminal"
-    	bun run --bun --env-file=.env prisma generate
-    	```
-    </Step>
-
-    <Step title="使用 Postgres 适配器初始化 Prisma Client">
-    	创建一个新文件 `prisma/db.ts`，使用 Postgres 适配器初始化 PrismaClient。
-
-    	```ts prisma/db.ts icon="/icons/typescript.svg"
-    	import { PrismaClient } from "./generated/client";
-    	import { PrismaPg } from "@prisma/adapter-pg";
-
-    	const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL! });
-    	export const prisma = new PrismaClient({ adapter });
-    	```
+        若 `db:init` 以 `Connection terminated unexpectedly` 停止，说明新数据库还在启动。请等待几秒，再运行这条可安全重试的命令。
     </Step>
 
     <Step title="创建测试脚本">
-    	编写一个脚本，创建一个新用户，然后统计数据库中的用户数量。
+        将 `src/index.ts` 替换为创建一名新用户并统计数据库用户数量的脚本。PostgreSQL 的模型按命名空间限定，因此默认 `User` schema 的 `public` 模型是 `db.orm.public.User`。
 
-    	```ts index.ts icon="/icons/typescript.svg"
-    	import { prisma } from "./prisma/db";
+        ```ts src/index.ts icon="/icons/typescript.svg"
+        import { db } from "./prisma/db";
 
-    	// 创建新用户
-    	await prisma.user.create({
-    	  data: {
-    	    name: "John Dough",
-    	    email: `john-${Math.random()}@example.com`,
-    	  },
-    	});
+        // create a new user
+        await db.orm.public.User.create({
+          name: "John Dough",
+          email: `john-${Math.random()}@example.com`,
+        });
 
-    	// 统计用户数量
-    	const count = await prisma.user.count();
-    	console.log(`数据库中共有 ${count} 个用户。`);
-    	```
+        // count the users
+        const { count } = await db.orm.public.User.aggregate(a => ({ count: a.count() }));
+        console.log(`There are ${count} users in the database.`);
+
+        await db.close();
+        ```
+
+        最后的 `db.close()` 让脚本在完成后退出，否则连接池将使进程继续运行。
     </Step>
 
     <Step title="运行并测试应用">
-    	使用 `bun run` 运行脚本。每次运行都会创建一个新用户。
+        用 `bun` 运行脚本，它会主动加载 `.env`。每次运行均会创建新用户，用户数量也会增加。
 
-    	```bash terminal icon="terminal"
-    	bun run index.ts
-    	```
+        ```bash terminal icon="terminal"
+        bun src/index.ts
+        ```
 
-    	```txt
-    	数据库中共有 1 个用户。
-    	```
+        ```txt
+        There are 1 users in the database.
+        ```
 
-    	```bash terminal icon="terminal"
-    	bun run index.ts
-    	```
+        ```bash terminal icon="terminal"
+        bun src/index.ts
+        ```
 
-    	```txt
-    	数据库中共有 2 个用户。
-    	```
+        ```txt
+        There are 2 users in the database.
+        ```
 
-    	```bash terminal icon="terminal"
-    	bun run index.ts
-    	```
+        ```bash terminal icon="terminal"
+        bun src/index.ts
+        ```
 
-    	```txt
-    	数据库中共有 3 个用户。
-    	```
+        ```txt
+        There are 3 users in the database.
+        ```
+    </Step>
+
+    <Step title="Serve users over HTTP">
+        创建 `src/server.ts`，用 `Bun.serve` 服务器以 JSON 返回用户。服务器在所有请求间复用一个连接池，无需从其中调用 `db.close()`。
+
+        ```ts src/server.ts icon="/icons/typescript.svg"
+        import { db } from "./prisma/db";
+
+        const server = Bun.serve({
+          port: Number(process.env.PORT ?? 3000),
+          async fetch(req) {
+            const { pathname } = new URL(req.url);
+            if (pathname === "/users") {
+              const users = await db.orm.public.User.select("id", "email", "name").all();
+              return Response.json(users);
+            }
+            return new Response("Not found", { status: 404 });
+          },
+        });
+
+        console.log(`Listening on http://localhost:${server.port}`);
+        ```
+
+        脚手架只提供 Node.js 类型，所以需要安装 Bun 类型，并将 `"bun"` 加入 `tsconfig.json` 的 `types` 数组中，让 `Bun.serve` 可通过类型检查。
+
+        ```bash terminal icon="terminal"
+        bun add -d @types/bun
+        ```
+
+        ```json tsconfig.json icon="file-json"
+        {
+          "compilerOptions": {
+            "types": ["node"] // [!code --]
+            "types": ["node", "bun"] // [!code ++]
+          }
+        }
+        ```
+
+        启动服务器并请求用户列表。
+
+        ```bash terminal icon="terminal"
+        bun src/server.ts
+        ```
+
+        ```bash terminal icon="terminal"
+        curl http://localhost:3000/users
+        ```
+
+        ```json
+        [
+          { "id": 1, "email": "john-0.5967@example.com", "name": "John Dough" },
+          { "id": 2, "email": "john-0.5315@example.com", "name": "John Dough" },
+          { "id": 3, "email": "john-0.5720@example.com", "name": "John Dough" }
+        ]
+        ```
+    </Step>
+
+    <Step title="Deploy to Prisma Compute">
+        [Prisma Compute](https://www.prisma.io/docs/compute) 在 Bun 上运行服务器，并为应用配置 Prisma Postgres 数据库。脚手架已在 `module.ts` 和 `service.ts` 中声明二者。`deploy` 脚本在部署之前用 `tsdown` 打包 `tsdown.config.ts` 中的入口。请将入口指向服务器文件。
+
+        ```ts tsdown.config.ts icon="/icons/typescript.svg"
+        export default defineConfig({
+          entry: { server: "src/index.ts" }, // [!code --]
+          entry: { server: "src/server.ts" }, // [!code ++]
+          // the rest of the generated config is unchanged
+        });
+        ```
+
+        登录时会打开浏览器。登录后即可构建和部署。
+
+        ```bash terminal icon="terminal"
+        bunx prisma auth login
+        bun run deploy
+        ```
+
+        ```txt
+        prisma-postgres-app
+        ├─ database   postgres-database db_abc123
+        └─ app        compute-service cps_abc123
+                      https://abc123.ewr.prisma.build
+        ```
+
+        部署后的应用使用此次部署创建的数据库，所以远程端点起初返回空列表。它与 `.env` 中配置的数据库相互独立。
+
+        ```bash terminal icon="terminal"
+        curl https://abc123.ewr.prisma.build/users
+        ```
+
+        ```json
+        []
+        ```
     </Step>
 
 </Steps>
 
 ---
 
-Prisma Postgres 现已在 Bun 中完成设置。继续开发应用时，请参考[官方 Prisma Postgres 文档](https://www.prisma.io/docs/postgres)。
+到这里已在 Bun 中配置好 Prisma Postgres。继续开发可参考 [Prisma Postgres 文档](https://www.prisma.io/docs/postgres)，也可用[推送时部署](https://www.prisma.io/docs/compute/deploy-on-push)从 GitHub 仓库部署。

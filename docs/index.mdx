@@ -57,6 +57,8 @@ mode: center
 
 ---
 
+<a id="get-started" />
+
 ## 入门指南
 
 Bun 作为一个单一的、无依赖的二进制文件提供，包含运行时、包管理器、测试运行器和打包器。您是 Bun 新手吗？
@@ -78,10 +80,15 @@ Bun 作为一个单一的、无依赖的二进制文件提供，包含运行时�
 - 包管理器：使用 `bun install` 实现快速安装、工作区、覆盖和审计。
 - 测试运行器：支持 Jest，TypeScript 优先，含快照、DOM 和监听模式。
 - 打包器：支持 JS/TS/JSX 的原生打包，含代码拆分、插件和 HTML 导入。
+- 类型检查器：通过 [`bun check`](/runtime/check) 使用每个 CPU 核心对 TypeScript 项目做类型检查。
+- 代码检查工具：通过 [`bun lint`](/lint) 使用 1,000 条内置规则检查问题，无需配置。
+- 格式化工具：通过 [`bun fmt`](/format) 格式化 JavaScript、TypeScript、CSS、JSON、Markdown 等。
 
 通过上方的卡片探索各个领域。每个部分都按照概述、简短示例、参考资料和最佳实践进行组织，便于快速浏览和深入了解。
 
 ---
+
+<a id="what-is-bun" />
 
 ## 什么是 Bun？
 
@@ -103,11 +110,15 @@ bun test                      # 运行测试
 bunx cowsay 'Hello, world!'   # 执行一个包
 ```
 
+<a id="what-is-a-runtime" />
+
 ## 什么是运行时？
 
 JavaScript（或者更正式地说，ECMAScript）仅仅是编程语言的一份_规范_。任何人都可以编写一个 JavaScript _引擎_，用于读取并执行有效的 JavaScript 程序。目前使用最广泛的两个引擎是 V8（由 Google 开发）和 JavaScriptCore（由 Apple 开发）。两者都是开源的。
 
 但大多数 JavaScript 程序并不是在真空中运行的。它们需要一种访问外部世界的方式，才能执行有用的任务。这正是 _运行时_ 的作用所在。运行时实现了额外的 API，并将这些 API 提供给它们所执行的 JavaScript 程序。
+
+<a id="browsers" />
 
 ### 浏览器
 
@@ -119,6 +130,8 @@ Node.js 是一种用于非浏览器环境（例如服务器）的 JavaScript 运
 
 Bun 被设计为 Node.js 的更快速、更精简、更现代化的替代品。
 
+<a id="design-goals" />
+
 ## 设计目标
 
 Bun 从零开始设计，充分考虑当今的 JavaScript 生态系统。
@@ -126,7 +139,7 @@ Bun 从零开始设计，充分考虑当今的 JavaScript 生态系统。
 - **速度**。Bun 进程的启动速度比 [Node.js 快 4 倍](https://twitter.com/jarredsumner/status/1499225725492076544)。
 - **TypeScript 与 JSX 支持**。你可以直接执行 `.jsx`、`.ts` 和 `.tsx` 文件；Bun 的转译器会在执行前将这些文件转换为原生 JavaScript。
 - **ESM 与 CommonJS 兼容性**。整个生态正逐渐转向 ES 模块（ESM），但 npm 上仍有数百万个软件包依赖 CommonJS。Bun 推荐使用 ES 模块，但也支持 CommonJS。
-- **符合 Web 标准的 API**。Bun 实现了 `fetch`、`WebSocket` 和 `ReadableStream` 等标准 Web API。Bun 由 Apple 为 Safari 开发的 JavaScriptCore 引擎驱动，因此 [`Headers`](https://developer.mozilla.org/en-US/docs/Web/API/Headers) 和 [`URL`](https://developer.mozilla.org/en-US/docs/Web/API/URL) 等部分 API 直接使用 [Safari 的实现](https://github.com/oven-sh/bun/blob/HEAD/src/jsc/bindings/webcore/JSFetchHeaders.cpp)。
+- **符合 Web 标准的 API**。Bun 实现 `fetch`、`WebSocket` 和 `ReadableStream` 等标准 Web API。Bun 使用 Apple 为 Safari 开发的 JavaScriptCore 引擎，因此 [`URL`](https://developer.mozilla.org/en-US/docs/Web/API/URL) 等 API 直接使用 [Safari 的解析器](https://github.com/oven-sh/WebKit/blob/main/Source/WTF/wtf/URLParser.cpp)。
 - **Node.js 兼容性**。除了支持 Node 风格的模块解析之外，Bun 还致力于完全兼容 Node.js 内置的全局对象（`process`、`Buffer`）和模块（`path`、`fs`、`http`）。_这项工作仍在进行中。_ 当前状态请参阅 [Node.js 兼容性](/runtime/nodejs-compat)。
 
 Bun 不仅仅是一个运行时。其长期目标是打造一套用于使用 JavaScript/TypeScript 构建应用的统一基础设施工具包：包括包管理器、转译器、打包器、脚本运行器和测试运行器。

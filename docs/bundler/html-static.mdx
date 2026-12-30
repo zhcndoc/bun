@@ -42,6 +42,8 @@ Press h + Enter to show shortcuts
 - **CSS 打包与压缩** - 打包来自 `<link>` 标签和 `@import` 语句的 CSS
 - **资源管理** - 复制并生成哈希化的图像和资源，同时重写 JavaScript、CSS 和 HTML 中的资源路径
 
+<a id="single-page-apps-spa" />
+
 ## 单页应用 (SPA)
 
 当你将一个 `.html` 文件传递给 Bun 时，Bun 会将其用作所有路径的回退路由。这适用于使用客户端路由的单页应用：
@@ -72,6 +74,8 @@ Press h + Enter to show shortcuts
 </html>
 ```
 
+<a id="multi-page-apps-mpa" />
+
 ## 多页应用 (MPA)
 
 有些项目有几个独立的路由或多个 HTML 文件作为入口点。要支持多个入口点，可以全部传给 `bun`：
@@ -95,6 +99,8 @@ Press h + Enter to show shortcuts
 - `/` 路由对应 `index.html`
 - `/about` 路由对应 `about.html`
 
+<a id="glob-patterns" />
+
 ### 通配符模式
 
 要指定多个文件，请使用以 `.html` 结尾的 glob 模式：
@@ -112,6 +118,8 @@ Routes:
   /about ./about.html
 Press h + Enter to show shortcuts
 ```
+
+<a id="path-normalization" />
 
 ### 路径规范化
 
@@ -131,6 +139,8 @@ Routes:
   /about/foo ./about/foo/index.html
 Press h + Enter to show shortcuts
 ```
+
+<a id="javascript-typescript-and-jsx" />
 
 ## JavaScript、TypeScript 和 JSX
 
@@ -184,6 +194,8 @@ body {
 }
 ```
 
+<a id="referencing-local-assets-in-css" />
+
 ### CSS 中引用本地资源
 
 ```css styles.css icon="file-code"
@@ -200,6 +212,8 @@ body {
 }
 ```
 
+<a id="importing-css-in-javascript" />
+
 ### 在 JavaScript 中导入 CSS
 
 要将 CSS 文件与 JavaScript 文件关联，请在 JavaScript 文件中导入它。
@@ -210,6 +224,8 @@ import "./more-styles.css";
 ```
 
 这会在输出目录中生成 `./app.css` 和 `./app.js`。Bun 会将从 JavaScript 导入的所有 CSS 文件打包到每个入口点对应的单个 CSS 文件中。如果你从多个 JavaScript 文件导入同一个 CSS 文件，Bun 只会在输出的 CSS 文件中包含它一次。
+
+<a id="plugins" />
 
 ## 插件
 
@@ -260,9 +276,13 @@ plugins = ["bun-plugin-tailwind"]
 
 <Info>只需要其中一种方式，无需全部使用。</Info>
 
+<a id="inline-environment-variables" />
+
 ## 内联环境变量
 
 Bun 可以在构建时将 JavaScript 和 TypeScript 中的 `process.env.*` 引用替换为其实际值。你可以使用此功能将 API URL 或功能标志等配置注入前端代码。
+
+<a id="dev-server-runtime" />
 
 ### 开发服务器（运行时）
 
@@ -276,13 +296,12 @@ env = "PUBLIC_*"  # 仅内联以 PUBLIC_ 开头的环境变量（推荐）
 ```
 
 <Note>
-  仅对字面形式的 `process.env.FOO` 引用进行内联，不支持 `import.meta.env` 或 `const env =
-  process.env; env.FOO` 这样的间接访问。
+  内联仅适用于直接写出的 `process.env.FOO` 引用，不适用于 `const env = process.env; env.FOO` 等间接访问。开发服务器也会内联 `import.meta.env.FOO`，但 `bun build` 不会。
 
-如果环境变量未设置，浏览器中可能会出现 `ReferenceError: process
-  is not defined` 这样的运行时错误。
+如果未设置环境变量，浏览器中可能出现 `ReferenceError: process is not defined` 等错误。此时开发服务器中的 `import.meta.env.FOO` 为 `undefined`。
 
-若环境变量未设置，浏览器可能会出现运行时错误，如 `ReferenceError: process is not defined`。
+`define` 对 `import.meta.env` 的设置会覆盖 `env`。对 `process.env.FOO` 使用 `define`，也会阻止 `import.meta.env.FOO` 取得该变量。对整个 `process.env` 使用该选项，会阻止 `import.meta.env` 取得所有变量。
+
 </Note>
 
 然后运行开发服务器：
@@ -290,6 +309,8 @@ env = "PUBLIC_*"  # 仅内联以 PUBLIC_ 开头的环境变量（推荐）
 ```bash terminal icon="terminal"
 PUBLIC_API_URL=https://api.example.com bun ./index.html
 ```
+
+<a id="build-for-production" />
 
 ### 生产构建
 
@@ -304,6 +325,7 @@ PUBLIC_API_URL=https://api.example.com bun ./index.html
     # 仅内联带指定前缀的环境变量（推荐）
     bun build ./index.html --outdir=dist --env=PUBLIC_*
     ```
+
   </Tab>
   <Tab title="API">
     ```ts title="build.ts" icon="/icons/typescript.svg"
@@ -321,8 +343,11 @@ PUBLIC_API_URL=https://api.example.com bun ./index.html
       env: "PUBLIC_*", // [!code highlight]
     });
     ```
+
   </Tab>
 </Tabs>
+
+<a id="example" />
 
 ### 示例
 
@@ -346,6 +371,8 @@ const apiUrl = "https://api.example.com";
 console.log(`API URL: ${apiUrl}`);
 ```
 
+<a id="echo-console-logs-from-browser-to-terminal" />
+
 ## 将浏览器控制台日志回显至终端
 
 Bun 的开发服务器可以将浏览器中的控制台日志流式传输到终端。要启用此功能，请传入 `--console` CLI 标志。
@@ -365,9 +392,54 @@ Bun 会将每次 `console.log` 或 `console.error` 调用广播到启动服务�
 
 在内部，Bun 会复用热模块替换（HMR）现有的 WebSocket 连接来发送日志。
 
+<a id="reach-the-dev-server-by-another-name" />
+
+## 通过其他名称访问开发服务器
+
+启用 HMR 时（默认），开发服务器只响应 `Host` 标头为 `localhost`、`*.localhost` 名称、IP 地址或传入的 `--host` 的请求。任何其他 `Host` 都会收到 `403 Forbidden` 响应，以防 DNS 重绑定让打包后的源码暴露给第三方。
+
+要通过 mDNS 名称（`mybox.local`）、隧道（如 ngrok、cloudflared）或 `/etc/hosts` 中的名称访问开发服务器，请在 `bunfig.toml` 中列出这个名称：
+
+```toml title="bunfig.toml" icon="settings"
+[serve.static]
+# Hostnames without a port. A leading "." also allows every subdomain.
+allowedHosts = ["mybox.local", ".ngrok-free.app"]
+```
+
+同一台机器上的隧道连接到 `localhost`，无需额外设置。如需从其他设备直接访问服务器，可以监听所有接口。该网络上能访问服务器的人也可读取你的源码。
+
+```bash
+bun ./index.html --host 0.0.0.0
+```
+
+`allowedHosts = true` 会移除 DNS 重绑定防护。请保留校验并显式列出需要的主机。隧道或代理必须原样传递 `Host` 标头。
+
+在 `Bun.serve()` 调用中，对应的选项为 `development.allowedHosts`：
+
+```ts title="server.ts" icon="/icons/typescript.svg"
+import homepage from "./index.html";
+
+Bun.serve({
+  development: {
+    hmr: true,
+    allowedHosts: ["mybox.local", ".ngrok-free.app"],
+  },
+
+  routes: {
+    "/": homepage,
+  },
+});
+```
+
+完整规则见[允许的主机](/bundler/fullstack#allowed-hosts)。
+
+<a id="edit-files-in-the-browser" />
+
 ## 在浏览器中编辑文件
 
 Bun 的前端开发服务器支持 Chrome DevTools 中的自动工作区文件夹，因此你可以从浏览器保存对文件的编辑。
+
+<a id="keyboard-shortcuts" />
 
 ## 键盘快捷键
 
@@ -376,6 +448,8 @@ Bun 的前端开发服务器支持 Chrome DevTools 中的自动工作区文件�
 - `o + Enter` - 在浏览器中打开
 - `c + Enter` - 清除控制台
 - `q + Enter` 或 `Ctrl+C` - 退出服务器。
+
+<a id="build-for-production-2" />
 
 ## 生产构建
 
@@ -402,11 +476,15 @@ Bun 的前端开发服务器支持 Chrome DevTools 中的自动工作区文件�
   插件仅支持通过 `Bun.build` 的 API 使用，或通过带有前端开发服务器的 `bunfig.toml` 使用，不支持通过 `bun build` 的 CLI 使用。
 </Warning>
 
+<a id="watch-mode" />
+
 ### 监听模式
 
 运行 `bun build --watch` 以监听更改并自动重新构建。这非常适合库开发。
 
 <Info>你从未见过如此快速的监听模式。</Info>
+
+<a id="plugin-api" />
 
 ## 插件 API
 
@@ -447,6 +525,8 @@ await Bun.build({
 });
 ```
 
+<a id="what-gets-processed" />
+
 ## 处理了哪些内容？
 
 Bun 自动处理所有常见的 Web 资源：
@@ -468,13 +548,15 @@ Bun 会根据 HTML 文件解析所有路径，因此你可以按照任意方式�
 {/* 待办：寻找正确的链接，因为此链接 404 并且没有类似文件 */}
 {/* 如果你想提交 PR，大部分代码在 [这里](https://github.com/oven-sh/bun/blob/main/src/runtime/api/bun/html-rewriter.ts)。你甚至可以将该文件复制到项目中作为起点。 */}
 
-{/* 待办：寻找正确的链接，因为此链接 404 并且没有类似文件 */}
-{/* 如果你想提交 PR，大部分代码在 [这里](https://github.com/oven-sh/bun/blob/main/src/bun.js/api/bun/html-rewriter.ts)。你甚至可以将该文件复制到项目中作为起点。 */}
 </Warning>
+
+<a id="how-this-works" />
 
 ## 工作原理
 
 开发服务器是一个小型封装层，用于支持 Bun 在 JavaScript 中的 [HTML 导入](/bundler/fullstack)。
+
+<a id="standalone-html" />
 
 ## 单文件独立 HTML
 
@@ -485,6 +567,8 @@ bun build --compile --target=browser ./index.html --outdir=dist
 ```
 
 了解更多内容请参见[单文件独立 HTML 文档](/bundler/standalone-html)。
+
+<a id="adding-a-backend-to-your-frontend" />
 
 ## 给前端添加后端
 

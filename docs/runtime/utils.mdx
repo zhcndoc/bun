@@ -126,7 +126,7 @@ const id = randomUUIDv7();
 
 UUID v7 是一种 128 位值，其中编码了当前时间戳、一个随机值和一个计数器。时间戳使用最高有效的 48 位进行编码，随机值和计数器则使用剩余位进行编码。
 
-`timestamp` 参数默认为当前时间（以毫秒为单位）。当时钟前进时，Bun 会将计数器重新设定为一个新的伪随机整数。Bun 在重新设定计数器时会将其 12 位中的最高位清零，因此在回绕之前至少还剩 2048 个值。如果时钟尚未前进到超过上次发出的时间戳，Bun 会重用上次发出的时间戳并递增计数器。如果计数器回绕，Bun 会将发出的时间戳向前推进，而不是让计数器回绕，因此返回的 UUID 会保持严格递增（RFC 9562 §6.2）。计数器是原子操作且线程安全的，因此同一进程中多个 Worker 在同一时间戳下调用 `Bun.randomUUIDv7()` 时，不会产生冲突的计数器值。
+`timestamp` 参数默认为当前时间，单位为毫秒。即使多个 Worker 在同一毫秒内调用 `Bun.randomUUIDv7()`，进程返回的 UUID 也始终递增。进入新的一毫秒时，Bun 会将 12 位计数器设为至少还能递增 2,048 次的随机值。同一毫秒中的调用递增计数器。用尽计数器时，Bun 会推进时间戳，以免计数器回绕（RFC 9562 `6.2）。
 
 传入显式的 `timestamp` 时，Bun 会原样编码该值，并为其跟踪单独的计数器，因此显式时间戳调用不会观察或更改默认路径使用的单调状态。使用相同的显式时间戳重复调用时，会递增该独立计数器；计数器回绕时，也会向前推进发出的时间戳，因此生成的 UUID 始终可排序。使用不同的显式时间戳调用时，会重新设定该计数器。
 
@@ -350,10 +350,10 @@ npm/string-width    500 chars ascii             249,710 ns/iter (239,970 ns … 
 1 纳秒（ns）是十亿分之一秒。单位换算如下：
 
 | 单位 | 1 毫秒等于 |
-| ---- | --------- |
-| ns   | 1,000,000 |
-| µs   | 1,000     |
-| ms   | 1         |
+| ---- | ------------- |
+| ns   | 1,000,000     |
+| µs   | 1,000         |
+| ms   | 1             |
 
 ```bash terminal icon="terminal"
 ❯ bun string-width.mjs
@@ -399,15 +399,15 @@ npm/string-width 25,000 chars ascii             139.57 ms/iter (137.17 ms … 14
 npm/string-width      7 chars ascii+emoji          3.7 µs/iter     (3.62 µs … 3.94 µs)   3.73 µs   3.94 µs   3.94 µs
 npm/string-width     70 chars ascii+emoji        23.93 µs/iter   (22.44 µs … 331.2 µs)  23.15 µs  25.98 µs   30.2 µs
 npm/string-width    700 chars ascii+emoji       251.65 µs/iter (237.78 µs … 444.69 µs) 252.92 µs 325.89 µs 354.08 µs
-npm/string-width    7,000 chars ascii+emoji         4.95 ms/iter     (4.82 ms … 5.19 ms)      5 ms   5.04 ms   5.19 ms
+npm/string-width  7,000 chars ascii+emoji         4.95 ms/iter     (4.82 ms … 5.19 ms)      5 ms   5.04 ms   5.19 ms
 npm/string-width 35,000 chars ascii+emoji        96.93 ms/iter  (94.39 ms … 102.58 ms)  97.68 ms 102.58 ms 102.58 ms
 npm/string-width      8 chars ansi+emoji          3.92 µs/iter     (3.45 µs … 4.57 µs)   4.09 µs   4.57 µs   4.57 µs
 npm/string-width     80 chars ansi+emoji         24.46 µs/iter     (22.87 µs … 4.2 ms)  23.54 µs  25.89 µs  27.41 µs
 npm/string-width    800 chars ansi+emoji        259.62 µs/iter (246.76 µs … 480.12 µs) 258.65 µs 349.84 µs 372.55 µs
 npm/string-width  8,000 chars ansi+emoji          5.46 ms/iter     (5.41 ms … 5.57 ms)   5.48 ms   5.55 ms   5.57 ms
-npm/string-width 40,000 chars ansi+emoji        108.91 ms/iter (107.55 ms … 109.5 ms) 109.25 ms  109.5 ms  109.5 ms
+npm/string-width 40,000 chars ansi+emoji        108.91 ms/iter  (107.55 ms … 109.5 ms) 109.25 ms  109.5 ms  109.5 ms
 npm/string-width     19 chars ansi+emoji+ascii    6.53 µs/iter     (6.35 µs … 6.75 µs)   6.54 µs   6.75 µs   6.75 µs
-npm/string-width    190 chars ansi+emoji+ascii   55.52 µs/iter (52.59 µs … 352.73 µs)  54.19 µs  80.77 µs 167.21 µs
+npm/string-width    190 chars ansi+emoji+ascii   55.52 µs/iter  (52.59 µs … 352.73 µs)  54.19 µs  80.77 µs 167.21 µs
 npm/string-width  1,900 chars ansi+emoji+ascii  701.71 µs/iter (653.94 µs … 893.78 µs)  715.3 µs 855.37 µs  872.9 µs
 npm/string-width 19,000 chars ansi+emoji+ascii   27.19 ms/iter   (26.89 ms … 27.41 ms)  27.28 ms  27.41 ms  27.41 ms
 npm/string-width 95,000 chars ansi+emoji+ascii     3.68 s/iter        (3.66 s … 3.7 s)    3.69 s     3.7 s     3.7 s
@@ -485,67 +485,49 @@ compressed; // => Uint8Array(30)
 ```ts expandable
 export type ZlibCompressionOptions = {
   /**
-   * 压缩级别，范围 -1 到 9。
-   * - `-1` 默认压缩级别（当前为 6）
-   * - `0` 无压缩
-   * - `1` 最低压缩，最快速度
-   * - `9` 最佳压缩，最慢速度
+   * The compression level to use. Must be between `-1` and `9`.
+   * - A value of `-1` uses the default compression level (Currently `6`)
+   * - A value of `0` gives no compression
+   * - A value of `1` gives least compression, fastest speed
+   * - A value of `9` gives best compression, slowest speed
    */
   level?: -1 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
   /**
-   * 内部压缩状态分配内存量。
+   * How much memory should be allocated for the internal compression state.
    *
-   * 值为 `1` 表示最小内存但较慢且压缩率低。
+   * A value of `1` uses minimum memory but is slow and reduces compression ratio.
    *
-   * 值为 `9` 表示最大内存以优化速度，默认 8。
+   * A value of `9` uses maximum memory for optimal speed. The default is `8`. Any other value throws.
    */
   memLevel?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
   /**
-   * 窗口大小的 base 2 对数（历史数据缓冲区大小）。
+   * The base 2 logarithm of the window size (the size of the history buffer).
    *
-   * 较大值提高压缩但增加内存消耗。
+   * Larger values of this parameter result in better compression at the expense of memory usage.
    *
-   * 支持范围：
-   * - 9..15: 输出包含 zlib 头尾（Deflate）
-   * - -9..-15: 输出无 zlib 头尾（Raw Deflate）
-   * - 25..31 (16+9..15): 输出有 gzip 头尾（gzip）
+   * The following value ranges are supported:
+   * - `9..15`: The output will have a zlib header and footer (Deflate)
+   * - `-9..-15`: The output will **not** have a zlib header or footer (Raw Deflate)
+   * - `25..31` (16+`9..15`): The output will have a gzip header and footer (gzip)
    *
-   * gzip 头部无文件名、无额外数据、无注释、无修改时间（置零）、无头部 CRC。
+   * The gzip header will have no file name, no extra data, no comment, no modification time (set to zero) and no header CRC.
    */
   windowBits?:
-    | -9
-    | -10
-    | -11
-    | -12
-    | -13
-    | -14
-    | -15
-    | 9
-    | 10
-    | 11
-    | 12
-    | 13
-    | 14
-    | 15
-    | 25
-    | 26
-    | 27
-    | 28
-    | 29
-    | 30
-    | 31;
+    -9 | -10 | -11 | -12 | -13 | -14 | -15 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 25 | 26 | 27 | 28 | 29 | 30 | 31;
   /**
-   * 调整压缩算法策略。
+   * Tunes the compression algorithm. One of these `constants` of `node:zlib`; any other value throws.
    *
-   * - `Z_DEFAULT_STRATEGY`: 普通数据（默认）
-   * - `Z_FILTERED`: 过滤器或预测器产生的数据
-   * - `Z_HUFFMAN_ONLY`: 仅 Huffman 编码（无字符串匹配）
-   * - `Z_RLE`: 限制匹配距离为 1（游程编码）
-   * - `Z_FIXED`: 禁止使用动态 Huffman 编码
+   * - `Z_DEFAULT_STRATEGY` (`0`): For normal data **(Default)**
+   * - `Z_FILTERED` (`1`): For data produced by a filter or predictor
+   * - `Z_HUFFMAN_ONLY` (`2`): Force Huffman encoding only (no string match)
+   * - `Z_RLE` (`3`): Limit match distances to one (run-length encoding)
+   * - `Z_FIXED` (`4`): Prevents the use of dynamic Huffman codes
    *
-   * `Z_RLE` 性能接近 `Z_HUFFMAN_ONLY`，但对 PNG 等数据压缩更优。
+   * `Z_RLE` is designed to be almost as fast as `Z_HUFFMAN_ONLY`, but give better compression for PNG image data.
    *
-   * `Z_FILTERED` 强制更多 Huffman 编码，通常用于包含小且随机分布值的数据。
+   * `Z_FILTERED` forces more Huffman coding and less string matching, it is
+   * somewhat intermediate between `Z_DEFAULT_STRATEGY` and `Z_HUFFMAN_ONLY`.
+   * Filtered data consists mostly of small values with a somewhat random distribution.
    */
   strategy?: number;
 };
@@ -872,6 +854,8 @@ npm/strip-ansi 212,992 chars long-ansi      1.36 ms/iter   1.38 ms
 
 ---
 
+<a id="bun-wrapansi" />
+
 ## `serialize` 和 `deserialize` 来自 `bun:jsc`
 
 <Note>可直接替代 `wrap-ansi` npm 包</Note>
@@ -890,6 +874,8 @@ Bun.wrapAnsi("The quick brown fox jumps over the lazy dog", 20);
 Bun.wrapAnsi("\u001b[31mThe quick brown fox jumps over the lazy dog\u001b[0m", 20);
 // => "\u001b[31mThe quick brown fox\u001b[39m\n\u001b[31mjumps over the lazy\u001b[39m\n\u001b[31mdog\u001b[0m"
 ```
+
+<a id="options" />
 
 ### 选项
 
@@ -977,6 +963,8 @@ console.log(obj); // => { foo: "bar" }
 在内部，[`structuredClone`](https://developer.mozilla.org/en-US/docs/Web/API/structuredClone) 和 [`postMessage`](https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage) 使用相同的方式进行序列化和反序列化。`serialize` 和 `deserialize` 将底层的 [HTML 结构化克隆算法](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm)作为 SharedArrayBuffer 暴露给 JavaScript。
 
 ---
+
+<a id="estimateshallowmemoryusageof-in-bunjsc" />
 
 ## `estimateShallowMemoryUsageOf` 来自 `bun:jsc`
 

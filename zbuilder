@@ -10,7 +10,10 @@ COPY . .
 
 WORKDIR /app/docs
 
-RUN mint export --output /tmp/bun-docs.zip && unzip -q /tmp/bun-docs.zip -d /app/dist
+RUN node /app/scripts/prepare-docs-export.mjs \
+    && mint export --output /tmp/bun-docs.zip \
+    && unzip -q /tmp/bun-docs.zip -d /app/dist \
+    && cp /tmp/bun-docs-redirects /app/dist/_redirects
 
 FROM ikxin/caddy:latest
 

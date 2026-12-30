@@ -1,0 +1,161 @@
+---
+title: 从 ESLint 迁移到 bun lint
+sidebarTitle: 从 ESLint 迁移
+mode: center
+---
+
+`bun lint` 读取 `eslint.config.js` 并输出与 ESLint 10 相同的报告。大多数项目只需更改命令。
+
+```json package.json icon="file-json"
+{
+  "scripts": {
+    "lint": "eslint --max-warnings 0", // [!code --]
+    "lint": "bun lint --max-warnings 0" // [!code ++]
+  }
+}
+```
+
+标志和参数保持一致，例如将 `eslint --fix src` 改为 `bun lint --fix src`。也请更新 CI、lint-staged 配置和 Git 钩子。
+
+先编辑脚本。如果 `package.json` 中有 `lint` 脚本，`bun lint` 会执行它，因此原命令若未改，仍会调用 ESLint。
+
+---
+
+运行脚本，规则、消息和退出码与 `eslint` 相同。
+
+```sh terminal icon="terminal"
+bun run lint
+```
+
+```txt
+$ bun lint --max-warnings 0
+
+/app/src/index.ts
+  1:1   warning  Open an issue instead of leaving a TODO              local/no-todo
+  3:7   error    'fallback' is never reassigned. Use 'const' instead  prefer-const
+  4:27  error    Invalid typeof comparison value                      valid-typeof
+
+✖ 3 problems (2 errors, 1 warning)
+  1 error and 0 warnings potentially fixable with the `--fix` option.
+
+Linted 3 files [108.90ms]
+error: script "lint" exited with code 1
+```
+
+---
+
+可运行 `--doctor` 查看 Bun 如何处理现有配置。它不会检查代码或写入文件。
+
+```sh terminal icon="terminal"
+bun lint --doctor
+```
+
+```txt
+Using eslint.config.js (ESLint flat config)
+
+    3 files to lint
+
+   25 rules run natively
+    1 rule runs in JavaScript
+        lint/plugin.js    1
+
+Still needed:   eslint (typescript-eslint needs it)
+                typescript-eslint (eslint.config.js loads it)
+```
+
+- **原生实现**。这类规则内置于 Bun，覆盖 ESLint 核心规则、typescript-eslint、`react`、`react-hooks`、`import`、`n` 的 15 项规则，以及 `prettier/prettier`。
+- **JavaScript 实现**。Bun 加载插件，并以 ESLint 的方式运行。执行时间较长，参见 [ESLint 插件](/lint/plugins)。
+
+最后几行会显示哪些包仍需要保留。Bun 运行 `eslint.config.js`，因此该文件导入的包都需要保留。本例中为 `typescript-eslint`，且它依赖 `eslint`。可移除的包在 `You can remove` 下列出。
+
+---
+
+可移除 lint-staged。`--staged` 只检查已暂存文件。与 `--fix` 搭配时会重新暂存修复后的文件。
+
+```sh .husky/pre-commit icon="terminal"
+npx lint-staged # [!code --]
+bun lint --staged --fix # [!code ++]
+```
+
+---
+
+类型感知规则无需改动。配置要求提供类型时，这些规则会运行。
+
+```js eslint.config.js icon="/icons/javascript.svg"
+import tseslint from "typescript-eslint";
+
+export default tseslint.config(...tseslint.configs.recommendedTypeChecked, {
+  languageOptions: { parserOptions: { projectService: true } },
+});
+```
+
+类型来自 Bun 内置的类型检查器（[`bun check`](/runtime/check)），其行为与 TypeScript 7.1 类似，无需引入 `typescript` 包。
+
+---
+
+若仍在使用 ESLint 8，且没有 `.eslintignore`，则支持 `.eslintrc.*`、`package.json` 中的 `eslintConfig` 和 `eslint.config.js`，也支持 ESLint 8 的标志。
+
+```sh terminal icon="terminal"
+eslint --ext .js,.ts,.tsx src # [!code --]
+bun lint --ext .js,.ts,.tsx src # [!code ++]
+```
+
+---
+
+如果配置要求 Bun 不支持的功能，Bun 仍会检查其余部分，说明跳过了什么，并以 `2` 退出。
+
+```txt
+error: 1 rule did not run because rules that run in JavaScript cannot use type information: local/typed
+  Everything else was linted. Use --allow-unsupported to make this a warning.
+```
+
+包含两种情况。JavaScript 规则需要类型，或未安装 `eslint` 但要检查[其他语言](/lint/plugins#other-languages)的文件。可传入 `--allow-unsupported` 将错误降为警告。
+
+---
+
+如果项目也有 oxlint 配置，Bun 会采用它并提示。
+
+```txt
+note: Using .oxlintrc.json. eslint.config.js is ignored. Use --config to pick it.
+```
+
+使用 `--config` 可指定 ESLint 配置。
+
+```json package.json icon="file-json"
+{
+  "scripts": {
+    "lint": "oxlint && eslint", // [!code --]
+    "lint": "bun lint && bun lint --config eslint.config.js" // [!code ++]
+  }
+}
+```
+
+---
+
+<a id="differences-from-eslint" />
+
+## 与 ESLint 的差异
+
+除以下有意保留的差异外，若 `bun lint` 对规则的判断与 ESLint 10 不一致，请[提交问题](https://github.com/oven-sh/bun/issues)。
+
+- **内置规则的版本固定**，包括 ESLint 10.12、typescript-eslint 8.71、eslint-plugin-react 7.37、react-hooks 7.1、import 2.32、n 18.4。可用 [`--no-native-plugin-rules`](/lint/plugins#run-the-installed-package-instead) 改用已安装的插件。
+- **不运行已弃用的格式规则**，包括 `semi`、`quotes`、`indent`。可用 [`bun fmt`](/format) 或 `@stylistic/eslint-plugin`。
+- **只支持内置格式化器。** `-f` 接受 `stylish`、`json`、`unix`、`junit` 和 `sarif` 等内置输出格式。
+- **不支持 `--inspect-config` 或 `--mcp`。**
+- **`--cache` 不起作用。** 每次运行都会检查所有文件。
+- **没有配置文件也能运行。** Bun 使用[默认设置](/lint#default-rules)。
+- **语法错误的措辞可能不同。** Bun 的解析器代替 `espree`、`@typescript-eslint/parser` 和 `@babel/eslint-parser`。
+- **缺少类型信息的类型感知规则会被跳过**，同时发出警告。typescript-eslint 会抛出异常。
+- **未被任何 `tsconfig.json` 包含的文件仍会检查**，使用离它最近的 `tsconfig.json`。ESLint 会停止。
+- **`--fix` 不会写入无法解析的文件。** Bun 放弃相应修复并给出警告。
+- **配置文件中的 `console.log` 输出会被隐藏**，除非该配置加载失败。
+- **在 stderr 上多输出一行**，包含文件数量和耗时。
+- **在 GitHub Actions 中，标准输出的 `stylish` 报告后会附上 `::error` 和 `::warning` 行**，让问题出现在拉取请求差异上。若 `actions/setup-node` 等已有的问题匹配器也会创建注解，则每条注解会出现两次。`-f json` 和其他机器可读格式没有这些行。
+
+---
+
+另外参见
+
+- [`bun lint`](/lint)
+- [ESLint 插件](/lint/plugins)
+- [从 Prettier 迁移到 bun fmt](/guides/format/migrate-from-prettier)

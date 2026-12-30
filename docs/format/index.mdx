@@ -1,0 +1,349 @@
+---
+title: "格式化工具"
+description: "Bun 内置的快速格式化工具，支持 JavaScript、TypeScript、CSS、HTML、JSON、YAML、Markdown 等"
+---
+
+import Format from "/snippets/cli/format.mdx";
+
+Bun 内置快速代码格式化工具，开箱即用。
+
+- JavaScript, TypeScript, JSX, CSS, SCSS, Less, HTML, Vue, Svelte, Angular, JSON, YAML, TOML, Markdown, MDX, GraphQL, and Handlebars
+- 输出与 [Prettier](https://prettier.io) 一致
+- 可排序导入语句、Tailwind CSS 类名和 `package.json` 的字段
+- 兼容已有的 Prettier 或 oxfmt 配置
+
+<a id="run-the-formatter" />
+
+## 运行格式化工具
+
+```bash terminal icon="terminal"
+bun fmt
+```
+
+```txt
+src/index.ts
+src/server.ts
+Formatted 2 files, 2 unchanged [3.47ms]
+```
+
+`bun fmt` 改写当前目录中需要格式化的文件，并打印文件名。它会跳过 `node_modules`、`.gitignore` 或 `.git/info/exclude` 中列出的文件、已压缩文件（`*.min.js`、`*.min.css`）及 `package-lock.json` 等锁文件。
+
+要格式化指定文件，请传入路径或 Glob。
+
+```bash terminal icon="terminal"
+bun fmt src "test/**/*.ts"
+```
+
+同样会格式化嵌入的代码，包括 HTML、Vue 和 Svelte 中的 `<script>` 和 `<style>`，Markdown 中的代码块，以及 JavaScript 中的 `` css`...` ``、`` html`...` `` 和 `` graphql`...` `` 模板。
+
+Svelte 组件中的 `<script>` 或 `<style>` 有语法错误时，Bun 会发出警告，并保持该代码块原样，继续格式化其余内容。
+
+<a id="check-without-writing" />
+
+## 只检查格式
+
+`--check` 只列出需要格式化的文件。
+
+```bash terminal icon="terminal"
+bun fmt --check
+```
+
+```txt
+src/index.ts
+src/server.ts
+2 files need formatting. Run bun fmt to fix them.
+```
+
+有文件需要格式化时退出码为 `1`，全部符合时为 `0`，发生语法错误等故障时为 `2`。适合在 CI 中运行。
+
+```yaml .github/workflows/format.yml icon="file-code"
+steps:
+  - uses: actions/checkout@v4
+  - uses: oven-sh/setup-bun@v2
+  - run: bun fmt --check
+```
+
+<a id="options" />
+
+## 选项
+
+选项写在 `bunfig.toml` 中。运行 `bun fmt --init` 可创建这一配置节。
+
+```toml bunfig.toml icon="settings"
+[fmt]
+printWidth = 100
+semi = false
+singleQuote = true
+```
+
+| 选项 | 默认值 | 作用 |
+| --------------- | ------- | ----------------------------- |
+| `printWidth` | `80` | 在指定列换行 |
+| `tabWidth` | `2` | 每级缩进的空格数 |
+| `useTabs` | `false` | 用制表符缩进 |
+| `semi` | `true` | 输出分号 |
+| `singleQuote` | `false` | 使用单引号 |
+| `trailingComma` | `"all"` | `"all"`、`"es5"` 或 `"none"` |
+
+支持 [Prettier 的全部选项](https://prettier.io/docs/options)，名称相同。各选项也可通过 `--print-width 100` 或 `--no-semi` 等标志传入。
+
+<a id="different-options-for-some-files" />
+
+### 针对部分文件指定选项
+
+```toml bunfig.toml icon="settings"
+[[fmt.overrides]]
+files = ["*.test.ts", "scripts/**"]
+options = { printWidth = 120 }
+```
+
+### `.editorconfig`
+
+`bun fmt` 从 `.editorconfig` 读取 `indent_style`、`indent_size`、`tab_width`、`max_line_length` 和 `end_of_line`。`bunfig.toml` 中的设置优先。
+
+<a id="ignore-files" />
+
+## 忽略文件
+
+无论从仓库内何处运行 `bun fmt`，仓库中所有的 `.gitignore` 都会生效。在仓库外，只读取当前目录及以下的忽略文件。使用 Prettier 配置时，依其规则只读取当前目录中的 `.gitignore`。
+
+若要跳过 `.gitignore` 未涵盖的文件，可在 `bunfig.toml` 中列出它们，也可使用 `.prettierignore` 文件。
+
+```toml bunfig.toml icon="settings"
+[fmt]
+ignorePatterns = ["vendor/", "**/*.gen.ts"]
+```
+
+<a id="ignore-code" />
+
+## 忽略代码
+
+`bun fmt` 沿用 Prettier 的忽略注释，原有注释会继续生效。注释作用于下一条语句、下一个元素或下一条规则。
+
+```ts
+// prettier-ignore
+const matrix = [
+  1, 0, 0,
+  0, 1, 0,
+  0, 0, 1,
+];
+```
+
+JSX 使用 `{/* prettier-ignore */}`，CSS 使用 `/* prettier-ignore */`，HTML 和 Markdown 使用 `<!-- prettier-ignore -->`，YAML 和 GraphQL 使用 `# prettier-ignore`。
+
+<a id="sort-imports" />
+
+## 排序导入
+
+```toml bunfig.toml icon="settings"
+[fmt]
+sortImports = true
+```
+
+```ts title="Before"
+import { z } from "zod";
+import { b, a } from "./util";
+import { db } from "@/db";
+import { readFile } from "node:fs/promises";
+import { c } from "./util";
+```
+
+```ts title="After"
+import { readFile } from "node:fs/promises";
+
+import { z } from "zod";
+
+import { db } from "@/db";
+
+import { a, b, c } from "./util";
+```
+
+- 按内置模块、包、`@/` 等别名、相对路径和样式对导入分组。
+- 组内按路径排列，`{ }` 中的名称也会排序。
+- 合并来自同一模块的导入。
+- `import "./setup"` 等为副作用导入的语句位置固定，其他导入也不会跨过它们。
+- 紧挨导入上方的注释随导入移动。首条导入上方作用于文件的注释留在顶部，例如 `// @ts-nocheck`、`/// <reference ... />`、`/* eslint-disable */`、`// @flow`、`/** @jsxImportSource ... */` 或许可注释。
+
+要自定义分组，请使用 TOML 表，见 [`format.sortImports`](/runtime/bunfig#format-sortimports)。
+
+```toml bunfig.toml icon="settings"
+[fmt.sortImports]
+groups = ["react", "builtin", "external", "internal", ["parent", "sibling", "index"]]
+customGroups = [{ groupName = "react", elementNamePattern = ["react", "react-dom/**"] }]
+```
+
+<a id="sort-tailwind-css-classes" />
+
+## 排序 Tailwind CSS 类名
+
+```toml bunfig.toml icon="settings"
+[fmt]
+sortTailwindcss = true
+```
+
+```tsx
+<a className="p-4 flex m-2" /> // [!code --]
+<a className="m-2 flex p-4" /> // [!code ++]
+```
+
+按 Tailwind 推荐顺序对 `class`、`className` 及 `clsx`、`cn`、`cva`、`twMerge` 和[其他几个函数](/runtime/bunfig#format-sorttailwindcss)调用中的类名排序。排序使用项目中的 `tailwindcss`（版本 3 或 4）。未安装时保留原样。
+
+如果 `.prettierrc` 中列有 `prettier-plugin-tailwindcss`，排序已开启，并采用该插件的选项及默认值。
+
+要指定自己的函数或样式表，请使用 TOML 表。
+
+```toml bunfig.toml icon="settings"
+[fmt.sortTailwindcss]
+stylesheet = "./src/app.css"
+functions = ["clsx", "tw"]
+```
+
+<a id="sort-package-json" />
+
+## 排序 `package.json`
+
+```toml bunfig.toml icon="settings"
+[fmt]
+sortPackageJson = true
+```
+
+按惯例排列各键，包括 `name`、`version`、`description` 等。
+
+如果 `.prettierrc` 中列有 `prettier-plugin-packagejson`，排序已开启，并采用该插件的排序规则。
+
+```json title="Before"
+{
+  "dependencies": { "zod": "^4.0.0" },
+  "scripts": { "dev": "bun --hot src/index.ts" },
+  "version": "1.0.0",
+  "name": "app"
+}
+```
+
+```json title="After"
+{
+  "name": "app",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "bun --hot src/index.ts"
+  },
+  "dependencies": {
+    "zod": "^4.0.0"
+  }
+}
+```
+
+<a id="format-jsdoc-comments" />
+
+## 格式化 JSDoc 注释
+
+```toml bunfig.toml icon="settings"
+[fmt]
+jsdoc = true
+```
+
+```js title="Before"
+/**
+ * adds two numbers
+ * @returns {number} the sum
+ * @param {number} b second number
+ * @param {number} a   first number
+ */
+```
+
+```js title="After"
+/**
+ * Adds two numbers
+ *
+ * @param {number} a First number
+ * @param {number} b Second number
+ * @returns {number} The sum
+ */
+```
+
+## Svelte
+
+默认格式化 `.svelte` 文件，行为与 `prettier-plugin-svelte` 一致。可通过 TOML 表调整格式化规则。以下为默认设置。
+
+```toml bunfig.toml icon="settings"
+[fmt.svelte]
+sortOrder = "options-scripts-markup-styles"
+allowShorthand = true
+indentScriptAndStyle = true
+```
+
+若要保留 `.svelte` 文件原样，请关闭此选项。
+
+```toml bunfig.toml icon="settings"
+[fmt]
+svelte = false
+```
+
+参见 [`format.svelte`](/runtime/bunfig#format-svelte)。
+
+<a id="standard-input" />
+
+## 标准输入
+
+将文本通过管道传给 `bun fmt`，它会打印结果且不写文件。路径用于选择语言和配置，无需真实文件。
+
+```bash terminal icon="terminal"
+bun fmt --stdin-filepath src/index.ts < src/index.ts
+```
+
+没有可用路径时可指定解析器。配置仍适用，但 `overrides`、`.editorconfig` 和忽略文件等按文件名匹配的规则除外。
+
+```bash terminal icon="terminal"
+bun run generate-types | bun fmt --parser typescript > types.ts
+```
+
+<a id="git-hooks" />
+
+## Git 钩子
+
+`--staged` 仅格式化待提交文件并重新暂存，可省去 `lint-staged`。
+
+```sh .git/hooks/pre-commit icon="terminal"
+#!/bin/sh
+bun fmt --staged
+```
+
+若文件同时含暂存和未暂存的修改，Bun 检查即将提交的暂存版本。它不会改写该文件，以免一并提交其他修改。如果暂存版本需要格式化，Bun 会打印文件名并以 `2` 退出。
+
+`bunfig.toml` 和 `.prettierrc` 等配置文件从磁盘读取。
+
+`--changed` 会格式化与默认分支不同的文件。可传入 ref 指定其他比较基准。
+
+```bash terminal icon="terminal"
+bun fmt --changed
+bun fmt --changed=origin/dev
+```
+
+<a id="migrate-from-prettier-or-oxfmt" />
+
+## 从 Prettier 或 oxfmt 迁移
+
+如果已有 `.prettierrc` 或 `.oxfmtrc.json`，`bun fmt` 可直接读取配置，并生成与原工具一致的输出。更换脚本中的命令即可。
+
+```json package.json icon="file-json"
+{
+  "scripts": {
+    "format": "prettier --write .", // [!code --]
+    "format": "bun fmt" // [!code ++]
+  }
+}
+```
+
+如果 `package.json` 中有 `fmt` 脚本，`bun fmt` 会执行那个脚本。在脚本中运行 `bun fmt` 时，则会使用格式化工具。若 `package.json` 中存在 `"fmt"` 但文件无法解析（例如合并冲突尚未解决），`bun fmt` 无法判断它是否是脚本，因此不改写文件并以退出码 2 结束。
+
+如果工具会在他人项目中调用 Bun，可传入 `--no-script`，确保 `bun fmt --no-script` 始终直接运行格式化工具。
+
+Astro 格式化不是内置功能。若 `.prettierrc` 中列出 Astro 插件，Bun 会把对应文件交给项目已安装的 Prettier。可运行下列命令查看哪些文件走此路径、哪些包可卸载。
+
+```bash terminal icon="terminal"
+bun fmt --doctor
+```
+
+参见[从 Prettier 迁移](/guides/format/migrate-from-prettier)与[从 oxfmt 迁移](/guides/format/migrate-from-oxfmt)。
+
+<Format />

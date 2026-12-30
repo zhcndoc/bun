@@ -4,153 +4,139 @@ sidebarTitle: Prisma ORM 与 Bun
 mode: center
 ---
 
-<Note>
-  Prisma 动态加载的子命令，例如 `prisma dev`，要求在 Bun 旁边安装 npm。本指南中使用的命令（`prisma init`、`prisma migrate` 和 `prisma generate`）已内置于 CLI 中。使用 `prisma-client` 生成器生成的代码可与 Bun 一起使用。
-</Note>
+[Prisma ORM](https://www.prisma.io/docs/orm) 8 从 schema 生成类型化查询 API。本指南会将其添加到 Bun 项目，在 PostgreSQL 数据库中建表并运行类型化查询。若要从模板开始并部署成果，参见[在 Bun 中使用 Prisma Postgres](/guides/ecosystem/prisma-postgres)。
 
 <Steps>
 	<Step title="创建新项目">
 		创建一个目录，并使用 `bun init` 对其进行初始化。
 
-    	```bash terminal icon="terminal"
-    	mkdir prisma-app
-    	cd prisma-app
-    	bun init
-    	```
+        ```bash terminal icon="terminal"
+        mkdir prisma-app
+        cd prisma-app
+        bun init
+        ```
     </Step>
 
-    <Step title="安装 Prisma 依赖">
-    	然后安装 Prisma CLI（`prisma`）、Prisma Client（`@prisma/client`）以及 LibSQL 适配器作为依赖。
+    <Step title="Initialize Prisma ORM">
+        通过 `bunx` 运行 `orm init`。它用 `bun add` 安装 `prisma` 和 `@prisma/orm-postgres`，生成 `src/prisma/contract.prisma` 中的初始 schema、`src/prisma/db.ts` 中的数据库客户端、`prisma.config.ts` 和 `.env` 文件。`--authoring psl` 选择 Prisma Schema Language，也就是早期 Prisma 版本的 `.prisma` 格式。
 
-    	```bash terminal icon="terminal"
-    	bun add -d prisma
-    	bun add @prisma/client @prisma/adapter-libsql
-    	```
+        ```bash terminal icon="terminal"
+        bunx prisma@latest orm init --yes --target postgres --authoring psl --write-env
+        ```
+
+        初始 schema 定义了 `User` 模型和 `Post` 模型。
+
+        ```prisma src/prisma/contract.prisma icon="/icons/ecosystem/prisma.svg"
+        // use prisma-8
+
+        model User {
+          id        Int      @id @default(autoincrement())
+          email     String   @unique
+          username  String?
+          name      String?
+          posts     Post[]
+          createdAt TimestamptzString @default(now())
+          updatedAt temporal.updatedAtString()
+        }
+
+        model Post {
+          id        Int      @id @default(autoincrement())
+          title     String
+          content   String?
+          author    User     @relation(fields: [authorId], references: [id])
+          authorId  Int
+          createdAt TimestamptzString @default(now())
+          updatedAt temporal.updatedAtString()
+        }
+        ```
+
+        Prisma ORM 将此文件编译为 `src/prisma/contract.json` 和 `src/prisma/contract.d.ts` 中的契约，再据此检查查询的类型。`orm init` 会首次生成契约。以后每次修改 schema 后，运行 `bunx prisma contract emit` 更新契约。
+
+        每条 `prisma` 命令最后都会提示代理技能已过期，这不会影响命令行为。可运行 `bunx prisma@latest init` 为你的编程代理安装技能，随后提示会消失。
     </Step>
 
-    <Step title="使用 SQLite 初始化 Prisma">
-    	使用 Prisma CLI 和 `bunx` 初始化 schema 和迁移目录。本指南使用本地 SQLite 数据库文件。`prisma init` 会将其连接字符串 `DATABASE_URL="file:./dev.db"` 写入 `.env`。
+    <Step title="Configure database connection">
+        在 `.env` 中将 `DATABASE_URL` 设置为空的 PostgreSQL 15 或更新版本数据库的连接字符串，下一步将在其中创建数据表。如果还没有数据库，`bunx create-db` 可在无需账户的情况下创建 [Prisma Postgres](https://www.prisma.io/postgres) 数据库，并输出连接字符串及认领链接。未认领的数据库及数据会在 24 小时后删除，如需保留请打开链接。`create-db` 输出的连接字符串以 `sslmode=require` 结尾，`pg` 驱动会在每次连接时打印安全警告。可将参数改为 Prisma Postgres 支持的 `sslmode=verify-full`。使用其他提供商时，请按其文档配置 SSL。
 
-    	```bash terminal icon="terminal"
-    	bunx --bun prisma init --datasource-provider sqlite
-    	```
+        ```ini .env icon="settings"
+        DATABASE_URL="postgres://USER:PASSWORD@db.prisma.io:5432/postgres?sslmode=verify-full"
+        ```
 
-    	这会创建一个基本的 schema。打开 `prisma/schema.prisma`，更新生成器代码块，以便使用基于 `bun` 运行时的无 Rust 客户端，并添加一个 `User` 模型。
-
-    	```prisma prisma/schema.prisma icon="/icons/ecosystem/prisma.svg"
-    	  generator client {
-    	    provider = "prisma-client"
-    	    output = "../generated/prisma" // [!code --]
-    	    output = "./generated" // [!code ++]
-    	    engineType = "client" // [!code ++]
-    	    runtime = "bun" // [!code ++]
-    	  }
-
-    	  datasource db {
-    	    provider = "sqlite"
-    	  }
-
-    	  model User { // [!code ++]
-    	    id    Int     @id @default(autoincrement()) // [!code ++]
-    	    email String  @unique // [!code ++]
-    	    name  String? // [!code ++]
-    	  } // [!code ++]
-    	```
+        `prisma.config.ts` 和 `src/prisma/db.ts` 都通过 `dotenv` 加载 `.env`，所以 CLI 和你的代码都会从中读取变量。
     </Step>
 
-    <Step title="创建并运行数据库迁移">
-    	生成并运行初始迁移。该命令会将 `.sql` 迁移文件写入 `prisma/migrations`，创建新的 SQLite 数据库，并对其运行迁移。Bun 使用 `--bun` 运行 CLI 时[不会自动加载 `.env`](/runtime/environment-variables)。`prisma init` 生成的 `prisma.config.ts` 会从环境中读取 `DATABASE_URL`，因此请显式传入 `--env-file=.env`。
+    <Step title="Create the tables">
+        `db init` 按契约建表并将契约记录在数据库中。
 
-    	```bash terminal icon="terminal"
-    	 bun run --bun --env-file=.env prisma migrate dev --name init
-    	 ```
-    	 ```txt
-    	Loaded Prisma config from prisma.config.ts.
+        ```bash terminal icon="terminal"
+        bunx prisma db init
+        ```
 
-    	Prisma schema loaded from prisma/schema.prisma.
-    	Datasource "db": SQLite database "dev.db" at "file:./dev.db"
+        ```txt
+        ✔ Applied 5 operation(s) across 1 contract space
 
-    	SQLite 数据库 dev.db 已创建，位置：file:./dev.db
-
-    	正在应用迁移 `20251014141233_init`
-
-    	以下迁移基于新的 schema 更改已创建并应用：
-
-    	prisma/migrations/
-    	  └─ 20251014141233_init/
-    	    └─ migration.sql
-
-    	Your database is now in sync with your schema.
-    	```
-    </Step>
-
-    <Step title="生成 Prisma Client">
-    	`prisma migrate dev` 不会生成 _Prisma client_，因此请使用 Prisma CLI 生成它。该客户端提供用于读取和写入数据库的完全类型化 API。
-
-    	```sh terminal icon="terminal"
-    	bun run --bun --env-file=.env prisma generate
-    	```
-    </Step>
-
-    <Step title="使用 LibSQL 初始化 Prisma Client">
-    	创建一个新的文件 `prisma/db.ts`，使用 LibSQL 适配器初始化 PrismaClient。
-
-    	```ts prisma/db.ts icon="/icons/typescript.svg"
-    	import { PrismaClient } from "./generated/client";
-    	import { PrismaLibSql } from "@prisma/adapter-libsql";
-
-    	const adapter = new PrismaLibSql({ url: process.env.DATABASE_URL || "" });
-    	export const prisma = new PrismaClient({ adapter });
-    	```
+        App space
+        ├─ Create table "Post"
+        ├─ Create table "User"
+        ├─ Add unique constraint on "User" (email)
+        ├─ Create index "Post_authorId_idx_e47547ed" on "Post"
+        ├─ Add foreign key "Post_authorId_fkey" on "Post"
+        └─ marker a51b4833fdaffe730572670ccc27dd89af7e0726ab3de7f428d21702d687cc15
+        ```
     </Step>
 
     <Step title="创建测试脚本">
-    	编写一个脚本来创建新用户，然后统计数据库中的用户数量。
+        将 `index.ts` 替换为创建一名新用户并统计用户数量的脚本。PostgreSQL 模型按命名空间限定，因此默认 `public` schema 的 `User` 模型为 `db.orm.public.User`。
 
-    	```ts index.ts icon="/icons/typescript.svg"
-    	import { prisma } from "./prisma/db";
+        ```ts index.ts icon="/icons/typescript.svg"
+        import { db } from "./src/prisma/db";
 
-    	// 创建一个新用户
-    	await prisma.user.create({
-    	  data: {
-    	    name: "John Dough",
-    	    email: `john-${Math.random()}@example.com`,
-    	  },
-    	});
+        // create a new user
+        await db.orm.public.User.create({
+          name: "John Dough",
+          email: `john-${Math.random()}@example.com`,
+        });
 
-    	// 统计用户数量
-    	const count = await prisma.user.count();
-    	console.log(`数据库中共有 ${count} 名用户。`);
-    	```
+        // count the users
+        const { count } = await db.orm.public.User.aggregate(a => ({ count: a.count() }));
+        console.log(`There are ${count} users in the database.`);
+
+        await db.close();
+        ```
+
+        最后的 `db.close()` 让脚本在完成后退出，否则连接池将使进程继续运行。
     </Step>
 
     <Step title="运行并测试应用">
-    	使用 `bun run` 运行脚本。每次运行都会创建一个新用户。
+        使用 `bun` 运行脚本。每次执行都会创建用户，用户数量随之增加。
 
-    	```bash terminal icon="terminal"
-    	bun run index.ts
-    	```
-    	```txt
-    	There are 1 users in the database.
-    	```
+        ```bash terminal icon="terminal"
+        bun index.ts
+        ```
 
-    	```bash terminal icon="terminal"
-    	bun run index.ts
-    	```
-    	```txt
-    	There are 2 users in the database.
-    	```
+        ```txt
+        There are 1 users in the database.
+        ```
 
-    	```bash terminal icon="terminal"
-    	bun run index.ts
-    	```
-    	```txt
-    	There are 3 users in the database.
-    	```
+        ```bash terminal icon="terminal"
+        bun index.ts
+        ```
+
+        ```txt
+        There are 2 users in the database.
+        ```
+
+        ```bash terminal icon="terminal"
+        bun index.ts
+        ```
+
+        ```txt
+        There are 3 users in the database.
+        ```
     </Step>
 
 </Steps>
 
 ---
 
-现在已在 Bun 中完成 Prisma 的设置。在构建应用的过程中，请参阅 [Prisma 文档](https://www.prisma.io/docs/orm/prisma-client)。
+到这里已在 Bun 中配置好 Prisma ORM。开发应用时，可以在 [Prisma ORM 文档](https://www.prisma.io/docs/orm)中查阅筛选、关系及迁移的用法。

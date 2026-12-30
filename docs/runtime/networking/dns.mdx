@@ -21,13 +21,15 @@ dns.prefetch("bun.com", 443);
 
 ---
 
+<a id="choosing-a-resolver-backend" />
+
 ## 选择解析器后端
 
 `Bun.dns.lookup()` 接受一个 `backend` 选项，用于选择解析器实现：
 
-- `"c-ares"`：异步解析器 [c-ares](https://c-ares.org/)。它会直接读取 `/etc/resolv.conf`，因此不会查询 `systemd-resolved` 等 NSS 模块。此后端是 Linux 上 `Bun.dns.lookup()` 的默认后端。
+- `"c-ares"`：Bun 自带的异步解析器，以参照的 [c-ares](https://c-ares.org/) 库命名。它直接读取 `/etc/resolv.conf`，因此不会查询 `systemd-resolved` 等 NSS 模块。如果某个名称服务器拒绝查询或查询失败，会继续请求下一个服务器。Bun 将 `.local` 和 `.localhost` 下的名称交给 `"system"`。如果 `/etc/resolv.conf` 没有 `nameserver` 行，且没有调用 `setServers()`，其他名称也会交给系统解析器。此后端是 Linux 上 `Bun.dns.lookup()` 的默认后端。
 - `"system"`：平台自带的解析器（macOS 上的非阻塞系统 API，以及其他平台上的线程池 `getaddrinfo`）。此后端是 macOS、Windows 和 Android 上的默认后端。
-- `"getaddrinfo"`（别名 `"libc"`）：在线程池中调用 POSIX `getaddrinfo(3)` 函数。
+- `"getaddrinfo"`（别名 `"libc"`）：在线程池中执行 POSIX 的 `getaddrinfo(3)` 函数。在 Windows 上与 `"system"` 相同。
 
 ```ts
 import { dns } from "bun";
@@ -35,7 +37,30 @@ import { dns } from "bun";
 const [{ address }] = await dns.lookup("example.com", { backend: "system" });
 ```
 
-`node:dns.lookup()` 始终使用 `"system"` 后端，以匹配 Node.js，因为 Node.js 的文档说明其 `dns.lookup()` 会调用 `getaddrinfo(3)`。`node:dns.resolve*()` 函数使用 c-ares，与 Node.js 中的行为一致。
+`node:dns.lookup()` 始终使用 `"system"` 后端，与 Node.js 的行为一致，其 `dns.lookup()` 文档说明会调用 `getaddrinfo(3)`。`node:dns.lookupService()` 调用 `getnameinfo(3)`，返回国际化域名的 ASCII 形式。`node:dns.resolve*()` 函数用 Bun 的解析器代替 Node.js 使用的 c-ares。
+
+<a id="resolving-records" />
+
+## 解析记录
+
+`Bun.dns.resolve()` 会向名称服务器查询一种记录类型：`A`（默认）、`AAAA`、`ANY`、`CAA`、`CNAME`、`MX`、`NAPTR`、`NS`、`PTR`、`SOA`、`SRV`、`TLSA` 或 `TXT`。除了 `A` 和 `AAAA`，每种类型也有自己的方法，例如 `resolveMx()`。
+
+```ts
+import { dns } from "bun";
+
+await dns.resolve("example.com"); // => [{ address: "192.0.2.1", ttl: 300 }]
+await dns.resolveMx("example.com"); // => [{ exchange: "mail.example.com", priority: 10 }]
+await dns.reverse("192.0.2.1"); // => ["example.com"]
+```
+
+这些函数和 `node:dns` 使用同一批名称服务器，但结果有一些差异：
+
+- 地址始终带有 `ttl`。
+- 文本按 UTF-8 解码。`node:dns` 对 `TXT` 或 `CAA` 记录中的每个字节返回一个字符。
+- 只有 `ANY` 查询才会为记录添加 `type`。
+- 错误的 `code` 以 `DNS_` 开头，例如 `DNS_ENOTFOUND`。
+
+<a id="dns-caching-in-bun" />
 
 ## Bun 中的 DNS 缓存
 
@@ -51,6 +76,8 @@ Bun 会在以下场景中自动使用此缓存：
 - `Bun.connect`
 - `node:net`
 - `node:tls`
+
+<a id="when-should-i-prefetch-a-dns-entry" />
 
 ### 什么时候应该预获取 DNS 记录？
 
@@ -112,6 +139,8 @@ console.log(stats);
 // => { cacheHitsCompleted: 0, cacheHitsInflight: 0, cacheMisses: 0, size: 0, errors: 0, totalCount: 0 }
 ```
 
+<a id="configuring-dns-cache-ttl" />
+
 ### 配置 DNS 缓存 TTL
 
 Bun 默认会将 DNS 条目缓存 30 秒。若要更改 TTL，请设置 `$BUN_CONFIG_DNS_TIME_TO_LIVE_SECONDS` 环境变量。例如，以下命令会将其设置为 5 秒：
@@ -120,6 +149,22 @@ Bun 默认会将 DNS 条目缓存 30 秒。若要更改 TTL，请设置 `$BUN_CO
 BUN_CONFIG_DNS_TIME_TO_LIVE_SECONDS=5 bun run my-script.ts
 ```
 
+<a id="why-is-30-seconds-the-default" />
+
 #### 为什么默认是 30 秒？
 
 底层的系统 API（`getaddrinfo`）不会公开 DNS 条目的 TTL，因此 Bun 必须自行选择一个数值。我们选择 30 秒，是因为这个时长足以体现缓存的优势，同时又足够短，在 DNS 条目发生变化时不太可能造成问题。[Amazon Web Services 建议](https://docs.aws.amazon.com/sdk-for-java/v1/developer-guide/jvm-ttl-dns.html) Java 虚拟机使用 5 秒，不过 JVM 的默认设置是无限期缓存。
+
+<a id="connecting-to-a-name-with-several-addresses" />
+
+### 连接到具有多个地址的名称
+
+一个名称解析为多个地址时，Bun 会逐一尝试连接（[Happy Eyeballs，RFC 8305](https://www.rfc-editor.org/rfc/rfc8305)）。Bun 保持解析器返回的顺序，并在 IPv6 与 IPv4 之间交替。这适用于 `fetch`（HTTP/3 除外）、`WebSocket`、`Bun.connect`、`Bun.SQL`、`RedisClient`、`S3Client` 和 `bun install`。`node:net` 则遵循自身的 `autoSelectFamily` 设置。
+
+一次尝试失败或等待 250 毫秒仍没有连接时，Bun 就会尝试下一个地址。之前的尝试继续进行，同时最多六次，采用第一个连接成功的结果。名称仍在 DNS 缓存中时，后续连接从上次连接成功的地址开始。将 `--dns-result-order` 或 `dns.setDefaultResultOrder()` 设为 `ipv4first` 或 `ipv6first` 后，每次连接都会从指定地址族开始。
+
+可通过 `$BUN_CONFIG_CONNECT_ATTEMPT_DELAY_MS` 调整等待时间。设为 `0` 时，会一次性连接前四个地址，使用最先响应的地址：
+
+```sh
+BUN_CONFIG_CONNECT_ATTEMPT_DELAY_MS=0 bun run my-script.ts
+```

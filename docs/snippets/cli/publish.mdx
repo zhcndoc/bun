@@ -26,7 +26,7 @@ bun publish --access public
 </ParamField>
 
 <ParamField path="--tag" type="string" default="latest">
-设置发布包的版本标签。默认标签是 `latest`。包的初始版本始终会获得 `latest` 标签，此外还会标记指定的标签。
+设置正在发布的包版本的标签。默认标签为 `latest`。预发布版本需要指定标签。包首次发布时除了指定的标签，还始终附带 `latest` 标签。
 
 ```sh terminal icon="terminal"
 bun publish --tag alpha
@@ -55,6 +55,26 @@ bun publish --dry-run
 
 <ParamField path="--tolerate-republish" type="boolean">
   如果要发布的版本已存在于注册表中，`bun publish` 将以代码 0 而不是 1 退出。
+</ParamField>
+
+<ParamField path="--recursive" type="boolean">
+发布根包和所有工作区包，依赖项先于依赖它们的包发布。别名为 <code>-r</code>
+
+如果包被标记为 `"private"`，或注册表已有该版本，Bun 会跳过该包。首个包发布前，Bun 会先将所有包打包。遇到首次失败即停止，再次运行命令时会跳过已发布的包。
+
+```sh terminal icon="terminal"
+bun publish --recursive
+```
+
+</ParamField>
+
+<ParamField path="--filter" type="string">
+类似 `--recursive`，但只处理匹配模式的工作区包。可多次指定。别名为 <code>-F</code>
+
+```sh terminal icon="terminal"
+bun publish --filter "@acme/*"
+```
+
 </ParamField>
 
 <ParamField path="--gzip-level" type="string" default="9">
@@ -101,6 +121,16 @@ bun publish --otp 123456
 bun publish --registry https://my-private-registry.com
 ```
 
+包可以用 `package.json` 中的 `publishConfig.registry` 固定发布目标注册表（`--registry` 仍可覆盖它）。与 npm 类似，这只会替换默认的注册表。包的作用域所配置的注册表优先，除非 `publishConfig` 中设置了 `@scope:registry`。
+
+```json package.json icon="file-json"
+{
+  "publishConfig": {
+    "registry": "https://my-private-registry.com" // [!code ++]
+  }
+}
+```
+
 #### SSL 证书
 
 <ParamField path="--ca" type="string">
@@ -109,6 +139,18 @@ bun publish --registry https://my-private-registry.com
 
 <ParamField path="--cafile" type="string">
   证书颁发机构证书文件路径
+</ParamField>
+
+<ParamField path="--use-system-ca" type="boolean">
+  使用系统的受信任证书颁发机构
+</ParamField>
+
+<ParamField path="--use-openssl-ca" type="boolean">
+  使用 OpenSSL 的默认 CA 存储
+</ParamField>
+
+<ParamField path="--use-bundled-ca" type="boolean">
+  使用捆绑的 CA 存储
 </ParamField>
 
 <CodeGroup>
@@ -172,7 +214,7 @@ bun publish --cafile ./ca-cert.pem
   平台优化：`clonefile`（macOS 上的默认值）、`hardlink`（Linux 和 Windows 上的默认值）、`symlink` 或 `copyfile`
 </ParamField>
 
-<ParamField path="--network-concurrency" type="number" default="48">
+<ParamField path="--network-concurrency" type="number" default="64">
   最大并发网络请求数
 </ParamField>
 

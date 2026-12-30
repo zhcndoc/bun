@@ -6,7 +6,7 @@ mode: center
 
 Bun 服务端的 `WebSocket` API 内置原生发布-订阅功能。使用 `socket.subscribe(<name>)` 让套接字订阅一组命名频道；使用 `server.publish(<name>, <message>)` 向频道发布消息。
 
-这段代码片段实现了一个单频道聊天服务器。
+这段代码实现了单频道聊天服务器，通过 cookie 识别用户。在实际部署中，应先[检查 `Origin` 标头](/runtime/http/websockets#contextual-data)，再调用 `server.upgrade()`。
 
 ```ts server.ts icon="/icons/typescript.svg"
 const server = Bun.serve({
@@ -16,28 +16,27 @@ const server = Bun.serve({
     const success = server.upgrade(req, { data: { username } });
     if (success) return undefined;
 
-    return new Response("你好，世界");
+    return new Response("Hello world");
   },
   websocket: {
-    // TypeScript：像这样指定 ws.data 的类型
+    // TypeScript: specify the type of ws.data like this
     data: {} as { username: string },
 
     open(ws) {
-      const msg = `${ws.data.username} 已进入聊天室`;
+      const msg = `${ws.data.username} has entered the chat`;
       ws.subscribe("the-group-chat");
       server.publish("the-group-chat", msg);
     },
     message(ws, message) {
-      // 服务器将收到的消息重新广播给所有人
+      // the server re-broadcasts incoming messages to everyone
       server.publish("the-group-chat", `${ws.data.username}: ${message}`);
     },
     close(ws) {
-      const msg = `${ws.data.username} 已离开聊天室`;
+      const msg = `${ws.data.username} has left the chat`;
       server.publish("the-group-chat", msg);
-      ws.unsubscribe("the-group-chat");
     },
   },
 });
 
-console.log(`监听中，地址为 ${server.hostname}:${server.port}`);
+console.log(`Listening on ${server.hostname}:${server.port}`);
 ```

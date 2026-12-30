@@ -16,6 +16,8 @@ Bun 使用 [JavaScriptCore 引擎](https://developer.apple.com/documentation/jav
 
 该基准测试在 Linux 上运行 Hello World 脚本。
 
+<a id="run-a-file" />
+
 ## 运行文件
 
 使用 `bun run` 执行源文件。
@@ -59,6 +61,16 @@ bun run dev --watch # ❌ 不推荐这样写
 `bun` 会忽略命令末尾的标志，并将它们传递给 `"dev"` 脚本本身。
 
 </Note>
+
+### `--check`
+
+Bun 直接运行 TypeScript 文件，不会检查类型。要在运行前检查文件及其所有导入项的类型，请使用 `--check` 标志。
+
+```bash terminal icon="terminal"
+bun --check index.tsx
+```
+
+如果存在类型错误，Bun 会打印错误并以 `1` 退出，且不运行文件。参阅 [`bun check`](/runtime/check#check-before-you-run-build-or-test)。
 
 ## 运行 `package.json` 脚本
 
@@ -137,6 +149,8 @@ Bun 支持生命周期钩子。例如，如果定义了 `preclean` 和 `postclea
 bun run --bun vite
 ```
 
+<a id="filtering" />
+
 ### 过滤执行
 
 在 monorepo 中，`--filter` 参数可以一次在多个包中运行脚本。
@@ -203,6 +217,8 @@ bun --smol run index.tsx
 ```
 
 `--smol` 会使垃圾回收器更频繁地运行，这可能会降低执行速度。无论是否使用 `--smol` 标志，Bun 都会根据可用内存（考虑 cgroups 和其他内存限制）调整垃圾回收器的堆大小。因此，该标志主要适用于希望堆增长得更慢的情况。
+
+<a id="resolution-order" />
 
 ## 解析顺序
 

@@ -1,0 +1,113 @@
+---
+title: "故障排查"
+description: "首次用 bun compile 构建程序时最常见的错误及其修复方式"
+---
+
+<Warning>提前编译是实验性功能。</Warning>
+
+请在下表中查找对应的错误消息，表中显示了各消息固定不变的部分。
+
+<a id="the-build-stops-at-a-type-error" />
+
+## 构建在类型错误处停止
+
+```ts port.ts icon="/icons/typescript.svg"
+const port: number = "3000";
+console.log(port);
+```
+
+```bash terminal icon="terminal"
+bun compile ./port.ts
+```
+
+```txt
+error: TS2322: Type 'string' is not assignable to type 'number'.
+    at /path/to/port.ts:1:7
+```
+
+`bun run` 从不检查类型，所以项目可能长期存在未发现的类型错误。[`bun compile` 依赖类型](/compiler/aot#type-errors-stop-the-build)。
+
+`bun check --aot ./port.ts` 会列出构建会报告的每项错误，不生成构建产物。请修复它们，或在尚无法修复的一行上方加 `// @ts-expect-error`。`tsconfig.json` 中的 `"noCheck": true` 会像在 `tsc` 中一样关闭全部类型检查。
+
+无论安装哪个 `typescript` 版本，错误都由 TypeScript 7 报告。变更见[从 TypeScript 5 迁移](/runtime/check#coming-from-typescript-5)。
+
+构建只报告自身文件中的类型错误。若某个包分发的 TypeScript 含类型错误，`bun check --aot ./port.ts` 会打印一条警告，`bun check --aot --all ./port.ts` 会列出每项错误。
+
+<a id="other-messages-from-the-build" />
+
+## 其他构建消息
+
+`error` 会终止构建。发生 `warn` 时仍会输出可执行文件，但警告所指的行可能运行失败。[构建警告](/compiler/compatibility#build-warnings)列有更多代码。
+
+| 消息 | 处理方式 |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TS100014: this assignment always throws` | [保留内置对象现有方法](/compiler/compatibility#built-in-objects-are-read-only) |
+| `TS100053: Macros are disabled` | `bun compile` 不运行宏。请传入 `--no-aot`。 |
+| `TS100073: This ignore comment has no effect` | 删除 [`bun-ignore` 注释](#silence-a-warning)，或修复注释所指的代码。 |
+| `TS100308: The package "x" has 2 type errors` | 这类错误不会终止构建。`bun check --aot --all` 会列出它们，可据此向包维护者报告。 |
+| `TS100064: this import path isn't a constant` | 构建可能找不到文件。[将该文件作为额外入口传入](/compiler/compatibility#a-file-that-isnt-in-the-executable)，然后[关闭这条警告](#silence-a-warning)。 |
+| `TS100064: this call loads a module` | 在程序的一处按名称导入 `node:` 或 `bun:` 模块。 |
+| `TS100080`、`TS100091`、`TS100092`、`TS100093` | [加载器钩子和 `require.cache`](/compiler/compatibility#loader-hooks-and-the-module-cache) 对已编译模块无效。 |
+| `bun compile can't cross-compile` | 在相应平台构建，或传入 `--no-aot`。 |
+| `--aot does not apply to a package.json script` | 将 `--aot` 加在脚本中的 `bun` 命令上。 |
+| `this build of Bun doesn't support --trim` | 使用 Bun 的正式发布版本。 |
+
+<a id="silence-a-warning" />
+
+### 关闭单条警告
+
+若已检查某一行并确认警告不适用，可添加含对应警告代码的 `bun-ignore` 注释。放在上一行或该行末尾：
+
+```ts
+// bun-ignore TS100064 every plugin is an entry point
+const plugin = require(pluginPath);
+
+const found = Bun.resolveSync("./plugin.js", import.meta.dir); // bun-ignore TS100099 only under bun run
+```
+
+- 可在错误码后写明理由。
+- 若要关闭同一行的多条警告，可列出各警告代码：`// bun-ignore TS100064, TS100099`。
+- JSX 元素之间写 `{/* bun-ignore TS100064 */}`。属性之间使用 `//` 注释。
+- 此注释适用于指向具体行、代码从 `TS100000` 到 `TS100999` 的警告和提示，也可用于依赖项。无法关闭错误及类型错误。
+- 未关闭任何警告的注释本身会产生 `TS100073`，除非构建省略了该段代码。
+- `--explain` 仍会列出被注释关闭的所有警告。
+
+<a id="errors-when-the-program-runs" />
+
+## 程序运行时报错
+
+| 消息 | 处理方式 |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `... because built-in objects are read-only` | [保留内置对象现有方法](/compiler/compatibility#built-in-objects-are-read-only) |
+| `Cannot find module` | 构建未嵌入文件。[将文件作为额外入口传入](/compiler/compatibility#a-file-that-isnt-in-the-executable)。 |
+| `Cannot load ...: it isn't in this executable` | 将文件作为额外入口传入。对于 `node:` 或 `bun:` 模块，按名称导入。 |
+| `... was not compiled into this executable` | 在自身代码中[使用一次该 API](/compiler/compatibility#unused-built-ins)。 |
+| `EvalError: ... the compiler couldn't tell ...` | 直接调用 `eval` 或 `new Function`。 |
+| `... can't be used with this executable` | 选项需要未编译入内的代码。错误消息会指出重新构建所需的标志。 |
+| `Cannot compile C code ... (PR_SET_MDWE)` | 先编译 C 文件，再用 `dlopen()` 加载。 |
+
+使用 `--no-compile-function-source` 构建时，[引用源码的错误消息内容更少](/compiler/compatibility#error-messages)，错误跟踪工具可能会将它们分到新组。
+
+<a id="the-executable-is-slower-than-bun-run" />
+
+## 可执行文件比 `bun run` 慢
+
+请依次排查以下原因。
+
+1. 热点代码没有类型。[`bun compile --explain`](/compiler/explain) 会按影响从高到低列出编译到慢速路径的代码及各项修复办法。
+2. 热点代码的某个值不符合声明类型。程序仍可运行，不会报错。可[查找未通过的守卫检查](/compiler/debugging#find-the-guards-that-fail)。
+3. 某个库在运行时生成代码，由 [Bun 解释执行](/compiler/compatibility#code-from-strings)。
+4. 程序运行了[构建未编译的 WebAssembly](/compiler/compatibility#webassembly)。
+5. 程序通过 `--aot-allow-code-from-disk` 或 `--external` 从磁盘加载代码。Bun 也会解释执行这些代码。
+
+<a id="the-executable-is-too-large" />
+
+## 可执行文件过大
+
+[`--trim`](/compiler/size) 会移除代码从未调用的 Bun 和 Node.js API。若文件几乎没有缩小，`eval` 或动态的 `require()` 等行为可能[阻碍了 `--trim` 精简](/compiler/size#what-blocks---trim)。可使用 `--explain=trim` 查明原因。`--no-compile-function-source` 还可省去函数源码。
+
+<a id="something-else" />
+
+## 其他问题
+
+如果程序通过 `bun check --aot` 检查，但与 `bun run` 行为不同，且[兼容性](/compiler/compatibility)没有描述该差异，请提供能复现的最小程序并[提交问题](https://github.com/oven-sh/bun/issues)。

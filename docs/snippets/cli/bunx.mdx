@@ -20,6 +20,34 @@ bunx [flags] <package>[@version] [flags and arguments for the package]
   如果包尚未安装，则跳过安装
 </ParamField>
 
+<ParamField path="--cwd" type="string">
+  设置工作目录
+</ParamField>
+
+<ParamField path="--env-file" type="string">
+  从指定文件加载环境变量
+</ParamField>
+
+<ParamField path="--minimum-release-age" type="number">
+  仅安装至少在 N 秒前发布的包（安全功能）
+</ParamField>
+
+<ParamField path="--use-system-ca" type="boolean">
+  在安装过程中使用系统信任的证书颁发机构
+</ParamField>
+
+<ParamField path="--use-openssl-ca" type="boolean">
+  安装过程中使用 OpenSSL 的默认 CA 存储
+</ParamField>
+
+<ParamField path="--use-bundled-ca" type="boolean">
+  安装过程中使用内置 CA 存储
+</ParamField>
+
+<ParamField path="--trust" type="boolean">
+  安装时运行包及其**所有**依赖项的生命周期脚本
+</ParamField>
+
 <ParamField path="--verbose" type="boolean">
   安装过程中启用详细输出
 </ParamField>

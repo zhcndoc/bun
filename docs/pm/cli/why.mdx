@@ -5,20 +5,28 @@ description: "解释为什么安装了某个包"
 
 `bun why` 通过显示导致安装某个包的依赖链，解释为什么该包安装在你的项目中。
 
+<a id="usage" />
+
 ## 用法
 
 ```bash terminal icon="terminal"
 bun why <package>
 ```
 
+<a id="arguments" />
+
 ## 参数
 
-- `<package>`：需要解释的包名。支持类似 `@org/*` 或 `*-lodash` 的通配符模式。
+- `<package>`：要解释的软件包名称，或 `package.json` 中指定的别名。支持 `@org/*`、`*-lodash` 等通配模式，也支持在名称后附加版本或范围，例如 `react@^18`。
+
+<a id="options" />
 
 ## 选项
 
 - `--top`：只显示顶层依赖，而不是完整的依赖树。
 - `--depth <number>`：显示依赖树的最大层级深度。
+
+<a id="examples" />
 
 ## 示例
 
@@ -47,6 +55,13 @@ bun why "@types/*"
   └─ dev my-app@1.0.0 (requires ^18.0.0)
 ```
 
+查找某个别名对应的软件包。如果 `package.json` 中配置了 `"lodash3": "npm:lodash@^3.0.0"`，`bun why lodash3` 和 `bun why lodash` 会打印：
+
+```txt
+lodash@3.10.1
+  └─ my-app@1.0.0 (requires lodash3@npm:lodash@^3.0.0)
+```
+
 只显示顶层依赖：
 
 ```bash terminal icon="terminal"
@@ -72,6 +87,8 @@ express@4.18.2
         └─ (更深的依赖被隐藏)
 ```
 
+<a id="understanding-the-output" />
+
 ## 理解输出内容
 
 输出显示：
@@ -82,3 +99,20 @@ express@4.18.2
 - 每个包依赖中指定的版本要求
 
 对于嵌套依赖，命令默认显示完整的依赖树，缩进表示层级关系。
+如果多条依赖链经过某个软件包，它可能在树中出现不止一次。如果依赖它的软件包已经列出（并占了多行），后续位置会标记为 `*deduped`，无需再次列出。`--depth` 是例外。如果列表因深度限制截断，而该软件包之后在离查询对象更近的位置再次出现、可列出更多层，就会再次展开。依赖循环会标记为 `*circular`。
+
+```bash terminal icon="terminal"
+bun why pkg-x
+```
+
+```txt
+pkg-x@workspace:packages/pkg-x
+  ├─ monorepo
+  ├─ pkg-a@workspace (requires workspace:*)
+  │  └─ pkg-c@workspace (requires workspace:*)
+  │     └─ pkg-d@workspace (requires workspace:*)
+  │        └─ pkg-f@workspace (requires workspace:*)
+  │
+  └─ pkg-c@workspace (requires workspace:*)
+     └─ *deduped
+```

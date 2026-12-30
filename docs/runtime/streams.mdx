@@ -39,6 +39,8 @@ for await (const chunk of stream) {
 
 ---
 
+<a id="direct-readablestream" />
+
 ## 直接 `ReadableStream`
 
 Bun 实现了优化版的 `ReadableStream`，避免了不必要的队列管理。
@@ -70,13 +72,20 @@ const stream = new ReadableStream({
 
 使用直接 `ReadableStream` 时，目标端会处理所有数据块的排队。目标端会接收你传递给 `controller.write()` 的字节。从 JavaScript 读取流时，Bun 会缓冲写入内容，并以 `Uint8Array` 数据块的形式传递（字符串会进行 UTF-8 编码）。
 
+<a id="ending-the-stream" />
+
 ### 结束流
 
 所有内容写入完毕后，调用 `controller.close()`（或 `controller.end()`）。每个目标端都会刷新已缓冲的内容，并在此时结束。`controller.close(error)` 则会使流失败：不会再刷新任何内容，消费者会因 `error` 而拒绝。
 
-接收整个消息体的目标端（`Bun.serve`、`fetch`、`Bun.write`、`Bun.spawn` stdin、`.text()` 等）会调用一次 `pull()`。如果它返回一个 promise，那么在该 promise 处于待定状态期间，流会保持打开；当 promise 兑现时，流会结束，效果相当于 `pull()` 最后调用了 `controller.close()`；如果 promise 被拒绝，流会因该原因而出错。`pull()` 若不返回 promise 且不关闭流，则流会保持打开，直到有内容调用 `controller.close()`，因此你可以保留 controller，并从事件中写入内容。
+接收整个正文的目标（`Bun.serve`、`fetch`、`Bun.write`、`Bun.spawn` 的 stdin、`.text()` 等）会调用一次 `pull()`：
+
+- 如果 `pull()` 返回 Promise，流会保持打开，待 Promise 兑现时结束，如同 `pull()` 最后调用了 `controller.close()`。如果 Promise 拒绝，流会以相同的原因出错。
+- 如果 `pull()` 没有返回 Promise，也没有关闭流，流会保持打开，直到某处调用 `controller.close()`。因此你可以保留控制器，并在事件触发时向其写入。
 
 通过 reader（`getReader()`、`for await`、`pipeTo()`、`tee()`）读取流时，`pull()` 则是一种需求信号：在之前调用返回的 promise 仍处于待定状态时不会再次调用，而是会在后续读取时再次调用，直到 `controller.close()`。
+
+<a id="handling-backpressure" />
 
 ### 处理背压
 
@@ -101,6 +110,8 @@ const stream = new ReadableStream({
 对于默认（非 `direct`）的 `ReadableStream` 和异步生成器响应体，Bun 会自动应用此背压：当目标端积压时，它会暂停生产者。
 
 ---
+
+<a id="async-generator-streams" />
 
 ## 异步生成器流
 
@@ -141,6 +152,34 @@ const response = new Response(
 );
 
 await response.text(); // "hello"
+```
+
+如果使用方在正文结束前退出，Bun 会立即调用迭代器的 `return()` 方法。HTTP 客户端断开连接、写入文件或管道失败，或对正文调用 `cancel()` 时，使用方都会退出。Bun 不会调用 `throw()`，所以 `catch` 块无法获知使用方退出的原因。
+
+生成器会在 `yield` 处响应 `return()` 并执行 `finally` 块。在 `await` 中等待的生成器会等到该 `await` 结束。要在 HTTP 客户端断开连接时结束等待，请将 `req.signal` 传给正在等待的调用。
+
+```ts
+import { EventEmitter, once } from "node:events";
+
+const emitter = new EventEmitter();
+
+Bun.serve({
+  fetch(req) {
+    return new Response(
+      (async function* () {
+        try {
+          while (true) {
+            // `req.signal` ends this wait when the client disconnects.
+            const [message] = await once(emitter, "message", { signal: req.signal });
+            yield message;
+          }
+        } finally {
+          console.log("the client left");
+        }
+      })(),
+    );
+  },
+});
 ```
 
 如需更精细地控制流，`yield` 会返回直接 `ReadableStream` 的 controller。
@@ -236,11 +275,13 @@ sink.start({
 
 ---
 
+<a id="reference" />
+
 ## 参考
 
-```ts 查看可展开的 TypeScript 定义
+```ts See Typescript Definitions expandable
 /**
- * 快速增量写入器，调用 end() 后生成 `ArrayBuffer`。
+ * Fast incremental writer that becomes an `ArrayBuffer` on end().
  */
 export class ArrayBufferSink {
   constructor();
@@ -248,26 +289,26 @@ export class ArrayBufferSink {
   start(options?: {
     asUint8Array?: boolean;
     /**
-     * 预分配此大小的内部缓冲区
-     * 当数据块较小时，能显著提升性能
+     * Preallocate an internal buffer of this size
+     * This can significantly improve performance when the chunk size is small
      */
     highWaterMark?: number;
     /**
-     * 在 {@link ArrayBufferSink.flush} 时返回写入数据为 `Uint8Array`。
-     * 写入将从缓冲区开头重新开始。
+     * On {@link ArrayBufferSink.flush}, return the written data as a `Uint8Array`.
+     * Writes will restart from the beginning of the buffer.
      */
     stream?: boolean;
   }): void;
 
   write(chunk: string | ArrayBufferView | ArrayBuffer | SharedArrayBuffer): number;
   /**
-   * 刷新内部缓冲区
+   * Flush the internal buffer
    *
-   * 如果 {@link ArrayBufferSink.start} 传入了 `stream` 选项，则返回一个 `ArrayBuffer`
-   * 若同时传入了 `stream` 和 `asUint8Array`，则返回 `Uint8Array`
-   * 否则，返回自上次刷新以来写入的字节数
+   * If {@link ArrayBufferSink.start} was passed a `stream` option, this will return a `ArrayBuffer`
+   * If {@link ArrayBufferSink.start} was passed a `stream` option and `asUint8Array`, this will return a `Uint8Array`
+   * Otherwise, this will return the number of bytes written since the last flush
    *
-   * 该 API 以后可能拆分为 Uint8ArraySink 和 ArrayBufferSink
+   * This API might change later to separate Uint8ArraySink and ArrayBufferSink
    */
   flush(): number | Uint8Array<ArrayBuffer> | ArrayBuffer;
   end(): ArrayBuffer | Uint8Array<ArrayBuffer>;

@@ -6,6 +6,23 @@ bun test <patterns>
 
 ### 执行控制
 
+<ParamField path="--check" type="boolean">
+  对测试文件及其导入的所有内容进行类型检查。发现类型错误时会停止运行测试
+</ParamField>
+
+<ParamField path="--runExternalCode" type="boolean">
+  使用 <code>--check</code> 时，在 <code>node_modules</code> 中运行 tsconfig.json 的 <code>contentMappers</code> 列出的程序。请参阅<a href="/runtime/check#vue-svelte-astro-and-other-file-types">内容映射器</a>
+</ParamField>
+
+<ParamField path="--aot" type="boolean">
+  提前编译测试文件，然后运行。实验性功能。参阅{" "}
+  <a href="/compiler/debugging#run-your-tests-compiled">编译并运行测试</a>
+</ParamField>
+
+<ParamField path="--no-compile-function-source" type="boolean">
+  使用 <code>--aot</code> 时省略函数源码。<code>fn.toString()</code> 返回{" "} <code>[native code]</code>
+</ParamField>
+
 <ParamField path="--timeout" type="number" default="5000">
   设置每个测试的超时时间，单位为毫秒（默认 5000）
 </ParamField>
@@ -38,6 +55,18 @@ bun test <patterns>
   最大同时执行的测试数量（默认 20）
 </ParamField>
 
+<ParamField path="--environment" type="string" default="node">
+  测试文件运行时所用的 DOM 环境，可为 <code>node</code>（无 DOM）、<code>jsdom</code> 或 <code>happy-dom</code>。文件中的{" "} <code>@vitest-environment</code> 或 <code>@jest-environment</code> 注释具有更高优先级
+</ParamField>
+
+<ParamField path="--globals" type="string" default="bun">
+  指定 <code>test</code>、<code>expect</code> 等全局变量的来源。使用 <code>bun</code> 时，从 <code>"vitest"</code> 导入的文件会从该模块取得这些变量，其他文件从 <code>"bun:test"</code> 获取。使用 <code>vitest</code> 时，各文件均从 <code>"vitest"</code> 获取
+</ParamField>
+
+<ParamField path="--react-compiler" type="boolean">
+  使用 React Compiler 编译组件和 Hook。跳过测试文件、预加载脚本和 <code>node_modules</code>
+</ParamField>
+
 ### 测试过滤
 
 <ParamField path="--todo" type="boolean">
@@ -58,6 +87,10 @@ bun test <patterns>
   报告格式的输出文件路径（与 --reporter=junit 一起使用时必需）
 </ParamField>
 
+<ParamField path="--reporter-junit-suites" type="string">
+  指定 --reporter=junit 如何写入 describe 块。<code>nested</code>（默认）为文件的 testsuite 中的每个块分配单独的 testsuite。<code>flat</code> 将块名称添加到其中各测试名称的开头
+</ParamField>
+
 <ParamField path="--dots" type="boolean">
   启用点状报告。--reporter=dots 的简写
 </ParamField>
@@ -69,7 +102,7 @@ bun test <patterns>
 </ParamField>
 
 <ParamField path="--coverage-reporter" type="string" default="text">
-  以 <code>text</code> 和/或 <code>lcov</code> 格式报告覆盖率。默认 <code>text</code>
+  以 <code>text</code>、<code>lcov</code> 或两种格式报告覆盖率。默认为 <code>text</code>。同时启用{" "} <code>--coverage</code>
 </ParamField>
 
 <ParamField path="--coverage-dir" type="string" default="coverage">

@@ -11,9 +11,13 @@ description: 使用 Bun 的 Workers API 创建并与一个在独立线程上运�
 
 Bun 实现了 [Web Workers API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API) 的一个精简版本，并进行了扩展，使其更适用于服务器端场景。与 Bun 的其他部分一样，`Worker` 无需额外的构建步骤即可支持 CommonJS、ES 模块、TypeScript、JSX 和 TSX。
 
+<a id="creating-a-worker" />
+
 ## 创建一个 `Worker`
 
 与浏览器中一样，[`Worker`](https://developer.mozilla.org/en-US/docs/Web/API/Worker) 是全局对象。使用它可以创建一个新的工作线程。
+
+<a id="from-the-main-thread" />
 
 ### 在主线程中
 
@@ -25,6 +29,8 @@ worker.onmessage = event => {
   console.log(event.data);
 };
 ```
+
+<a id="worker-thread" />
 
 ### 工作线程
 
@@ -56,6 +62,8 @@ worker.addEventListener("error", event => {
 ```
 
 Bun 会相对于项目根目录解析传递给 `Worker` 的说明符（就像输入 `bun ./path/to/file.js` 一样）。
+
+<a id="preload-load-modules-before-the-worker-starts" />
 
 ### `preload` - 在 worker 启动前加载模块
 
@@ -95,6 +103,8 @@ const url = URL.createObjectURL(file);
 const worker = new Worker(url);
 ```
 
+<a id="open" />
+
 ### `"open"` 事件
 
 Bun 会在工作线程创建完成并准备好接收消息时触发 `"open"` 事件。（浏览器中不存在此事件。）
@@ -114,21 +124,25 @@ worker.addEventListener("open", () => {
 ```ts worker.ts icon="file-code"
 declare var self: Worker;
 
-// 在任何 `await` 之前安装：启动期间发送的消息不会遗漏
+// installed before any `await`: nothing posted during startup is missed
 self.onmessage = (event: MessageEvent) => {
   console.log(event.data);
 };
 
-const config = await loadConfig();
+const config = await Bun.file("config.json").json();
 ```
 
 静态导入的模块中的顶层 `await` 也同样适用。静态导入会在工作线程自身的代码运行前求值，因此，如果导入图中的任何模块在顶层使用了 `await`，消息就会在工作线程的第一行代码运行前开始分发，此时再在第一行安装处理器已经太晚了。请在安装处理器后使用动态 `import()` 加载这类模块，或使用 `node:worker_threads`。
 
 [`node:worker_threads`](https://nodejs.org/api/worker_threads.html) 在这方面与 Bun 和 Node.js 中的行为一致：`parentPort` 会将消息保留在队列中，直到附加 `"message"` 监听器（以及每次最后一个监听器被移除时），因此，在 `parentPort.on("message", ...)` 之前运行 `await init()` 的工作线程仍会按顺序接收所有消息。
 
+<a id="messages-with-postmessage" />
+
 ## 使用 `postMessage` 发送消息
 
 要发送消息，请使用 [`worker.postMessage`](https://developer.mozilla.org/en-US/docs/Web/API/Worker/postMessage) 和 [`self.postMessage`](https://developer.mozilla.org/en-US/docs/Web/API/DedicatedWorkerGlobalScope/postMessage)。Bun 使用 [HTML Structured Clone Algorithm](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm) 序列化消息。
+
+<a id="performance-optimizations" />
 
 ### 性能优化
 
@@ -209,6 +223,8 @@ worker.addEventListener("message", event => {
 // worker.onmessage = fn
 ```
 
+<a id="terminating-a-worker" />
+
 ## 终止工作线程
 
 `Worker` 实例会在其事件循环中没有剩余工作时自动终止。在全局对象或任何 `MessagePort` 上附加 `"message"` 监听器会使事件循环保持活动状态。要强制终止 `Worker`，请调用 `worker.terminate()`。
@@ -226,6 +242,8 @@ worker.terminate();
 
 工作线程可以通过 `process.exit()` 自行终止。这不会终止主进程。与 Node.js 中一样，`process.on('beforeExit', callback)` 和 `process.on('exit', callback)` 会在工作线程而非主线程上触发。Bun 会将退出代码传递给 `"close"` 事件。
 
+<a id="close" />
+
 ### `"close"` 事件
 
 Bun 会在工作线程被标记为终止时触发 `"close"` 事件。工作线程完全退出可能需要一些时间。`CloseEvent` 包含传递给 `process.exit()` 的退出代码；如果因其他原因关闭，则为 0。
@@ -239,6 +257,8 @@ worker.addEventListener("close", event => {
 ```
 
 此事件在浏览器中不存在。
+
+<a id="managing-lifetime" />
 
 ## 生命周期管理
 
@@ -276,6 +296,8 @@ const worker = new Worker(new URL("worker.ts", import.meta.url).href, {
 
 浏览器不支持 `worker.ref()`。
 
+<a id="memory-usage-with-smol" />
+
 ## 使用 `smol` 模式降低内存使用
 
 Bun 的 `Worker` 支持 `smol` 模式，可以降低内存使用，但会牺牲性能。要启用该模式，请在 `Worker` 构造函数的 `options` 对象中传入 `smol: true`。
@@ -289,6 +311,8 @@ const worker = new Worker("./i-am-smol.ts", {
 <Accordion title="`smol` 模式究竟做了什么？">
   设置 `smol: true` 会将 `JSC::HeapSize` 设置为 `Small`，而非默认的 `Large`。
 </Accordion>
+
+<a id="environment-data" />
 
 ## 环境数据共享
 
@@ -304,6 +328,8 @@ setEnvironmentData("config", { apiUrl: "https://api.example.com" });
 const config = getEnvironmentData("config");
 console.log(config); // => { apiUrl: "https://api.example.com" }
 ```
+
+<a id="worker-events" />
 
 ## Worker 事件
 

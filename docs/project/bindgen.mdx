@@ -5,254 +5,1022 @@ description: Bun 的 Bindgen
 
 <Note>本文档面向 Bun 的维护者和贡献者，描述内部实现细节。</Note>
 
-绑定生成器会扫描 `*.bind.ts` 文件，以查找函数和类定义，并生成用于 JavaScript 与原生代码互操作的胶水代码。
+绑定生成器读取 `src/` 下的每个 `*.bind.ts` 文件，生成 JavaScript 与 Rust 之间的连接代码：使用 JavaScriptCore API 检查、转换实参的 C++ 代码，接收已转换实参的 Rust 代码，以及 `src/js` 所用的 TypeScript 类型。
 
-还有其他代码生成器和系统可以实现类似功能；以下这些最终都会被逐步淘汰，转而采用此生成器：
+绑定中的 Rust 代码不会接触 `CallFrame`，不需要手动转换值，也不能持有指向 JavaScript 所有内存的指针超过其有效时间。借用检查器会拒绝这种写法。
 
-- “Classes generator”，转换 `*.classes.ts` 用于自定义类。
-- “JS2Native”，允许从 `src/js` 到原生代码的临时调用。
+生成器位于 `src/codegen/bindgen*.ts`，它所依赖的 Rust 代码位于 `src/jsc/bindgen.rs`，C++ 代码在 `src/jsc/bindings/Bindgen/` 和 `src/jsc/bindings/BunIDL*.h`。
 
-## 在 Rust 中创建 JS 函数
+绑定函数体使用 Rust，标注了 `cppSymbol` 的函数例外。要从 `src/js` 访问用 C++ 编写的函数，请用 `$cpp` 和 `$newCppFunction`。
 
-给定一个实现函数的文件，例如 `add`：
+<a id="functions" />
+
+## 函数
+
+在 Rust 文件旁的 `.bind.ts` 文件中描述函数：
+
+```ts src/jsc/bindgen_test.bind.ts icon="/icons/typescript.svg"
+import * as b from "../codegen/bindgen-lib.ts";
+
+export default b.module({ rustPath: "crate::bindgen_test" });
+
+export const add = b.fn({
+  args: {
+    a: b.i32.wrap,
+    b: b.i32.wrap.nullable.default(-1),
+  },
+  returns: b.i32,
+  capability: "heap",
+  throws: true,
+});
+```
+
+再编写函数实现：
 
 ```rust src/jsc/bindgen_test.rs
-use crate::{JSGlobalObject, JsResult};
-use crate::r#gen::bindgen_test as generated;
+use crate::bindgen::{self, JsHeap};
 
-pub fn add(global: &JSGlobalObject, a: i32, b: i32) -> JsResult<i32> {
-    match a.checked_add(b) {
-        Some(v) => Ok(v),
-        None => {
-            // Binding functions can propagate out-of-memory and JS exceptions
-            // directly; other failures (like this integer overflow) must be
-            // converted into a thrown error. Remember to be descriptive.
-            Err(global.throw(format_args!("Integer overflow while adding")))
-        }
+pub fn add<'a>(heap: &JsHeap<'a>, a: i32, b: i32) -> bindgen::Result<'a, i32> {
+    a.checked_add(b)
+        .ok_or_else(|| heap.error(format_args!("Integer overflow while adding")))
+}
+```
+
+`b.module` 指定文件中的函数所在位置：导出名称 `requiredAndOptionalArg` 在该位置对应 `required_and_optional_arg`。函数上的 `rustPath` 键可用于指定其完整路径。
+
+TypeScript 允许调用方省略接收 `undefined` 的尾部实参，包括标记为 `.optional`、`.nullable`、`.falsyAsNull`、`.emptyStringAsNull`、`.otherAsNull`、`.ifPassed` 或 `.default()` 的参数，`b.any` 参数，以及包含 `b.undefined`、`b.null` 或 `b.any` 其中之一的联合类型。
+
+除非用 `length` 设置函数长度，否则函数的 `.length` 统计的是采用上述修饰符、`.orAbsent` 或 `.variadic` 的尾部参数之前的参数，并在 `b.rest` 之前截止。因此，尾部的 `b.any` 在 TypeScript 中是可选的，但会计入 `.length`。
+
+`node:*` 模块的函数会指定 Node.js 自身源码对实参的要求，从而使用与 Node.js 相同的错误消息：`expected: { data: ["Buffer", "TypedArray", "DataView", "string"] }`。
+
+- 参数类型不接受的值会触发 Node.js 的 `ERR_INVALID_ARG_TYPE(name, expected, actual)`，例如 “The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received null”，而非 “data must be a string, ArrayBuffer or ArrayBufferView”。类型实际接收的内容没有变化。
+- 如果用字符串代替列表，该字符串就是完整的错误消息。Node.js 的 C++ 实现，以及自带错误消息的 Bun API 都采用这种写法。
+- 被列在 `expected` 中的字典收到非对象时，错误消息会用实参名称标识该值，不会用字典名。
+- 范围有自己的错误，因此不会在 `expected` 中命名。
+
+`validatorExpects: { path: "string" }` 会转而抛出 `src/runtime/node/util/validators.rs` 的错误，例如 “The "path" property must be of type string, got number”。
+
+导出名与 JavaScript 函数名不同时，`name` 用于设置函数的 `name`：`basenamePosix` 和 `basenameWin32` 的函数名都是 `"basename"`。`convertedFirst: ["ext"]` 会先于其他参数转换这些参数，适用于在第一个和第二个实参都错误时仍应优先报告第二个实参的函数。
+
+其他内容无需手写，每个 crate 仅需一次设置：由 `src/<crate>/generated_bindgen.rs` 包含生成文件，在 crate 根模块声明 `mod generated_bindgen`，然后通过 `build.rs`（例如 `src/semver_jsc/build.rs`）标明生成文件的位置，使得在 `bun bd` 之外执行 `cargo check` 也能工作。如果 Rust 签名不匹配 schema，生成的代码无法编译。
+
+可以用 `cppSymbol: "Bun__NodeValidator__validateObject"` 代替 `rustPath`，将 C++ 函数作为绑定函数体，供其他 C++ 代码共用：`extern "C" SYSV_ABI JSC::EncodedJSValue Bun__NodeValidator__validateObject(JSC::JSGlobalObject*, ..)`。
+
+- 它以 Rust 中转函数所用的方式接收实参：`b.any` 作为 `JSC::EncodedJSValue` 传入。如果编译后的代码省略了 `.orAbsent` 实参，此值为空。`b.f64` 则作为 `double` 传入。
+- 它返回 JS 值。如果有等待处理的异常，则返回空值。
+- 没有机制验证实现与 `returns`、`capability` 和 `throws` 一致。请完整阅读函数实现及其调用的代码，再填写这些属性。
+
+`cppInlineBody: { name: "Bun::NodeValidators::validateObject", header: "NodeValidatorBodies.h" }` 用于所有参数都是 `b.any` 的函数。生成的宿主函数会直接调用函数模板 `name(JSC::JSGlobalObject*, const Arguments&)`，使它像手写宿主函数一样包含实际函数体。函数体需要实参时，`arguments.at(n)` 会从调用帧读取。符号入口也会使用自己从寄存器收到的实参（`Bun::Bindgen::ArgumentsInRegisters`）调用相同模板。`src/runtime/node/node_validators.bind.ts` 就是这种写法。
+
+可通过以下方式访问此函数：
+
+- 从 `src/js` 中使用 `$bindgen("bindgen_test.bind.ts", "add")`，类型来自 schema。实参的类型反映函数实际接受的内容，因此会进行强制转换（`.loose`、`.wrap`、`.enforceRange()`）的参数标为 `any`。带有 `.nullable` 的返回值和带有 `.nullable` 且无 setter 的 getter 都是 `T | null`。
+- 从 C++ 静态属性表使用 `GeneratedBindgenTest.h` 中的 `Bun::Bindgen::Generated::BindgenTest::jsAdd`。属性表提供 `.length`，不读取 schema 中的 `length`。
+- 从 Rust 或比较宿主函数的 C++ 代码调用时，`export: "Bun__CronJob__onPromiseResolve"` 会使宿主函数通过该名称提供 C 链接。生成的头文件会声明它，在 Rust 中其类型为 `JSHostFn`，名称为 `crate::generated_bindgen::cron::Bun__CronJob__onPromiseResolve`，供 `JSFunction::create` 和 `JSValue::then` 使用。创建函数时会设置 `.length`，因此这里不接受 `length`。
+
+`bun build --compile --trim` 会随所属特性一起移除函数，所属特性由内置对象表中的属性或引用它的 `$bindgen` 决定。只有原生代码能使其变为可调用的函数没有这类条目，因此要自行指定特性，例如 `feature: "Cron"`。名称取自 `src/trim/features/*.def`。
+
+`passThis: true` 会在 capability 参数之后增加 `this_value: JsLocal<'a>`，随后可通过 `passCallee: true` 增加 `callee: JsLocal<'a>`，即被调用的函数。
+
+`b.value({ returns: b.i32 })` 适用于 `src/js` 只读取一次的值。`$bindgen` 会调用 Rust 函数并直接返回结果，无需创建 JS 函数。
+
+调用者的源码位置由 `global.get_caller_src_loc()` 获取。在宿主函数内，`vm.topCallFrame` 是其自身的调用帧。
+
+<a id="namespaces" />
+
+### 命名空间
+
+`b.namespace` 是一个保存函数的普通对象，例如 `Bun.semver`。每个函数都按 `b.fn` 的参数形式编写：
+
+```ts src/semver_jsc/SemverObject.bind.ts icon="/icons/typescript.svg"
+export const semver = b.namespace({
+  satisfies: {
+    args: { version: b.string.loose.utf8, range: b.string.loose.utf8 },
+    returns: b.bool,
+    throws: true,
+  },
+  order: { .. },
+});
+```
+
+`Bun::Bindgen::Generated::SemverObject::createSemver` 会创建该对象。它使用静态属性表 `PropertyCallback` 的签名，因此对象在首次读取属性时才创建。`$bindgen("SemverObject.bind.ts", "semver")` 会为 `src/js` 创建一个这样的对象。
+
+`Bun.hash` 等自身可调用的命名空间需要指定调用时执行的函数：`b.namespace({ wyhash: { .. }, crc32: { .. } }, { call: "wyhash" })`。此时，该对象成为以命名空间名称命名的函数。
+
+有[重载](#overloads)的函数用签名数组表示。命名空间中的函数没有 `passThis`、`passCallee`、`export` 或 `feature`。
+
+<a id="what-a-function-may-do-capability" />
+
+### 函数能执行的操作：`capability`
+
+通过传入的参数决定函数能对 JS 堆执行的操作，因此 schema、函数签名和编译器都能看到这一限制。
+
+| `capability` | 第一个参数 | 函数可以执行的操作 |
+| ------------------ | ------------------ | -------------------------------------------------------------------- |
+| `"none"`（默认） | 无 | 计算 |
+| `"heap"` | `&JsHeap<'a>` | 还可分配 JS 值并描述要抛出的错误 |
+| `"js"` | `&mut JsScope<'a>` | 还可运行 JavaScript，或执行可能回调原生代码的操作 |
+
+请仅请求满足功能所需的权限。函数权限越小，越有可能直接接收无需包装的类型。例如不能运行 JavaScript 的函数可直接用 `&[u8]` 接收类型化数组、用 `&mut self` 接收它的对象，因为函数执行时这两者都不会失效。
+
+通过这套 API 时，编译器会限制函数体只能执行其 capability 允许的操作。旧 API 还有其他取得 `&JSGlobalObject` 的方式，例如 `VirtualMachine::get().global()` 或读取结构体字段。如果函数体通过这种方式运行 JavaScript，就不受该项编译器检查约束。
+
+旧 API 中许多函数仅用 `&JSGlobalObject` 分配内存或抛出异常。`"heap"` 函数通过 `heap.global()` 调用它们，这是 `unsafe` 操作。任何接收此全局对象的代码均不得运行 JavaScript，编译器也无法验证这一点。填写 `SAFETY` 注释前，请仔细阅读所有调用链。以下操作会运行 JavaScript：
+
+- 对对象执行 `ToString`
+- 查找或设置未定义的属性
+- 调用从全局对象取得的构造函数
+
+抛出异常会通知调试器，而调试器可运行代码。因此抛出后，函数体直接返回，不再读取借用的内容。
+
+`mutates: true` 方法不会自行抛出，因为调试器执行的代码可能在 `&mut self` 借用仍有效时调用同一对象的方法。它会返回错误，直到借用结束后才抛出。返回 `Result` 的每个 `heap.create_*` 都会立即抛出异常，`create_latin1_string_from_vec` 和 `create_utf16_string_from_vec` 除外。因此 `mutates: true` 方法不会调用其他会立即抛出的分配方法。
+
+```rust
+// SAFETY: parsing runs no JavaScript. Nor does making the result: its keys are primitives, and its properties are
+// defined and not set.
+let global = unsafe { heap.global() };
+```
+
+`throws: true` 使返回类型变为 `Result`。错误使用 `bindgen::Error<'a>`，可以通过 `heap.error(..)`、`heap.type_error(..)`、`heap.range_error(..)`、`heap.syntax_error(..)`、`heap.error_with_code(ErrorCode::OUT_OF_RANGE, ..)`、`heap.invalid_arguments(..)`、`heap.string_too_long()`、`heap.memory_allocation_failed()`、`bindgen::Error::from_value(value)` 创建。`?` 也可以从 `JsError` 或 `AllocError` 生成它。还可以使用实现 `bindgen::IntoError` 的任意类型，包括 `bun_sys::Error`、`SystemError`、`JsError` 或其中一种的 `Box`。这样 `capability: "none"` 的函数也可以失败。
+
+释放字符串的最后一个引用时，可能运行原生扩展的终结器，即使从 `heap` 函数中调用也一样。终结器可能回调，因此当时不得借用任何 `RefCell`。终结器也可能抛出异常，由 `heap.release(value)?` 返回。
+
+可能长时间运行的循环会调用 `heap.check_termination()?`，使 `node:vm` 超时或 `worker.terminate()` 能在这里终止循环。
+
+`cx.global()` 是供需要它的代码使用的 `&JSGlobalObject`，会借用整个 `cx`。此类函数可返回 `JsResult<T>`，在指定 `returns: b.any` 时也可返回普通 `JSValue`。
+
+### Promise：`rejects`
+
+返回 Promise 的函数会通过拒绝 Promise 报告错误。开启 `rejects: true` 后，函数体与参数转换抛出的错误都会成为被拒绝 Promise 的原因（`JSPromise::rejectedPromiseWithCaughtException`），因此函数体可以按一般方式返回 `Err`。
+
+<a id="too-few-arguments-requiredarguments" />
+
+### 实参数量不足：`requiredArguments`
+
+没有传入的实参是 `undefined`，因此 `f()` 和 `f(undefined)` 属于同一种调用，由参数类型报告问题。使用 `requiredArguments: 1` 时，实参数量不足会在任何转换前抛出 `ERR_MISSING_ARGS`，符合 WebIDL 对 Web API 的要求。例如 `URL.revokeObjectURL()`，以及开启 `rejects` 并以该错误拒绝的 `fetch()`。
+
+消息采用 Node.js 的写法 `The "url" argument must be specified`。无论传入了多少实参，消息都会按重载的第一条签名列出所有 `requiredArguments` 的参数名。TypeScript 和 `.length` 都把这些参数计为必填。此键也可用于方法和 `construct`。如果旁边设置了 `webIDL: true`（[`webIDL`](#webidl) 类中的默认值），消息则采用 WebCore 的 `Not enough arguments`。
+
+<a id="loops-that-have-to-stop-checkstermination" />
+
+### 必须可停止的循环：`checksTermination`
+
+优化后的代码不检查 `worker.terminate()` 是否请求停止，或 `node:vm` 是否超时。引擎会中断线程，直到在该代码中找到合适的位置。如果循环长时间停留在原生函数中，这一步可能耗时较长。使用 `checksTermination: true` 时，函数会在实参转换完毕后做一次检查，已请求停止时不会调用函数体。在设置 `webIDL: true` 时默认启用。[`webIDL`](#webidl) 类的构造函数和带实参的函数也默认启用。函数体可用 `heap.check_termination()?` 检查。
+
+<a id="overloads" />
+
+### 重载
+
+`b.overloads(a, b, ..)` 表示一个拥有多条签名的 JS 函数。每条签名指定自己的 Rust 函数，接收该签名精确指定的类型：
+
+```ts
+export const read = b.overloads(
+  { args: { path: b.string.utf8, options: ReadOptions.default({}) }, rustPath: "crate::read_path" },
+  { args: { fd: b.i32, buffer: b.bytes({ from: ["buffer"] }), offset: b.u32.default(0) }, rustPath: "crate::read_fd" },
+);
+```
+
+`passThis`、`passCallee`、`export`、`feature`、`rejects` 和 `requiredArguments` 属于 JS 函数，因此每条签名都要设置为相同的值。
+
+如果一个参数的类型决定其他参数的类型，可以使用重载。如果给每个参数写联合类型，就会接受无效组合，只能由函数体再区分。
+
+生成的函数最初将每条签名作为候选，然后从左到右检查实参：
+
+1. 保留该位置的类型接受对应实参[类别](#unions-and-kinds)的候选签名。
+2. 未传入的实参为 `undefined`，所以 `f(x)` 和 `f(x, undefined)` 属于同一种调用。保留该位置允许省略实参的候选。如果一个也没有，则保留该位置类型接受所有类别的候选。
+3. 某个候选签名在该位置没有参数时，只接受 `undefined`。
+4. 如果没有候选接受当前实参，则保留在该位置有参数的候选，再由下一个实参决定。
+5. 处理完所有实参后，采用最先写下的候选签名。它的类型转换会报告具体问题。
+
+选择签名时，不会转换值或运行 JavaScript。没有任何调用能命中的签名会在加载 schema 时报错。[`webIDL`](#webidl) 类的构造函数采用不同的选择方式。
+
+<a id="types" />
+
+## 类型
+
+除非 schema 另有说明，否则使用严格转换。`b.i32` 只接受值为范围内整数的数字。
+
+- 严格转换或 `.validateInteger` 转换失败，或者对整数进行 `.loose` 转换失败时，会抛出 `ERR_INVALID_ARG_TYPE` 或 `ERR_OUT_OF_RANGE`，并指出实参或字典成员的名称。
+- `.wrap`、`.enforceRange` 和其他 `.loose` 转换会抛出 WebIDL 规定的错误。
+
+未传入的实参为 `undefined`，其转换与其他实参相同。仅 `.ifPassed`、`requiredArguments`、`b.rest`、接收 `b.any.variadic` 的函数体，以及 [`webIDL`](#webidl) 类的构造函数会查看实参的数量。
+
+| Schema | Rust 实参类型 | 接受的值 |
+| ------------------------------------------------ | -------------------------------- | ------------------------------------------------------------- |
+| `b.bool` | `bool` | 布尔值。`.loose` 使用 `ToBoolean` |
+| `b.u8` `b.u16` `b.u32` `b.u64` `b.usize` `b.i32` | 同名类型 | 范围内的整数数字，见下文 |
+| `b.f64` | `f64` | 数字。`.loose` 使用 `ToNumber`，见下文 |
+| `b.string` | `&bun_core::String` | 字符串。`.loose` 使用 `ToString` |
+| `b.string.owned` | `bun_core::String` | 与 `b.string` 相同 |
+| `b.string.view` | `bun_core::StringView<'a>` | 与 `b.string` 相同 |
+| `b.string.utf8` | `&'a [u8]` | 同样接受字符串，也接受 `String` 对象 |
+| `b.string.utf8.owned` | `bun_core::Utf8Bytes<'static>` | 与 `b.string.utf8` 相同 |
+| `b.string.local` | `JsLocal<'a, JSString>` | 字符串 |
+| `b.string.loose.local`、`b.string.usv.local` | `JsLocal<'a, JSString>` | 与 `.loose`、`.usv` 相同 |
+| `b.string.atom` | `JsLocal<'a, JSAtomString>` | 与 `.loose` 相同 |
+| `b.bufferSource` | `JsLocal<'a, BufferSource>` | 非共享的类型化数组、`DataView` 或 `ArrayBuffer` |
+| `b.bufferSource.arrayBuffer` | `ExternalShared<JSCArrayBuffer>` | 同上，视图的字节会复制 |
+| `b.bytes(options)` | `&'a [u8]` 及其他类型 | 参见[字节](#bytes) |
+| `b.byteSpan` | `&'a [u8]` | 不是 JS 值，参见[来自 C++ 的字节](#calls-between-c-and-rust) |
+| `b.blob`                                         | `RefPtr<RefCountedBlob>`         | a `Blob`                                                      |
+| `b.callable` | `JsLocal<'a, Callable>` | 函数或函数的代理 |
+| `b.object` | `JsLocal<'a, JSObject>` | 对象 |
+| `b.jsArray` | `JsLocal<'a, JSArray>` | 数组本身 |
+| `b.any` | `JsLocal<'a>` | 任意值 |
+| `b.any.variadic` | `&'a [JsLocal<'a>]` | 当前实参及随后的全部实参，只能用于最后一个参数 |
+| `b.rest(T)` | `&'a [T]` | 同上，各实参转换为 `T`，见下文 |
+| `b.null` | `()` | `null` 或 `undefined`，仅用于联合类型 |
+| `b.undefined` | `()` | `undefined`，仅用于联合类型 |
+| `b.promisePtr("crate::T")` | `*mut T` | Promise 响应的上下文，见下文 |
+| `b.nativePromiseContext("crate::T")` | `Option<RefPtr<T>>` | 同上，适用于存放在 `NativePromiseContext` 单元格内的情况 |
+| `b.array(T)` | `Vec<T>` | 数组。`T` 中不能保存 JS 值，因为垃圾回收器看不到它 |
+| `b.enumeration(values)` | 生成的 `enum` | 其中一个字符串 |
+| `b.dictionary(members)` | 生成的 `struct` 的 `&` 引用 | 非数组对象 |
+| `b.union(alternatives)` | 生成的 `enum` | 参见[联合类型和类别](#unions-and-kinds) |
+| `b.class(options)` | `&'a T`、`&'a RefPtr<T>` | 类的实例。类为 `refCounted` 时用第二种类型 |
+| `b.instance(() => Class)` | `JsWrapper<'a, T>` | 类实例本身 |
+
+一个 JS 类型只有一个名称，通过修饰符选择 Rust 形式。最后四种是具名类型，各自以导出的名称命名，且必须导出。用于生成目标 crate 中的 schema。成员或联合分支也会命名 C++ 字段，因此拒绝使用 C++ 关键字，成员可用 `rustName` 指定名称。
+
+是否为数组由 `Array.isArray` 判定，包括 `Array.prototype`，但数组的代理在这里视为普通对象。只有字典会同时拒绝数组和数组代理。
+
+只有 Promise 会用收到的上下文调用对应响应，因此不会检查这个实参。`b.promisePtr` 是传给 `JSValue::then` 的 `*mut T`。`b.nativePromiseContext` 则是对单元格调用 `take` 的返回值。如果在 Promise 状态确定前取回了指针，就返回 `None`。此参数之后的任何参数都不能使用可能抛出的转换，否则没有代码释放指针。对于泛型 `T`，请写出它的具体实例化类型。
+
+这些修饰符按以下顺序放在末尾（`b.any` 已经接受 `undefined` 和 `null`，所以只有 `.falsyAsNull`、`.emptyStringAsNull` 和 `.ifPassed` 适用于它）：
+
+- `.optional`：`undefined` 表示缺失，对应 `Option<T>`。
+- `.nullable`：`null` 或 `undefined` 表示缺失，对应 `Option<T>`。
+- `.falsyAsNull`：每个假值都表示缺失，对应 `Option<T>`。
+- `.emptyStringAsNull`：`undefined`、`null` 或 `""` 表示缺失，行为与 `JSValue::get_truthy` 相同，对应 `Option<T>`。
+- `.otherAsNull`：如果值的[类别](#unions-and-kinds)不是该类型所接受的类别，或该值被拒绝（例如非对象、共享缓冲区），则视为缺失，不抛出异常，效果等同于该类型位于联合类型内，其后带有 `ignored: b.any`，对应 `Option<T>`。用于只有类型匹配时才要处理的参数或成员。仍会报告值的内部内容的错误，例如字典成员或数组元素。对于联合类型，应改用 `ignored: b.any` 作为最后一个备选项。它不适用于：
+  - 已接受某种类别却会对该类别内的特定值抛出异常的类型。例如要求整数但收到 `1.5`（`b.f64.otherAsNull` 接受所有数字）、枚举接收未知的字符串（`b.string.allowStringObject.otherAsNull` 接受所有字符串）、没有 `allowArray` 的字典收到数组
+  - 接受任意类别的类型，例如带 `.loose` 的类型或 `nonObjectAsEmpty` 字典
+- `.ifPassed`：只有调用未传入该实参才视为缺失，`undefined` 与其他值一样进行转换，对应 `Option<T>`。适用于 `f()` 与 `f(undefined)` 都有效但行为不同的函数，例如 `alert`。如果 `f()` 会报错，请参阅 [`requiredArguments`](#too-few-arguments-requiredarguments)。也可以用于 `b.any` 等接受 `undefined` 的类型。仅适用于参数，不能用于重载签名的参数。
+- `.default(value)`：值缺失时使用的默认值，对应 `T`。`.nullable.default(value)` 也适用于 `null`。
+
+参数上的 `.withValue` 会将实参原值额外传给函数体，类型为 `(T, JsLocal<'a>)`。适用于读取实例内部字段，或无需改动时直接返回实参的函数体。它放在其他这些修饰符之后，不能与 `.ifPassed` 同时使用。
+
+用作返回值时，`b.string.utf8` 可以是任何实现 `AsRef<[u8]>` 的值，`b.array(T)` 可以是任何实现 `IntoIterator` 的值，`b.array(b.string)` 可以是任何实现 `AsRef<[bun_core::String]>` 的值。一次调用就会创建数组。`b.bufferSource` 返回的是 `heap.create_uninitialized_uint8_array(length)`、`heap.create_uint8_array(bytes)`、`heap.create_buffer(bytes)`、`heap.create_uint8_array_from_box(bytes)` 或 `heap.create_buffer_from_box(bytes)` 创建的值。最后两者接管内存分配，前面的第二、第三种会复制。`b.jsArray` 返回 `heap.create_array(items, to_js::u8)` 或 `heap.create_array_of(marked_argument_buffer, range)` 创建的值。
+
+以下类型只能用于返回值：
+
+| Schema | Rust | JavaScript 取得的值 |
+| ---------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `b.u64.asBigInt` | `u64` | 始终为 BigInt |
+| `b.f64.asDate` | `f64` | 具有该时间值的 `Date` |
+| `b.string.local` | `JsLocal<'a, JSString>` | 函数体通过 `heap.create_latin1_string(bytes)`、`heap.create_utf16_string_from_vec(units)`、`heap.create_utf8_string(bytes)` 或 `heap.common_string(CommonString::..)` 创建的字符串 |
+| `b.record(T)` | 可作为 `(key, T)` 元组的 `IntoIterator` 使用的任意类型 | 每一对对应对象的一个自身属性。键采用 UTF-8，重复的键使用新值。`T` 不保存 JS 值，而且该类型不能用作成员或联合分支 |
+
+返回 `b.any` 的函数体通过生成代码所用的同样方法创建值，例如 `bindgen::to_js::record`、`to_js::array`、`to_js::utf8` 以及模块中的其他函数。`heap.create_empty_object()` 创建空对象，`heap.create_object(properties)` 创建值均为 JS 值的对象。`heap.create_string(string)` 共用 `bun_core::String` 的字符，`heap.try_create_string(slice)` 复制 `EncodedSlice` 的字符。
+
+<a id="numbers" />
+
+### 数字
+
+除非 schema 指定 `.allowBigInt`，否则不接受 BigInt。该修饰符用于类型为 `number | bigint` 的参数。`b.f64.loose.allowBigInt` 使用 `ToNumeric`，BigInt 会转换为最接近的双精度浮点数。`b.f64.allowDate` 也接受 `Date`，以其时间值为准，无效日期会得到 NaN。`b.f64.finite` 拒绝 NaN 及无穷大的值，`b.f64.loose.finite` 则使用 WebIDL 的 `double`。对于整数类型：
+
+- `.allowBigInt`：也接受相同取值范围内的 BigInt。`b.u64` 高于 2<sup>53</sup> 的值需要用这种方式传入。可配合严格转换及 `.loose` 使用，其他转换拒绝 BigInt。
+- `.loose`：先执行 `ToNumber`，或在使用 `ToNumeric` 时执行 `.allowBigInt`，然后采用与默认规则一样严格的转换。
+- `.wrap`：采用 WebIDL 转换，先执行 `ToNumber`，再按位宽取模。
+- `.clamp`：采用 WebIDL 的 `[Clamp]`，先执行 `ToNumber`，再取范围内最接近的整数。
+- `.enforceRange(min, max)`：采用 WebIDL 的 `[EnforceRange]`。
+- `.validateInteger(min, max)`：采用 Node.js 的 `validateInteger` 并使用完全相同的错误。实现 Node.js API 时使用此项。
+
+<a id="strings" />
+
+### 字符串
+
+可优先选用 `b.string.utf8`：
+
+- 如果 JS 字符串为 8 位且只含 ASCII，切片会指向字符串自己的字节。
+- 否则，会转码到生成函数调用帧中的 128 字节缓冲区。它按最坏情况预先确定容量。超过 64 个 Latin-1 字符或 42 个 UTF-16 码元时会另行分配。不需要手动释放。
+- 未配对的代理码元会转成 U+FFFD。
+- 对于 `b.string` 拒绝的 `String` 对象，会使用 `ToString` 转换，因此会运行对象的 `toString`。
+
+`.loose` 在 `.utf8` 之前执行。
+
+`b.string.utf8.owned` 用于函数体需要保存字符串的情况。其类型是 `bun_core::Utf8Bytes<'static>`，JS 字符串为 8 位且只含 ASCII 时会共用原缓冲区，否则会保存转码后的副本。
+
+`b.string` 与 JS 字符串共用存储。作为实参时，它的类型是 `&bun_core::String`。在 `.optional`、联合类型或数组中，以及作为 setter 的值时，它按值保存。需要保留字符串的函数体可用 `b.string.owned`，写在 `.loose` 或 `.allowStringObject` 后面。该字符串属于 JS 线程。在把它传到其他线程前，请参阅 `src/CLAUDE.md` 中的“Cross-thread string hazards”。
+
+可以用 `.wtf` 代替 `.owned`，类型为 `bun_core::WTFString`，只占一个指针，适合需要保存大量字符串的函数体。仅能用于参数。
+
+`b.string.allowStringObject` 也可像 `.utf8` 一样接收 `String` 对象。`b.string.usv` 对应 WebIDL 的 `USVString`，即用 `.loose` 转换，并将每个未配对的代理码元改成 U+FFFD。
+
+`b.string.view` 写在 `.allowStringObject` 之后，用于只读取 Latin-1 或 UTF-16 字符的函数体。其类型为 `bun_core::StringView<'a>`，直接作为该类型的单个实参时，类型为 `&bun_core::StringView<'_>`。
+
+它不持有对存储的引用。`text.slice(..)` 创建的字符串会就地读取，而 `b.string` 会据此生成新的字符串。调用帧会持有 JS 字符串，所以它只能作为实参单独使用、放在联合类型中或带修饰符，不能放入数组。
+
+`b.string.local` 是 JS 字符串本身。传递它无需解析、计数或复制，因此开销最小。编译后的代码直接传递它持有的字符串。要读取字符：
+
+| 方法 | 返回内容 |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `string.latin1()` | 就地取得 8 位字符串的字符，无需调用。对于 16 位字符串或非子字符串的 rope，返回 `None` |
+| `string.flat_latin1()` | 对完全不含 rope 的字符串，用少量指令取得同样的结果，以便优先内联 |
+| `string.resolved_latin1(heap)` | 解析 rope 后取得相同结果，因此只对 16 位字符串返回 `None` |
+| `string.view(heap)` | 同样适用于 16 位字符串的视图 |
+
+要返回字符串：
+
+- `latin1.substring(heap, start, end)` 是实参的子字符串，与实参共用字符。如果包含全部字符，就会返回实参本身。`latin1.substrings_unchecked(heap, ranges)` 可以在一次调用中创建多个子字符串。
+- `heap.create_latin1_string(characters)` 创建新的字符串。`heap.create_latin1_string_with(length, fill)` 创建由 `fill` 就地写入的字符串。如果无法为字符分配内存，两者都将终止进程。如果字符数超过字符串可容纳的长度，`create_latin1_string` 会返回空字符串。
+- `heap.try_create_latin1_string(characters)` 会在两种情况下都返回错误，适用于处理 JavaScript 可以传入的任意长度的字符。它不直接抛出错误，因此 `mutates: true` 方法可以调用它。
+
+`b.string.local` 也可以作为返回值。`b.string.allowStringObject.local` 同样接收 `String` 对象。实参中的 `String` 对象会先按实参顺序转换，再检查类型。`src/runtime/node/path.rs` 就是这样编写的。
+
+`b.string.loose.local` 和 `b.string.usv.local` 是转换后的 JS 字符串。若无需转换，则得到原实参，而且结果不会是 rope。`b.string.atom` 同理，不过用于事件类型等需要经常比较的名称。如果 `a.atom() == b.atom()`，两个值就相等。在上述三种形式之后使用 `.refusingSymbolAsNode`，可以让 Symbol 的错误采用 Node.js 的消息。
+
+`b.rest(T)` 是最后一个参数，用调用方帧中的切片表示该位置及其后的各个实参。`T` 为 `b.string.local` 或 `b.any`。错误会注明相关实参，例如“paths[2]”。`b.any.stringObjectAsString` 用于函数体需要自行区分字符串和其他内容，而且不会逐一读取所有实参的情况。`String` 对象会作为字符串传入，其他值保持原样。
+
+`b.any.orAbsent` 对应 `Option<JsLocal<'a>>`，用于调用方可以省略的实参。宿主函数像处理其他实参一样，会为省略的实参传入 `undefined`，但 `bun build --compile --aot` 编译的代码会直接调用 Rust 函数，并传入 `None`。因此函数体应同样处理 `None` 和 `undefined`。
+
+[类](#classes)也是一种类型，可以从其 `.bind.ts` 文件导入。用作参数时，它是该结构体的 `&'a` 引用。调用帧中实参的位置保存着该实例，因此仅支持作为参数单独使用、放在联合类型中，或搭配上述除 `.default()` 以外的修饰符。
+
+<a id="dictionaries" />
+
+### 字典
+
+```ts
+export const BracesOptions = b.dictionary({
+  tokenize: b.bool.loose.default(false),
+  parse: b.bool.loose.default(false),
+});
+```
+
+每个成员都按声明顺序读取、转换一次。类型不接受 `undefined` 的成员为必填项。可以将成员写成 `{ type, rustName, altNames, expected }`，以重命名字段、接受其他拼写，或以与函数 `expected` 相同的方式报告类型错误。在 `webIDL` 字典中，`private: true` 会使用 `src/js` 的私有名称作为字典成员的键。
+
+所有成员均可省略的字典实现 `Default`。无论是否使用 `.default()`，它作为实参时都会留在中转函数的调用帧里，由函数体借用，例如 `options: &BracesOptions`，或者使用使其成为 `Option` 的修饰符后得到 `Option<&BracesOptions>`。作为成员、带有 `.withValue`、作为 setter 的值，或位于联合类型或数组内时，则按值保存。
+
+会在对象及其原型链上查找成员，**到调用方 realm 的 `Object.prototype` 前即停止**，因此被污染的 `Object.prototype` 无法配置 Bun API。对于普通对象，既然结果只取决于对象自身属性，就直接从对象的属性表中读取。两条路径在 JavaScript 中表现一致，这由 `test/internal/bindgen.test.ts` 验证。
+
+返回字典时，会创建一个为各成员预留内联存储空间的对象，然后设置各个成员。值为 `None` 的 `.optional` 成员会省略。如果对象包含所有成员，就会采用第一个这类对象的结构，全局对象会保留该结构。
+
+`b.dictionary` 的第二个实参接受以下设置：
+
+| 键 | 作用 |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `allowArray` | 将数组按其他对象的方式读取。 |
+| `nonObjectAsEmpty` | 如果值不是对象，每个成员都会采用其默认值。设置为 `"typeof"` 时，函数也按同样方式处理，例如 Node.js 的 `if (typeof options !== "object") options = null`。每个成员都必须可选或有默认值 |
+| `fromJS` | 也会生成 `Name::from_js(global, value)`，用于拥有 `JSValue` 的函数体。含有 JS 值的字典则通过 `Name::from_js(global, value, \|converted\| ..)` 借用给闭包 |
+| `toJS` | 也会生成 `value.into_js(heap)`。作为返回值的字典本来就有这个方法，供函数体把对象放进自行生成的 JS 值 |
+| `webIDL` | 按 WebIDL 方式读取：成员可以来自 `Object.prototype`，数组按普通对象处理，非对象会抛出 `TypeError: Type error`。每个成员都必须可选或有默认值 |
+| `reportedAs` | 错误消息对字典的称呼，默认为类型名。`"options"` 将成员显示为 `options.level`，`""` 则显示为 `level`，适用于按裸名称验证的 Node.js 函数（`validateUint32(N, "N")`） |
+| `nullPrototype` | 作为返回值时，生成的对象没有原型，拥有和 `Object.create(null)` 相同的内联存储空间 |
+
+<a id="enumerations" />
+
+### 枚举
+
+```ts
+export const Formatter = b.enumeration(["highlight-javascript", "highlight-javascript-redacted", "escape-powershell"]);
+```
+
+生成 `enum Formatter { HighlightJavascript, .. }`。连续的大写字母视作一个单词，因此 `"ECONNRESET"` 对应 `Econnreset`。条目可以指定一组拼写，第一个用于返回给 JavaScript。除非位于联合类型内，否则也接受 `String` 对象。首次返回后，再返回枚举不需要分配。
+
+无法生成标识符或会生成相同标识符的值，可以写成记录，记录的键是枚举变体：`b.enumeration({ Rgb: "rgb", RgbArray: "[rgb]" })`。
+
+将 `{ toJS: true }` 作为第二个实参时，Rust 可以取得对应值的字符串，即 `value.to_js_string(heap)` 的类型为 `JsLocal<'a, JSAtomString>`。使用 `{ spellings: true }` 时，会取得 `SPELLINGS`，其中按值列出各自的拼写，可在编译时生成查找表。所有值的拼写数量必须相同。
+
+<a id="unions-and-kinds" />
+
+### 联合类型和类别
+
+在联合类型的备选项或函数重载之间选择时，会根据值的 _类别_ 进行选择，并采用能区分当前类别的最低开销检查：
+
+| 检查内容 | 类别 |
+| ---------------------------------- | ---------------------------------------------------------------------------------------- |
+| 值的二进制位 | `undefined`、`null`、布尔值、数字 |
+| 单元格标头中的类型字节 | 字符串、BigInt、Symbol、数组、`ArrayBuffer`、类型化数组或 `DataView`、`String` 对象 |
+| `JSCell::isCallable` | 函数或函数代理 |
+| 单元格的 `ClassInfo` | 类实例、`Date` |
+
+严格类型接受[类型](#types)表中相应行列出的类别。会强制转换值或自行报告错误的类型接受所有类别，包括 `.loose`、`.wrap`、`.enforceRange`、`.validateInteger`、`b.any`、`b.bytes`、`b.object` 和字典。带 `.falsyAsNull`、`.emptyStringAsNull` 或 `.otherAsNull` 的参数也接受所有类别。
+
+**按书写顺序，值会交给第一个接受其类别的备选项。** 该备选项随后执行转换并报告相应问题。例如向 `b.union({ integer: b.i32, text: b.string })` 传入 `1.5`，会得到“must be an integer”，不会得到“must be of type integer or string”。
+
+- 缓冲区类型会拒绝所属类别内的部分值，例如共享缓冲区。此类值会转交给下一个接受该类别且没有拒绝该值的备选项。
+- 非对象值也会以相同方式跳过字典或 `b.object`，除非它是最后一个接受此类别的备选项，这种情况下由它报告错误。
+- 如果所有备选项都不接受该值，就会抛出 `ERR_INVALID_ARG_TYPE` 并列出全部备选项。
+
+因此，顺序只对接受类别重叠的备选项有影响。可以接受所有值的备选项要放在最后。如果某个备选项永远无法选中，加载 schema 时会报错。选择时仅检查一次值是否为单元格、读取一次类型字节，不重复任何判断。UTF-8 字符串、字典和联合类型随后会在所选的分支原地转换。
+
+联合类型按其中所保存的备选项返回。仅作为返回值的联合类型拥有其字符串，内部的 `b.string.utf8` 是 `Vec<u8>`。
+
+<a id="buffers" />
+
+### 缓冲区
+
+`b.bufferSource` 是缓冲区本身。JavaScript 可以分离、调整大小或转移它，因此函数体在需要时重新获取字节：
+
+```rust
+let before = buffer.with_bytes(&cx.heap, sum);
+callback.call(cx, JsLocal::UNDEFINED, &[])?;
+let after = buffer.with_bytes(&cx.heap, sum);
+```
+
+在闭包内调用 `callback.call(cx, ..)` 无法通过编译。被分离或越界的视图会返回空内容。除非类型是 `b.bufferSource.allowShared`（对应 WebIDL 的 `[AllowShared]`），否则共享缓冲区会被拒绝。两种情况下都可以接收可调整大小的缓冲区。如果只想读取，可使用 [`b.bytes`](#bytes)。
+
+`buffer.with_bytes_mut(heap, |bytes| ..)` 用于函数将要写入的缓冲区。这是 `unsafe` 操作，因为另一个实参可能指向同一内存，例如 `hash(data, data)`。闭包中不得使用从其他实参借用的字节。
+
+<a id="bytes" />
+
+### 字节
+
+很多函数接收“字符串或缓冲区”并使用其字节。它们接受的值、如何处理其他值，以及要持有字节多久，都可能不同。`b.bytes` 通过具名选项指定这些行为。会导致构建报错的组合列在最后。
+
+```ts
+export const gzipSync = b.fn({
+  args: { data: b.bytes({ from: ["string", "buffer"] }), options: ZlibCompressionOptions.default({}) },
+  returns: b.bufferSource,
+  capability: "heap",
+  throws: true,
+});
+```
+
+```rust
+fn gzip_sync<'a>(heap: &JsHeap<'a>, data: &[u8], options: &ZlibCompressionOptions<'a>) -> bindgen::Result<'a, JsLocal<'a, BufferSource>>
+```
+
+| 选项 | 值 | 含义 |
+| ----------- | ---------------------------------------------------- | ---------------------------------------------------------------------- |
+| `from` | `"string"`、`"buffer"`、`"blob"` | 无需通过 `ToString` 转换即可接受的内容 |
+| `otherwise` | **`"throw"`**、`"toString"` | 任何其他值的处理方式 |
+| `refuse` | `"undefined"`、`"null"` | 与 `"toString"` 搭配时，抛出异常，不转换成 `"undefined"` 和 `"null"` |
+| `refuse` | `"stringObject"` | 与 `"throw"` 搭配时，`"string"` 仅接受字符串 |
+| `string` | **`"utf8"`**、`"asIs"` | 字符串转换为 UTF-8，或保留为 `bun_core::String` |
+| `shared` | **`"borrowed"`**、`"copied"` | 共享缓冲区字节的处理方式 |
+| `held` | **`"borrowed"`**、`"handle"`、`"copied"`、`"pinned"` | 函数体取得的类型 |
+
+`"string"` 是字符串或 `String` 对象。`"buffer"` 可以是类型化数组、`DataView`、`ArrayBuffer` 或 `SharedArrayBuffer`。`"blob"` 是字节已经在内存中的 `Blob` 或 `Bun.build()` 的输出。无论文件位于本地还是 S3，都会抛出异常。
+
+| `held` | `string` | Rust 类型 |
+| ------------ | -------- | --------------------- |
+| `"borrowed"` | `"utf8"` | `&'a [u8]`            |
+| `"handle"`   | `"utf8"` | `JsBytes<'a>`         |
+| `"handle"`   | `"asIs"` | `StringOrJsBytes<'a>` |
+| `"copied"`   | `"utf8"` | `Vec<u8>`             |
+| `"pinned"`   | `"utf8"` | `PinnedBytes`         |
+
+**借用**的字节保持原位置。如果字符串没有按 ASCII 保存，就会转码到宿主函数的调用帧中。JavaScript 能分离、调整大小或释放缓冲区，因此这种方式用于不能执行 JavaScript 的函数。
+
+**句柄**适用于可以运行 JavaScript 的函数。`JsBytes::get` 从 `JsHeap` 借用字节。在切片释放之前，编译器会拒绝使用 `&mut JsScope`：
+
+```rust
+fn parse<'a>(cx: &mut JsScope<'a>, input: JsBytes<'a>) -> JsResult<JSValue> {
+    let tree = parse_tree(input.get(&cx.heap))?; // no JavaScript here
+    let global = cx.global();                    // `tree` owns what it kept, or this does not compile
+```
+
+每次 `get` 都会重新读取缓冲区的指针和长度。使用 `string: "asIs"` 时，函数体会接收采用 Latin-1 或 UTF-16 的 `String`，或者接收 `Bytes` 句柄。也可以据此区分字符串和缓冲区。
+
+**复制**的字节由函数体持有。**固定**的字节用于在调用返回后供另一线程的任务读取。字符串会做线程隔离，缓冲区是由垃圾回收根持有的 `PinnedArrayBuffer`，可调整大小的缓冲区会复制。`PinnedBytes` 实现了 `Send`，可解引用为 `[u8]`，并且在 JS 线程上释放。
+
+**共享缓冲区**与其他缓冲区一样可被借用，例如 JSC 的 `toBase64` 和 `indexOf` 就是这样读取的。如果另一个线程在调用期间写入，则会改变函数体读到的内容。`shared: "copied"` 用于需要重复读取某个字节并依赖其原值的函数体，例如向前扫描后返回原位置的解析器。JSC 的 `sort` 也因此复制字节。即使非共享缓冲区也可能变化，例如内存映射文件或正在执行读取的缓冲区。`JsBytes::get_or_copy_if_buffer` 会复制所有缓冲区。
+
+会按实参顺序检查值的类别并转换字符串。所有实参都转换之后，才会读取、复制或固定缓冲区字节。不能将此类型作为字典、联合类型或数组的成员。`held: "borrowed"` 可以搭配 `.optional` 或 `.nullable`，对应 `Option<&'a [u8]>`。`string: "asIs"` 可以搭配 `.nullable`，对应 `Option<StringOrJsBytes<'a>>`。
+
+无法生效的选项会导致构建错误：
+
+- 未设置 `"toString"` 时用 `refuse` 拒绝 `undefined` 或 `null`，或者与此设置搭配或在不接收字符串时拒绝 `String` 对象
+- 不接收字符串时设置 `string`
+- 不接收缓冲区时设置 `shared`，或已由 `held: "copied"` 执行复制时再设置
+
+尚无函数使用、因而未实现的组合也会报错：
+
+- 使用 `"asIs"` 而未使用 `"handle"`，或与复制共享缓冲区一同使用
+- 用 `"pinned"` 接收 `Blob` 或复制共享缓冲区
+- 将 `"pinned"` 实参与另一个同类实参或 `"borrowed"` 实参并用
+- 省略 `"copied"`、`"pinned"` 或 `"handle"` 实参，`.nullable` 与 `"asIs"` 的组合除外
+
+<a id="values-and-lifetimes" />
+
+## 值和生命周期
+
+Rust 中的 JS 值采用 `JsLocal<'a>` 表示，即与所属宿主调用绑定的 `JSValue`。它实现 `Copy`，仅占一个寄存器，而且不设为垃圾回收根，因为 JavaScriptCore 会扫描栈。该生命周期阻止它被保存到结构体、被任务捕获或被传给线程。`JsLocal<'a, T>` 表示已确定为 `JSString`、`JSObject`、`Callable` 或 `BufferSource` 的值。`value.to_js()` 返回 `JSValue` 值，`JsLocal::new(heap, value)` 则进行反向转换。
+
+可在调用结束后继续存在的值：
+
+- 类的一个 **`internalFields`**（见下文），垃圾回收器会遍历它。
+- `Strong`，通过 `Strong::create(value.to_js(), cx.global())` 创建并用 `JsLocal::new(heap, strong.get())` 读取。创建、读取和释放它都需要在 JS 线程进行。
+- `StrongWrapper<T>`，通过 `StrongWrapper::new(this_value, cx.global())` 为不带 `mutates` 的类创建。`strong.payload()` 借用结构体。虚拟机关闭后调用会触发 panic。
+
+值列表应使用 `MarkedArgumentBuffer`，不能存进 `Vec` 或 `Box`，因为垃圾回收器不会查看堆分配内部。编译器不会检查这一点。
+
+<a id="classes" />
+
+## 类
+
+```ts
+export const Glob = b.class({
+  rustPath: "crate::api::glob::Glob",
+  construct: {
+    args: { pattern: b.string.utf8.owned },
+  },
+  proto: {
+    match: {
+      args: { str: b.string.utf8 },
+      returns: b.bool,
+    },
+  },
+});
+```
+
+成员是带接收者的函数，是结构体自身的方法之一，生成的代码会按名称调用。
+
+```rust
+pub(crate) struct Glob {
+    pattern: bun_core::Utf8Bytes<'static>,
+}
+
+impl Glob {
+    pub(crate) fn constructor(pattern: bun_core::Utf8Bytes<'static>) -> Self {
+        Glob { pattern }
+    }
+
+    pub(crate) fn r#match(&self, str: &[u8]) -> bool {
+        bun_glob::r#match(self.pattern.slice(), str).matches()
     }
 }
 ```
 
-然后使用 `.bind.ts` 文件描述 API 模式。绑定文件位于 Rust 文件旁边。
+| 参数，按顺序 | 何时适用 |
+| ------------------------------------------- | ------------------------------------------------------------------- |
+| [接收者](#the-receiver) | 不在 `static` 或 `construct` 中 |
+| `this_value: JsWrapper<'a, Self>`           | `passThis: true`                                                    |
+| `heap: &JsHeap<'a>`, `cx: &mut JsScope<'a>` | [`capability`](#what-a-function-may-do-capability) `"heap"`, `"js"` |
+| `structure: JsStructure<'a, Self>` | 启用 `passStructure: true` 的 `construct` |
+| `new_target: JsNewTarget<'a, Self>` | 启用 [`passStructure: "onDemand"`](#webidl) 的 `construct` |
+| `args` 中的每项对应一个参数 | |
 
-```ts src/jsc/bindgen_test.bind.ts icon="/icons/typescript.svg"
-import { fn, t } from "bindgen";
+实参、返回值、`capability` 和 `throws` 的行为与普通函数一致。生成代码位于 `crate::generated_bindgen`，因此成员至少必须具有 `pub(crate)` 可见性。
 
-export const add = fn({
-  args: {
-    global: t.globalObject,
-    a: t.i32,
-    b: t.i32.default(-1),
-  },
-  ret: t.i32,
-});
-```
+结构体，也就是 _payload_，保存在 JS 对象，也就是 _wrapper_ 的**内部**。两者共用生命周期及一次内存分配。对象被回收时，结构体会释放。`Drop` 不接收 capability，因此无法访问 JS 堆。除了[`estimated_size` 和 `memory_cost`](#memory)，垃圾回收线程上也不会运行 Rust 代码。
 
-此函数声明等价于：
+如果 JS 对象被回收后，定时器、其他线程或 C 库仍可能引用对应的结构体，请将这个类设为 [`refCounted`](#refcounted)。
 
-```ts
-/**
- * 如果未提供参数则抛出异常。
- * 对超出范围的数字使用模运算进行环绕。
- */
-declare function add(a: number, b: number = -1): number;
-```
+| 键 | 声明内容 |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `rustPath` | 结构体 |
+| `extends` | 类[继承另一个类](#extends) |
+| `structSize` | 与 `final: false` 搭配时，为结构体预留空间，从而使子类[可以拥有自己的结构体](#extends) |
+| `refCounted` | 将结构体作为独立分配，[可在对象回收后继续存在](#refcounted) |
+| `finalize` | 与 `refCounted` 搭配时，对象被回收时调用 `fn finalize(&self)` |
+| `thisValue` | 结构体中回指该对象的 `JsRef` 字段 |
+| `final` | `false` 允许带 `extends` 的类或手写的 C++ 代码继承 `JSName` |
+| `overridesToJS` | 与 `refCounted` 搭配时不生成 `impl JsClass`，需要用 `js_Name::to_js` 手动实现 |
+| `forBind` | 各成员的接收者都是[绑定到实例的函数](#forbind) |
+| `protoCaller` | [调用 `proto` 上每个原生函数](#protocaller)的方法 |
+| `rustTraits` | 要引入作用域的 trait，供作为 trait 方法的成员使用 |
+| `rustTarget` | 结构体的 `Deref` 目标，由该目标的方法实现成员 |
+| `prototypeBase` | `"Error"`：原型继承 `Error.prototype`，且它的 `name` 为类名。`"Iterator"`：参阅 [`webIDL`](#webidl) |
+| `className` | `Symbol.toStringTag` 及错误消息使用的类名，在不同于导出名称时设置 |
+| `jsType` | [实例的 `JSC::JSType`](#jstype) |
+| `webIDL` | 该类[遵循 WebCore 绑定生成器对接口的处理方式](#webidl) |
+| `configurable` | `true` 让原生属性可配置 |
+| `enumerable` | `false` 让原生属性不可枚举 |
+| `writable` | `false` 让原生函数变为只读。与缓存 getter 的 `writable` 含义不同 |
+| `memoryCost` | 用于堆快照的 [`fn memory_cost(&self) -> usize`](#memory) |
+| `estimatedSize` | 用于垃圾回收的 [`fn estimated_size(&self) -> usize`](#memory) |
+| `construct` | 支持 `new Name(..)`。省略时 JavaScript 无法创建实例，Rust 仍可用 `payload.into_js(heap)` 创建。 |
+| `call` | 支持不带 `Name(..)` 的 `new`，否则会抛出异常。它对应 `fn call(..)`，只有使用 `invalidThis: "accept"` 时才会接收 `this`。 |
+| `callInstance` | 支持 `instance(..)`，对应 `fn call_instance(&self, ..)`。此时 `typeof instance` 的值是 `"function"`。 |
+| `internalFields` | 对象持有的 JS 值 |
+| `proto` | 原型上的属性 |
+| `static` | 构造函数的属性，包括原生函数、常量及不带 `cache` 的访问器 |
+| `own` | 访问器作为各实例自己的属性，类似 WebIDL 的 `[LegacyUnforgeable]` |
+| `ownClocks` | [读取时钟的函数](#ownclocks)，是各个实例自身的属性 |
+| `calledFromCpp` | 由 Rust 定义的 [`JSName` 的成员函数](#calls-between-c-and-rust) |
+| `calledFromRust` | 由手写的 C++ 定义的 [`JSName` 的成员函数](#calls-between-c-and-rust) |
 
-代码生成器会生成一个 C++ thunk，用于验证并转换 JS 参数，然后调用 Rust 实现。在 Rust 端，bindgen 不会生成任何内容；thunk 调用的分发 shim（`src/runtime/hw_exports.rs` 中的 `bindgen_Bindgen_test_dispatchAdd1`，它会调用 `add`）和 `src/jsc/bindings/GeneratedBindings.rs` 中的 `create_*_callback` 模块都是手写的。该模块可通过 `crate::r#gen::<basename>` 访问（对于 `bindgen_test.bind.ts`，即 `crate::r#gen::bindgen_test`）。要构造一个包装原生实现的 `JSFunction`，请使用 `generated::create_add_callback(global)`：
+`--trim` 会随所属特性移除类。使用 `outlivesFeature: true` 时，它会移除构造函数，以及内置对象表中被分配给特性的原型方法，因为保留的代码仍会创建实例。
 
-```rust
-use crate::r#gen::bindgen_test as generated;
+已持有全局对象但没有 capability 的代码，可以用 `payload.to_js(global)` 创建实例并取得 `JSValue`，或使用 `payload.into_js_wrapper(global)` 取得 `JsWrapper`。
 
-let js_fn: JSValue = generated::create_add_callback(global);
-```
+对于 JavaScript 能引用但不能创建的类，例如 `Crypto`，请声明 `construct: "illegal"`。`new Crypto()` 会抛出 `Illegal constructor`，Rust 中也不会存在 `constructor`。
 
-在 `src/js/` 中的 JS 文件里，`$bindgenFn("bindgen_test.bind.ts", "add")` 会通过 `src/runtime/hw_exports.rs` 中手写的 `js2native_bindgen_<basename>_<fn>` 导出，返回一个指向该实现的句柄。
-
-导出的 bindgen 函数在 Rust 端会转换为 snake_case（`requiredAndOptionalArg` → `required_and_optional_arg`）。手写的回调构造函数遵循相同的命名约定（`create_required_and_optional_arg_callback`）。
-
-## 字符串
-
-要接收字符串，请使用 [`t.DOMString`](https://webidl.spec.whatwg.org/#idl-DOMString)、[`t.ByteString`](https://webidl.spec.whatwg.org/#idl-ByteString) 或 [`t.USVString`](https://webidl.spec.whatwg.org/#idl-USVString)。这些类型直接对应于它们在 WebIDL 中的对应类型，并且具有略有不同的转换逻辑。在所有情况下，Bindgen 都会将 `bun_core::String` 传递给原生代码。
-
-不确定时，使用 DOMString。
-
-`t.UTF8String` 可以替代 `t.DOMString`，但会立即转换为 UTF-8。
-原生回调会接收一个 `&[u8]` 切片（WTF-8 数据），并在函数返回后释放。
-
-WebIDL 规范要点：
-
-- ByteString 只能包含有效的 latin1 字符。不能假定 `bun_core::String` 已经是 8 位格式，但这种情况极有可能。
-- USVString 不包含无效的代理对，因此其文本可以正确地表示为 UTF-8。
-- DOMString 的限制最少，同时也是最推荐的策略。
-
-## 函数变体
-
-`variants` 键声明函数的多个变体（也称为重载）。
-
-```ts
-import { fn, t } from "bindgen";
-
-export const action = fn({
-  variants: [
-    {
-      args: {
-        a: t.i32,
-      },
-      ret: t.i32,
-    },
-    {
-      args: {
-        a: t.DOMString,
-      },
-      ret: t.DOMString,
-    },
-  ],
-});
-```
-
-每个变体都会获得一个带编号的 Rust 函数：
+设置内部字段的构造函数需要访问对象。开启 `passStructure: true` 后，构造函数会根据 `new.target` 的结构自行创建对象并返回。`structure.create` 接收结构体，或接收指向 `refCounted` 类结构体的 `RefPtr`。
 
 ```rust
-pub fn action1(a: i32) -> i32 {
-    a
-}
-
-pub fn action2(a: bun_core::String) -> bun_core::String {
-    a
+pub(crate) fn constructor<'a>(
+    cx: &mut JsScope<'a>,
+    structure: JsStructure<'a, Self>,
+    text: JsLocal<'a>,
+) -> JsWrapper<'a, Self> {
+    let this_value = structure.create(&cx.heap, Self { .. });
+    js_Note::text_set_cached(this_value.to_js(), cx.global(), text.to_js());
+    this_value
 }
 ```
 
-## `t.dictionary`
+在 `passStructure` 旁边添加 `fresh: true` 表示已检查过构造函数：它返回自己创建的对象，不设置任何属性，也不保留该对象。`bun build --compile --aot` 依赖这一保证。
 
-`dictionary` 描述一个 JavaScript 对象，通常用作函数输入。对于函数输出，建议使用类类型，以便添加方法并支持解构。
+`proto` 的属性可以是以下类型之一。
 
-## 枚举
+| 属性 | 含义 |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `{ args, returns, capability, throws, .. }` | 原生函数。`privateSymbol` 使用 `src/js` 的私有名称作为键 |
+| `{ getter: T, capability, throws, passThis }` | 访问器。带 `setter` 时可以赋值 |
+| `{ getter: T, cache: true \| "field", .. }` | 返回[内部字段](#internalfields)的访问器 |
+| `{ internalField: "field", setter }` | 读取字段的访问器，带 `setter` 时可以存储任意值，无需调用 Rust |
+| `{ builtin: true, length }` | `src/js/builtins/<class name>.ts` 中相应名称的导出，名称不加符号的 `@@` 前缀 |
+| `{ constant: 3 }` | 只读整数，类似 WebIDL 的 `const` |
+| `[{ rustName, args, .. }, ..]` | 带[重载](#overloads)的原生函数 |
+| `{ sameAs: "entries" }` | 另一个属性持有的函数对象。必须写在其他属性之后 |
 
-`t.stringEnum` 创建一个 [WebIDL 枚举](https://webidl.spec.whatwg.org/#idl-enums)，并为其生成一个新的枚举类型。
+属性按照 schema 中的顺序排列，`for-in` 和 `Object.keys` 能反映这个顺序。Rust 函数用属性名命名：
 
-以下是 `fmt_jsc.bind.ts` / `bun:internal-for-testing` 中 `stringEnum` 的示例：
+- 名称已经占用时，用 `rustName` 另外指定。例如一个函数的多个重载、`proto` 与 `static` 中同名的两个成员，或与结构体原生函数同名的属性（若已经有原生函数 `close`，可将 `close` 命名为 `do_close`）。两个键也可使用相同的 `rustName`。
+- `x` 的 getter 是 `get_x`，setter 是 `set_x`。属性开头的 `_` 会被去掉，因此 `_idleStart` 对应 `get_idle_start`。
+- `setter: true` 会让 setter 使用 getter 的 `capability`，而 `setter: { capability: "js" }` 可以为它指定自己的 capability。
+
+`static` 的访问器忽略接收者，因此子类可以继承它。getter 或常量上的 `configurable` 和 `enumerable` 会覆盖类级属性，`internalField` 上的 `enumerable` 与函数上的全部三个属性也会如此。使用 `looksLikeData: true` 时，JavaScript 会将 `static` 的 getter 视作数据属性，每次读取时重新取 getter 的返回值。使用 `ignoresAssignment: true` 时，在严格模式下为未设置 setter 的 getter 赋值也不会起作用。
+
+`static` 中的 `{ function: createObjectURL }` 是用 `b.fn` 声明的函数。它可以来自依赖该类所在 crate 的另一 crate。
+
+空的 `internalField` 读到 `undefined`。配置 `null` 时，则读到 `ifEmpty: null`。如果其类型为字符串，就读到 `""`。
+
+以 `@@` 开头的键是公认的符号。`"@@dispose"` 定义 `prototype[Symbol.dispose]`。无论类级配置如何，与内置函数一样，该函数可写、可配置且不可枚举。其 `name` 是 `[Symbol.dispose]`，Rust 函数为 `dispose`。`name` 可覆盖函数的 `name`，Node.js 的 `Timeout.prototype[Symbol.dispose].name` 是 `""`。只有原生或内置函数可以使用 `@@` 键，内置函数通过 `$overriddenName` 指定自己的名称。`"@@inspectCustom"` 对应 `Symbol.for("nodejs.util.inspect.custom")`。
+
+如果 `this` 不是该类的实例，原生函数会抛出 `ERR_INVALID_THIS`。启用 `invalidThis: "undefined"` 时，会像 Node.js 的某些方法一样返回 `undefined`。对于 [`webIDL`](#webidl) 类，`"throwAsNode"` 会使用 Node.js 的消息抛出错误。使用 `"accept"` 时，不检查接收者，Rust 将在接收者位置取得 `this: JsLocal<'a>`。访问器抛出引擎的 `TypeError`。设置 `invalidThis: "throwAsFunction"` 时，会抛出与类函数相同的错误。设置 `"undefined"` 时，无 setter 的 getter 返回 `undefined`。
+
+在上述处理前，先通过 `standInForThis` 指定的 Rust 函数获取替代实例：`fn(&JsHeap<'a>, JsLocal<'a>) -> Option<JsWrapper<'a, Self>>`。全局对象上的 `addEventListener` 就通过这个机制工作。
+
+`b.self` 代表类自身，可用于其成员的参数、返回值或 getter。也可以带 `.optional` 或 `.nullable`。如果返回一个实例，类型可以是 `JsWrapper`、`JsLocal` 或 `JSValue`。`b.instance(() => Class)` 适用于需要整个对象的函数体。它稍后才解析类名，因此允许两个类互相引用。
+
+`returns: b.self` 可以返回任意实例。对于 `timer.unref()` 这种可链式调用的方法，请在 `passThis: true` 旁设置 `answersThis: true`。生成的中转函数会直接返回 `this_value`，忽略 Rust 函数的返回值，让 `bun build --compile --aot` 知道 `timer.unref().ref()` 后的调用是针对同一个定时器的方法。
+
+在当前文件的命名空间中，构造函数拥有一个 `PropertyCallback`，供持有该类的对象的静态属性表使用：
+
+```
+    Glob    Bun::Bindgen::Generated::Glob::getGlobConstructor    DontDelete|PropertyCallback
+```
+
+Rust 可以用 `js_Glob::get_constructor(global)` 获取它。在 C++ 中，生成的头文件提供结构、原型和构造函数：`Bun::Bindgen::structureForClass<JSGlob>(globalObject)`、`prototypeForClass<JSGlob>` 和 `constructorForClass<JSGlob>`。`createWrapper<JSBlob>(globalObject, wrapped)` 可创建 `refCounted` 类的新实例。
+
+### `extends`
 
 ```ts
-export const Formatter = t.stringEnum("highlight-javascript", "highlight-javascript-redacted", "escape-powershell");
-
-export const fmtString = fn({
-  args: {
-    global: t.globalObject,
-    code: t.UTF8String,
-    formatter: Formatter,
-  },
-  ret: t.DOMString,
+export const Histogram = b.class({
+  rustPath: "crate::node::histogram::Histogram",
+  final: false,
+  construct: "illegal",
+  proto: { count: { getter: b.u64 } },
+});
+export const RecordableHistogram = b.class({
+  extends: Histogram,
+  construct: "illegal",
+  proto: { record: { args: { val: b.u64 } } },
 });
 ```
 
-在 Rust 端，该枚举对应为一个 `#[repr(u8)]` 枚举。Bindgen
-在生成 C++ `enum class` 之前，会对 `t.stringEnum` 的值按字母顺序进行**排序**，因此判别值必须与生成的头文件顺序匹配，而不是 `.bind.ts` 中的声明顺序：
+类之间的继承方式与 WebIDL 的接口继承一致：
+
+- `JSRecordableHistogram` 是 `JSHistogram` 的 C++ 子类。因此，在接受 `Histogram` 的任何位置都可使用 `RecordableHistogram`：用作 `this`、实参，或提供给 `from_js` 或 `dynamicDowncast`。`Histogram` 不属于 `RecordableHistogram`，向 `record` 传入它时会抛出 `ERR_INVALID_THIS`。
+- `RecordableHistogram.prototype` 继承 `Histogram.prototype`，`RecordableHistogram` 继承 `Histogram`。
+- 未设置 `rustPath` 时，子类不会添加字段，结构体与基类共用。因此 `record` 是 Rust 中 `Histogram` 的方法。同一个类及其子类的两个成员不能指向同一 Rust 函数，除非用 `rustName` 指定。`value` 是子类实例时，`js_RecordableHistogram::from_js(&value)` 会返回该结构体。
+
+`js_RecordableHistogram::create(heap, payload)` 会创建一个实例，没有 capability 的代码可以用 `create_wrapper(global, payload)` 创建。`payload.into_js(heap)` 则会创建基类实例。
+
+基类设有 `final: false`。`proto`、`construct: "illegal"`、`final`、`rustTraits` 以及三个属性不继承，子类需要自行声明。其余都沿用基类，包括创建及回收方式、子类成员不使用其名称的内部字段，以及报告的内存占用。
+
+自身不继承其他类的 `refCounted` 基类，可以有添加 `internalFields` 的子类，例如 `BunRequest` 继承 `Request`。此时子类不能继续被继承。`create` 接收指向结构体的 `RefPtr`，实例为 `JsWrapper<'a, js_BunRequest::Instance>`。`js_BunRequest::downcast(value, heap)` 检查值是否为该实例，`js_BunRequest::guard(wrapper)` 则返回结构体。
+
+带 `rustPath` 的子类有自己的结构体和 `internalFields`，它们位于对象中基类内容的后面：
+
+```ts
+export const Event = b.class({ rustPath: "crate::webcore::Event", final: false, structSize: 8, .. });
+export const CloseEvent = b.class({ rustPath: "crate::webcore::CloseEvent", extends: Event, .. });
+```
+
+- 基类不继承其他类、不含 `estimatedSize`，且声明 `structSize`。该值为 8 的倍数，构建时会与结构体核对。两者可以位于不同 crate 中。
+- `js_CloseEvent::create(heap, base, payload)` 会创建一个实例。`construct` 带有 `passStructure`，并调用 `structure.create(heap, (base, payload))`。
+- `this_value.base()` 以基类 `JsWrapper` 的形式返回对象，`wrapper.downcast::<CloseEvent>()` 可以转回子类。
+- 子类的结构体会先被释放。
+
+手写 C++ 中的子类在 `create` 内调用 `initializePayload(globalObject)`，早于其他内存分配。这会填入基类 `structForCppSubclass` 指定的 Rust 函数所返回的值：`fn(&JsHeap<'_>) -> Self`。
+
+子类实例属于两种[类别](#unions-and-kinds)，所以联合类型或函数重载只需接收基类，不能同时列出两者。
+
+### `webIDL`
+
+适用于绑定来自 WebCore 生成器的 Web API，例如 `URLPattern`。使用 `webIDL: true` 时，JavaScript 可以看到与原来绑定相同的行为：
+
+- 构造函数和原型分别是 `WebCore::JSDOMConstructor` 和 `WebCore::JSDOMPrototype`，因此 `DOMConstructors.h` 包含该类名。`constructor` 是原型的第一个属性，在首次读取时创建。C++ 使用 `JSName::getConstructor` 获取它，而非 `constructorForClass`。Rust 使用 `js_Name::constructor(heap)`。
+- `configurable` 默认为 `true`，常量除外。
+- 当 `this` 不是该类的实例时，函数抛出 `Can only call Name.method on instances of Name`。
+- 转换参数后才会读取 `new.target.prototype`。自行转换部分参数的构造函数使用 `passStructure: "onDemand"`，处理完成后调用 `new_target.structure(cx)?`。
+- 除非返回的字典指定 `nullPrototype`，否则它会在 `this` 的 realm 中创建。函数体通过 `this_value.realm(heap)` 获取该 realm。
+- `construct` 可以是一个重载列表，最短的签名放在前面，每个都带对应函数的 `rustName`。首先按实参数量选择：可以接收该数量的签名成为候选，超过最长签名的实参不计入，所以 `new A(x)` 和 `new A(x, undefined)` 的行为可能不同。然后在剩下的候选中按照[重载](#overloads)规则，根据最后一个实参的类别选择，但 `webIDL` 字典不会接受原始值。
+- `iterable<K, V>` 的迭代器是一个类，使用 `prototypeBase: "Iterator"`，`className` 类似 `"Headers Iterator"`，不包含 `construct`。其函数抛出 `Cannot call next() on a non-Iterator object`。
+- 如果 `"@@iterator"` 通过 `sameAs` 复用某个函数，`js_Name::has_original_iterator(wrapper)` 可以判断 `wrapper[Symbol.iterator]` 是否仍为原函数，无需运行 JavaScript。
+
+实参类型由 schema 决定。`b.string.usv`、`.loose`、`.wrap` 及字典自身的 `webIDL` 都按 WebIDL 转换。`.nullable.default({})` 则用于处理值为 `undefined` 或 `null` 的字典。`refCounted`、`forBind`、`protoCaller`、`call` 和 `callInstance` 都不能与该模式搭配。类和其基类必须同时使用或同时不使用。以下键只能与它搭配：
+
+| 键 | 声明内容 |
+| -------------------- | -------------------------------------------------------------------------------------------------- |
+| `errorCodeIfCalled` | 直接调用构造函数时抛出的错误的 `code`，用于替代 `ERR_ILLEGAL_CONSTRUCTOR` |
+| `immutablePrototype` | 原型对象的原型不可更改 |
+
+### `jsType`
+
+这是类及其子类实例标头中的类型字节。开启 `webIDL` 时默认为 `JSC::ObjectType`，未开启则为 `WebCore::JSDOMWrapperType`。
+
+| `jsType` | 作用 |
+| --------------------------- | ---------------------------------------------------------------------------------- |
+| `JSC::ObjectType` | `console.log`、`Bun.deepEquals` 和 `expect` 将实例视作普通对象 |
+| `WebCore::JSDOMWrapperType` | 这些函数会检查实例所属的类 |
+| `WebCore::JSAsJSONType` | `console.log` 会打印 `toJSON` 的返回值 |
+| `WebCore::JSEventType` | 仅适用于 `Event` 及其子类 |
+
+<a id="the-receiver" />
+
+### 接收者
+
+每个成员及 setter 都采用 `&self`，如果该类为 `refCounted`，则改用 `self: &RefPtr<Self>`。可变状态保存在 `Cell` 和 `JsCell` 中。结构体实现 `bun_jsc::JsClass`，提供以下接口：
+
+| 调用 | 返回内容 |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `value.as_class_ref::<Glob>()`、`js_Glob::from_js(&value)` | 若 `value` 是实例，则返回结构体的 `WrapperGuard<'_, Glob>`：它借用 `value`，可以解引用到结构体。在丢弃前确保垃圾回收器扫描栈时能够看到该对象 |
+| `JsLocal::as_class_ref` | 与上面相同，适用于实参，有效期为该次调用 |
+| `wrapper.payload_guard()` | 与上面相同，适用于 `JsWrapper` |
+| `js_Glob::from_js_direct(&value)` | 与上面相同，但对于子类实例或有自身属性的实例，返回 `None`，因为它们可能覆盖成员 |
+| `value.is::<Glob>()`、`value.is_direct::<Glob>()` | 只检查所属的类 |
+| `wrapper.payload_ptr()` | 结构体的地址，始终不变 |
+| `payload.wrapper_value()` | 拥有该结构体的对象 |
+
+`mutates: true` 的成员接收 `&mut self`，该类的每个 setter 也一样。在其他成员执行期间运行的 JavaScript 可能对同一对象调用它，所以类的所有成员都不能有 `capability: "js"`。这个类不能用作参数类型，没有 `estimatedSize`，也不实现 `JsClass`。
+
+### `internalFields`
+
+在 `CronJob` 上声明 `internalFields: ["callback"]`，会在 schema 类型旁的 `js_CronJob` 模块生成以下方法。`this_value` 是对象，在使用 `passThis: true` 的成员中通过 `this_value.to_js()` 读取。
+
+| 函数 | 作用 |
+| -------------------------------------------------------- | ----------------------------------- |
+| `js_CronJob::callback_get_cached(this_value)` | 返回字段，空字段返回 `None` |
+| `js_CronJob::callback_set_cached(this_value, global, v)` | 设置字段，传入 `JSValue::ZERO` 则清空 |
+| `js_CronJob::callback_take_cached(this_value, global)` | 读取并清空字段 |
+
+每个字段的初始状态为空。堆快照会用其名称作为属性，显示它保存的内容。
+
+在 C++ 中，此字段名为 `m_callback`，类型为 `JSC::WriteBarrier<JSC::Unknown>`。如果写成记录，每个字段都指定类型。列表形式会声明 `b.any`。`b.cell(class, header)` 对应该 `JSCell` 子类的 `JSC::WriteBarrier`。
+
+```ts
+internalFields: { failReason: b.any, pipeDone: b.cell("JSC::JSPromise", "JavaScriptCore/JSPromise.h") },
+```
+
+```cpp
+JSC::JSPromise* done = sinkController->m_pipeDone.get(); // null if it is empty
+```
+
+getter 和 `internalField` 属性都不会使用 `b.cell` 字段。对于同时指定了 Rust 类型的字段，`js_Name` 会提供相应函数。例如使用 `x: b.cell("JSC::RegExp", header, "bindgen::JsRegExp<'a>")` 时，`js_Name::x(this_value, heap)` 的类型是 `Option<JsRegExp<'a>>`，`js_Name::set_x(this_value, heap, value)` 会将字段设为 `heap.create_reg_exp(..)` 创建的值。否则，Rust 通过 [`calledFromRust`](#calls-between-c-and-rust) 成员函数访问它。
+
+字段也可以使用 `b.string.local`、`b.string.atom`、`b.object`、`b.jsArray`、`b.callable` 或 `b.instance(..)`。它只保存指定类型，因此 `js_Name::x(this_value, heap)` 的类型为相应类型的 `Option`，无需再检查。读取它的 `internalField` 属性没有 `setter`。`b.any` 字段也有这些函数。`js_Name::clear_x(this_value)` 会清空字段。
+
+使用 `cache: true` 的 getter 会声明一个同名字段，附带相同的函数，并返回其值。如果该字段为空，getter 会调用 Rust 并保存结果。清空 `tag` 后，下次读取会重新计算。
+
+- 在其他 getter 上设置 `cache: "tag"` 不会声明新字段。它返回的是某个 getter 或 `internalFields` 的字段，并用自身 Rust 函数的结果填充。
+- 使用 `writable: true` 时，赋给属性的任意值都会替换缓存值，无需调用 Rust。
+- 使用 `setter` 和 `passThis` 时，`set_tag` 通过 `tag_set_cached` 自行替换缓存值。
+
+<a id="calls-between-c++-and-rust" />
+
+<a id="calls-between-c-and-rust" />
+
+### C++ 与 Rust 之间的调用
+
+手写的 C++ 和类的 Rust 代码通过生成类的成员函数互相调用，因此两边都不需要为对方声明 `extern "C"` 函数。
+
+```ts
+export const ReadableSinkController = b.class({
+  proto: {
+    end: { returns: b.any, capability: "js", throws: true, calledFromCpp: true },
+    write: { args: { data: SinkChunk }, returns: b.any, capability: "js", throws: true, calledFromCpp: true },
+  },
+  calledFromCpp: {
+    isDetached: { returns: b.bool },
+    writeBytes: { args: { bytes: b.byteSpan }, returns: b.any, capability: "js", throws: true },
+  },
+  calledFromRust: {
+    onClose: { args: { reason: b.any, sinkClosed: b.bool }, throws: true },
+    setPipeDone: { args: { done: b.any } },
+  },
+});
+```
+
+生成的类会声明这些函数：
+
+```cpp
+// Defined in Rust. On exception, a JSValue result is empty.
+JSC::JSValue end(JSC::JSGlobalObject*);
+JSC::JSValue write(JSC::JSGlobalObject*, JSC::JSValue data);
+bool isDetached();
+JSC::JSValue writeBytes(JSC::JSGlobalObject*, std::span<const uint8_t> bytes);
+
+// Defined in hand-written C++, called from Rust.
+void onClose(JSC::JSGlobalObject*, JSC::JSValue reason, bool sinkClosed);
+void setPipeDone(JSC::JSValue done);
+```
+
+对两个调用方向，如果函数指定了 `capability` 或 `throws`，`globalObject` 就是第一个参数。
+
+在 `proto` 的函数上设置 `calledFromCpp: true`，也会将它变成成员函数。每个实参接收 `JSC::JSValue`，并按 JS 调用的方式转换，因此 `sinkController->write(globalObject, chunk)` 等同于 `controller.write(chunk)`，无需做属性查找。它不能有重载、`.variadic` 或 `rejects`。
+
+类的 `calledFromCpp` 保存只有 C++ 会调用且不是属性的函数。不会转换值。参数可以是 `b.any`、`b.bool`、数字、`b.byteSpan` 或 `b.string.local`（即 `JSC::JSString*`），返回值可以是 `b.any`、`b.bool`、数字或空。会抛出错误的函数返回 `b.any` 或空。`passThis` 和 `rustName` 的用法与方法相同。使用 `static: true` 时没有接收者，`globalObject` 始终传入。
+
+`b.byteSpan` 表示不在 JS 对象中的字节，即 Rust 以 `&'a [u8]` 接收的 `std::span<const uint8_t>`。
+
+`calledFromRust` 声明由手写 C++ 代码定义的成员函数。实参为 `b.any`、`b.bool` 或数字，返回值为 `b.any` 或空。Rust 在 `js_ReadableSinkController` 模块中调用这些函数，第一个实参是对象。使用 `throws: true` 时会取得 `JsResult`。
 
 ```rust
-#[repr(u8)]
-#[derive(Copy, Clone, Eq, PartialEq)]
-pub enum Formatter {
-    EscapePowershell = 0,
-    HighlightJavascript = 1,
-    HighlightJavascriptRedacted = 2,
-}
-
-pub fn fmt_string(
-    global: &JSGlobalObject,
-    code: &[u8],
-    formatter_id: Formatter,
-) -> JsResult<bun_core::String> {
-    // ...
-}
+js_ReadableSinkController::on_close(this_value, global, reason, true)?;
+js_ReadableSinkController::set_pipe_done(this_value, done);
 ```
 
-WebIDL 强烈建议枚举值使用 kebab-case，以与现有 Web API 保持一致。
+### `refCounted`
 
-## `t.oneOf`
-
-`oneOf` 是两个或多个类型的联合体。它表示为一个 Rust
-`enum`，每种成员类型对应一个变体。
-
-## 属性
-
-你可以将属性链式添加到 `t.*` 类型上。所有类型都支持：
-
-- `.required`（仅用于字典参数）
-- `.optional`（仅用于函数参数）
-- `.default(T)`
-
-当值为 `.optional` 时，它会被转换为 Rust 的 `Option<T>`：
+使用 `refCounted: true` 时，结构体单独分配到堆并采用引用计数，对象持有其一份引用：
 
 ```ts
-export const requiredAndOptionalArg = fn({
-  args: {
-    a: t.boolean,
-    b: t.usize.optional,
-    c: t.i32.enforceRange(0, 100).default(42),
-    d: t.u8.optional,
+export const FetchSession = b.class({
+  rustPath: "crate::webcore::fetch::FetchSession",
+  refCounted: true,
+  finalize: true,
+  thisValue: "this_value",
+  internalFields: ["checkServerIdentity"],
+  proto: {
+    close: {},
+    "@@dispose": { rustName: "close" },
   },
-  ret: t.i32,
 });
 ```
 
 ```rust
-pub fn required_and_optional_arg(a: bool, b: Option<usize>, c: i32, d: Option<u8>) -> i32 {
-    // ...
+impl FetchSession {
+    pub(crate) fn finalize(&self) {
+        self.close();
+    }
 }
 ```
 
-根据类型的不同，还提供了更多属性。详情请参阅自动补全中的类型定义。你只能应用这三种属性中的一种，并且必须将它放在最后。
+- 结构体采用侵入式引用计数：`bun_ptr::CellRefCounted`、`RefCounted` 或 `ThreadSafeRefCounted`。
+- 设置 `mutates: true` 会报错。
+- `construct` 返回 `RefPtr<Self>`，由对象接管。
+- 成员会借用对象的引用。它接收 `&self`，如果需要保留 `clone()` 的副本，则接收 `self: &RefPtr<Self>`。用作实参时也为 `&RefPtr<T>`。
+- 对象中的指针不会变化，也不会为空。如果类具有关闭或已分离状态，会通过自己的字段跟踪。
+- `finalize` 在对象的引用释放前执行。`Drop` 在最后一个引用释放时执行，可能比前者晚很多。
+- C++ 使用 `wrapper->wrapped()` 读取结构体指针。
+- 堆快照会报告对象大小加上结构体的 `size_of`。
 
-### 整数属性
+原生回调没有 capability。访问 JS 对象所需的函数接收全局对象：
 
-整数类型可以使用 `clamp` 或 `enforceRange` 来自定义溢出行为：
+| 函数 | 作用 |
+| ----------------------------------------- | -------------------------------------------------- |
+| `js_FetchSession::to_js(session, global)` | 创建接管 `RefPtr` 的对象 |
+| `js_FetchSession::wrap(session, global)` | 同样创建对象，以 `WrapperGuard` 的形式返回，以便继续使用两者 |
+| `js_FetchSession::from_js(&value)` | 如果 `value` 是实例，返回其结构体 |
+| `js_FetchSession::ref_from_js(value)` | 行为相同，返回新的 `RefPtr` |
+| `js_FetchSession::ref_from_guard(&guard)` | 从 `WrapperGuard` 得到新的 `RefPtr` |
+
+结构体还实现 `bun_jsc::JsClass`，因此也支持 `value.as_class_ref::<FetchSession>()`。
+
+### `thisValue`
+
+为了重新取得 JS 对象，结构体会在 `thisValue` 指定的字段中保存 `JsRef`。可对该类的 `JsWrapper` 或 `WrapperGuard` 调用 `set_js_ref_weak()` 和 `set_js_ref_strong(global)` 为字段赋值。对象回收时该字段会清空，早于 `finalize` 或 `Drop` 的执行。设置 `mutates: true` 会报错。
+
+<a id="memory" />
+
+### 内存
+
+垃圾回收器会统计对象。可以通过两个键报告结构体拥有的额外内存。使用 `estimatedSize` 时，也会统计 `refCounted` 类的结构体。
+
+| 键 | Rust | 调用方 |
+| --------------- | ----------------------------------- | -------------------------------------------------------------- |
+| `estimatedSize` | `fn estimated_size(&self) -> usize` | 垃圾回收器在创建对象和每次标记对象时调用 |
+| `memoryCost` | `fn memory_cost(&self) -> usize` | 堆快照。如果没有设置，则调用 `estimated_size` |
+
+标记线程会在 JavaScript 运行期间调用 `estimated_size`。该函数只能读取创建对象后就不变的字段，或读取原子变量。如果大小会变化，可像 WebKit 的 `Blob::m_memoryCost` 一样保存在原子字段中。`memory_cost` 在 JavaScript 停止时执行。它可以读取线程局部变量以外的任何内容，因为调用方可能是标记线程。
+
+大小增长时，由使其增长的成员调用 `heap.report_extra_memory(this, grown)`，例如 WebKit 中的 `JSWebAssemblyMemory::growSuccessCallback`。如果对象增长却没有报告，即使引用释放后也会堆积。
+
+### `ownClocks`
+
+`ownClocks: ["now"]` 会为每个实例添加自己的函数，优化后的代码会直接调用。在 Rust 中，函数是 `fn now() -> f64`。除两次调用会返回不同结果、且它不返回 NaN 外，它会遵守 [`pure`](#what-the-compiler-reads) getter 的保证。对应类具有 `extends`、`rustPath` 和 `construct: "illegal"`。
+
+### `forBind`
+
+`test` 和 `describe` 是带属性的函数。JavaScript 只能看到绑定到实例的函数，其原型就是类的原型。使用 `forBind: true` 时，会把该函数作为 `this` 调用成员，`&self` 则是它的 `boundThis`。原型继承 `Function.prototype`。
+
+### `protoCaller`
+
+每个 `expect()` 匹配器都要在运行前后执行相同的步骤。使用 `protoCaller: "call_matcher"` 时，对 `proto` 的原生函数的调用会改为调用 `call_matcher`，并将目标函数指针交给它：
+
+```rust
+pub(crate) fn call_matcher<'a>(
+    &self,
+    this_value: JsWrapper<'a, Self>,
+    cx: &mut JsScope<'a>,
+    callee: JsLocal<'a>,
+    arguments: &'a [JsLocal<'a>],
+    matcher: fn(JsWrapper<'a, Self>, &mut JsScope<'a>, &'a [JsLocal<'a>]) -> JsResult<JSValue>,
+) -> JsResult<JSValue> {
+    matcher(this_value, cx, arguments)
+}
+```
+
+`callee` 是被调用的 JS 函数，`arguments` 是调用它时提供的所有实参。每个函数从列表中摘取自己需要的实参，因此各实参都是 `b.any`，最后一个可以为 `.variadic`。还必须设置 `capability: "js"`、`throws: true` 和 `returns: b.any`，不得定义重载。类不能是 `refCounted`。
+
+`matcher` 的类型由 `call_matcher` 决定。`proto` 的每个函数返回 `matcher` 返回的内容。目标函数会把 `matcher` 的首个实参作为 `this_value`，其类型可以是任何实现 `Copy` 且 `payload_ref()` 返回 `&Self` 的类型。
+
+<a id="what-c++-holds-b-native" />
+
+## C++ 持有的内容：`b.native`
+
+一个放在 `Rc` 中、由 C++ 持有和调用的 Rust 结构体。JavaScript 无法访问它。
 
 ```ts
-import { fn, t } from "bindgen";
-
-export const add = fn({
-  args: {
-    global: t.globalObject,
-    // 限制在 i32 范围内
-    a: t.i32.enforceRange(),
-    // 限制在 u16 范围
-    b: t.u16,
-    // 限制在任意范围，带默认值
-    c: t.i32.enforceRange(0, 1000).default(5),
-    // 限制在任意范围，或为 None
-    d: t.u16.clamp(0, 10).optional,
+export const ChromeSocket = b.native({
+  rustPath: "crate::webview::chrome_socket::ChromeSocket",
+  cpp: "Bun::CDP::ChromeSocket",
+  calledFromCpp: {
+    connect: { static: true, args: { url: b.string }, returns: b.self.nullable, capability: "heap" },
+    send: { args: { text: b.string }, capability: "js" },
   },
-  ret: t.i32,
+  calledFromRust: {
+    didReceive: { args: { utf8: b.byteSpan }, capability: "js" },
+  },
 });
 ```
 
-Node.js 验证器函数（例如 `validateInteger` 和 `validateNumber`）也可用。在实现 Node.js API 时使用这些函数，可以使错误消息与 Node 完全一致。
+生成的类没有成员，也无法构造。`Ref` 和 `RefPtr` 对 `Rc` 计数，因此该类留在创建它的线程。开启 `weak: true` 后，还会声明 `Weak`。结构体释放后，它的 `get()` 会返回 null。
 
-与源自 WebIDL 的 `enforceRange` 不同，`validate*` 函数对其接受的输入限制更加严格。例如，Node 的数值验证器会检查 `typeof value === 'number'`，而 WebIDL 使用 `ToNumber` 进行有损转换。
+```cpp
+// Defined in Rust.
+static RefPtr<ChromeSocket> connect(JSC::JSGlobalObject*, const WTF::String& url);
+void send(JSC::JSGlobalObject*, const WTF::String& text) const;
 
-```ts
-import { fn, t } from "bindgen";
-
-export const add = fn({
-  args: {
-    global: t.globalObject,
-    // 非数字则抛出
-    a: t.f64.validateNumber(),
-    // 在 i32 范围内有效
-    b: t.i32.validateInt32(),
-    // 在安全整数范围内的 f64
-    c: t.f64.validateInteger(),
-    // 在给定范围内的 f64
-    d: t.f64.validateNumber(-10000, 10000),
-  },
-  ret: t.i32,
-});
+// Defined in hand-written C++, called from Rust.
+static void didReceive(JSC::JSGlobalObject*, std::span<const uint8_t> utf8);
 ```
 
-## 回调
+如果函数带有 `capability`，首个参数为 `globalObject`。此时无论 C++ 在调用期间释放了什么，结构体都会在该调用结束前有效。使用 `passThis` 时，接收者为 `&Rc<Self>`。`calledFromRust` 中的函数为静态方法，Rust 会在 `cpp_ChromeSocket` 模块中调用它们。不会转换值，也不会检查异常。
 
-TODO。
+| 类型 | C++ | Rust | `calledFromCpp` | `calledFromRust` |
+| ------------------ | ---------------------------- | --------------------------------- | --------------- | ---------------- |
+| `b.bool`、数字 | 相同 | 相同 | 实参和结果 | 实参和结果 |
+| `b.any` | `JSC::JSValue` | `JsLocal<'a>` | 实参 | 实参和结果 |
+| `b.any.orAbsent` | `JSC::JSValue`，可为空 | `Option<JsLocal<'a>>` | 实参 | 实参和结果 |
+| `b.string` | `const WTF::String&` | `&bun_core::String` | 实参 | |
+| `b.byteSpan` | `std::span<const uint8_t>` | `&[u8]` | | 实参 |
+| `b.self` | `T&` 及来自 Rust 的 `Ref<T>` | `Rc<Self>`，以及指向它的 `&Rc<Self>` | 实参和结果 | 结果 |
+| `b.self.nullable` | `RefPtr<T>` | `Option<Rc<Self>>` | 结果 | |
+| `b.cppTask` | Lambda | `CppTask` | 实参 | |
+| `b.globalObject` | `JSC::JSGlobalObject*` | `Option<NonNull<JSGlobalObject>>` | 结果 | |
 
-## 类
+<a id="what-the-compiler-reads" />
 
-TODO
+## 编译器读取的内容
+
+`bun build --compile --aot` 通过 `src/codegen/builtins` 生成的表获知每个原生函数。`collect-bindgen.ts` 根据各个 schema 自身生成对应的行，包括参数和返回值类型、`capability`、`throws`、`cache`、`invalidThis`、`forBind` 和 `prototypeBase`。无需重复定义。如果所有实参都不必转换（`b.any`、`b.any.variadic`、`b.bool`、`b.i32`、`b.f64`、`b.string.local`、`b.callable`），编译后的代码会调用 Rust 中转函数，跳过宿主函数。
+
+有些内容无法通过 Bindgen 自己的键在 schema 中声明：
+
+| Schema 写法 | 含义 |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `b.any.returning("Promise", "Error")` | 函数体自行构造的返回值或 getter 值可以具有哪些类型 |
+| getter 上的 `pure: true` | 可以在没有调用帧的情况下进入 getter |
+| 类上的 `lockedObjects: ["prototype"]` | 在 `--aot` 下，原型的所有成员都不能替换、添加或删除 |
+| 类上的 `types`、`slots`、`stateHeap` | 表明类的 TypeScript 类型、内部槽及其他状态所在的堆 |
+| 其他键 | 表中的一列，见 `src/codegen/builtins/vocabulary.ts` 中的 `SignatureColumns` 和 `EntryColumns` |
+
+在 Rust 中，`b.any.returning(..)` 仍然是 `b.any`。各名称可以是 `"string"`、`"number"`、`"int32"`、`"bigint"`、`"boolean"`、`"undefined"`、`"null"`、`"object"`、`"Promise"`、`"this"`（接收者自身）或类名（`"Array"`、`"Buffer"`、`"Headers"`、schema 声明的类等）。
+
+编译后的代码会将这些名称视为已经验证的类型。在提前编译的可执行文件和启用断言的 Bun 构建中，如果函数体返回其他类型，中转函数会抛出注明成员名的 `TypeError`。正式版的 `bun run` 不会执行此检查（`src/jsc/bindgen.rs` 中的 `HOLDS_RESULTS_TO_DECLARED_TYPES`）。未使用 `.returning` 时，编译器会将 `b.any` 的返回值当作类型未知的对象，也假定成员可能对操作数执行任意操作。
+
+给类成员声明返回类型的作者需要阅读成员函数体和 setter。此后，表会将 `this` 和实参视为可能被读取、调用、保留和转交，假定它们不会被修改。如果成员会修改某一项，请用 `uses` 声明：
+
+```ts
+import * as table from "../../codegen/builtins/lib.ts";
+
+read: { args: { target: b.any }, returns: b.any.returning("number"), uses: { target: [table.writesContents()] }, ...js },
+```
+
+`uses` 的操作数为 `this` 和 `args` 中的参数名。
+
+`pure: true` 表示已阅读 getter 及其所有间接调用的函数，并确认它：
+
+- 不会在 JavaScript 堆上分配内存
+- 不抛出异常，也不运行 JavaScript
+- 不遍历堆栈，也不获取垃圾回收所等待的锁
+- 不改变程序可以观察到的任何内容
+
+它采用默认 `capability`，不带 `throws`、`cache` 或 `passThis`，并用于非单元格类型（`b.bool`、`b.i32`、`b.u32`、`b.f64` 等）。给不符合这些条件的 getter 设置该选项会破坏编译后的程序。
+
+没有 `types` 的类用 `$Bindgen.<Name>` 表示。如果其构造函数位于 Bun 上，还会用 `Bun.<Name>` 表示。`types` 将替换这两个名称。
+
+<a id="tests" />
+
+## 测试
+
+- `test/internal/bindgen.test.ts`：通过 `src/jsc/bindgen_test.bind.ts` 验证面对异常输入的转换。名称为 `*_test.bind.ts` 的 schema 只包含在启用断言的构建中（调试构建或 CI 的 ASAN 作业），所以它绑定的内容不会进入发布版本。其他构建中的 `$bindgen` 返回 `undefined`，Rust 模块带有 `#[cfg(debug_assertions)]`。该 schema 未使用的功能由使用它们的 API 测试套件覆盖。
+- `test/integration/bun-types/bun-types.test.ts`：`packages/bun-types` 不能作出与 schema 不符的类型承诺。发布类型允许的每次调用都应使用 schema 可接受的实参，并返回其声明的结果。除了测试中列出的例外，对象不能有 schema 字典或类不具备的成员。新增 schema 文件时，应在这里的 `PUBLISHED_AS` 中登记，并标明发布类型对相应导出的称呼。

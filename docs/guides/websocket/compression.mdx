@@ -4,7 +4,7 @@ sidebarTitle: 启用压缩
 mode: center
 ---
 
-设置 `perMessageDeflate` 参数以启用 [permessage-deflate](https://tools.ietf.org/html/rfc7692) WebSocket 扩展。随后，Bun 会与支持该扩展的客户端协商压缩。除非针对每条消息选择启用压缩（见下文），否则通过 `ws.send()` 发送的消息仍不会被压缩。
+设置 `perMessageDeflate` 可启用 [permessage-deflate](https://tools.ietf.org/html/rfc7692) WebSocket 扩展。Bun 会与支持该扩展的客户端协商压缩。用 `ws.send()` 和 `ws.publish()` 发送的消息仍需要按条开启压缩，见下文。用 `server.publish()` 发送的消息默认压缩，可按条关闭。
 
 ```ts server.ts icon="/icons/typescript.svg"
 Bun.serve({
@@ -18,7 +18,7 @@ Bun.serve({
 
 ---
 
-要为单条消息启用压缩，请将 `true` 作为第二个参数传递给 `ws.send()`。这要求已启用 `perMessageDeflate`；否则 Bun 会以未压缩的形式发送消息。
+要压缩单条消息，向 `ws.send()` 或 `ws.publish()` 的最后一个参数传入 `true`。仅在启用了 `perMessageDeflate` 的情况下压缩，否则 Bun 会发送未压缩的消息。
 
 ```ts server.ts icon="/icons/typescript.svg"
 Bun.serve({
@@ -26,9 +26,33 @@ Bun.serve({
   websocket: {
     perMessageDeflate: true,
     async message(ws, message) {
-      // 发送压缩消息
+      // send a compressed message
       ws.send(message, true);
+      // publish a compressed message to a topic
+      ws.publish("chat", message, true);
     },
   },
 });
+```
+
+---
+
+`server.publish()` 默认压缩消息。将第三个参数设为 `false` 可发送未压缩的消息。压缩短消息反而可能增大体积，因此这类消息可传入 `false`。
+
+```ts server.ts icon="/icons/typescript.svg"
+const server = Bun.serve({
+  // ...
+  websocket: {
+    perMessageDeflate: true,
+    open(ws) {
+      ws.subscribe("chat");
+    },
+  },
+});
+
+// compressed for subscribers that negotiated the extension
+server.publish("chat", JSON.stringify({ type: "snapshot", users: ["alice", "bob", "carol"] }));
+
+// uncompressed for every subscriber
+server.publish("chat", "ping", false);
 ```

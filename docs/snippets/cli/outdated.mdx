@@ -14,6 +14,14 @@ bun outdated <filter>
   设置特定的当前工作目录
 </ParamField>
 
+<ParamField path="--env-file" type="string">
+  从指定文件加载环境变量
+</ParamField>
+
+<ParamField path="--no-env-file" type="boolean">
+  禁用 .env 文件的自动加载
+</ParamField>
+
 <ParamField path="-h, --help" type="boolean">
   打印帮助菜单
 </ParamField>
@@ -98,12 +106,24 @@ bun outdated <filter>
   同 <code>--ca</code>，但为证书文件路径
 </ParamField>
 
+<ParamField path="--use-system-ca" type="boolean">
+  使用系统的受信任证书颁发机构
+</ParamField>
+
+<ParamField path="--use-openssl-ca" type="boolean">
+  使用 OpenSSL 的默认 CA 存储
+</ParamField>
+
+<ParamField path="--use-bundled-ca" type="boolean">
+  使用捆绑的 CA 存储
+</ParamField>
+
 <ParamField path="--registry" type="string">
   默认使用特定注册表，覆盖 <code>.npmrc</code>、<code>bunfig.toml</code> 和环境变量
 </ParamField>
 
-<ParamField path="--network-concurrency" type="number" default="48">
-  最大并发网络请求数（默认 48）
+<ParamField path="--network-concurrency" type="number" default="64">
+  并发网络请求数上限（默认 64）
 </ParamField>
 
 ### 缓存

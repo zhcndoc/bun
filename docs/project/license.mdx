@@ -19,6 +19,8 @@ Bun 修改后的 WebKit 位于 https://github.com/oven-sh/webkit。要使用修�
 
 `bun run build:local` 会编译 JavaScriptCore，编译 Bun 针对 JavaScriptCore 的 `.cpp` 绑定（使用 JavaScriptCore 的目标文件），并输出一个包含你所做修改的新 `bun` 二进制文件。
 
+<a id="linked-libraries" />
+
 ## 链接的库
 
 Bun 静态链接以下库：
@@ -26,31 +28,35 @@ Bun 静态链接以下库：
 | 库                                                                                                                                              | 许可证                                                                                       |
 | ------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
 | [`boringssl`](https://boringssl.googlesource.com/boringssl/)                                                                                     | [多个许可证](https://boringssl.googlesource.com/boringssl/+/refs/heads/master/LICENSE) |
-| [`brotli`](https://github.com/google/brotli)                                                                                                     | MIT                                                                                          |
-| [`libarchive`](https://github.com/libarchive/libarchive)                                                                                         | [多个许可证](https://github.com/libarchive/libarchive/blob/master/COPYING)             |
+| [`brotli`](https://github.com/google/brotli)（未链接，Brotli 编解码器部分源于它） | MIT |
+| [`libarchive`](https://github.com/libarchive/libarchive)（未链接，`src/tar` 部分代码源于它） | [多种许可证](https://github.com/libarchive/libarchive/blob/master/COPYING) |
+| [`llhttp`](https://github.com/nodejs/llhttp)（未链接，`src/http1` 部分代码源于它） | MIT |
 | [`lol-html`](https://github.com/cloudflare/lol-html/tree/master/c-api)                                                                           | BSD 3-Clause                                                                                 |
-| [`ls-hpack`](https://github.com/litespeedtech/ls-hpack)                                                                                          | MIT（捆绑的 xxhash 采用 BSD 2-Clause 许可证）                                                         |
-| [`ls-qpack`](https://github.com/litespeedtech/ls-qpack)                                                                                          | MIT                                                                                          |
+| [`ls-hpack`](https://github.com/litespeedtech/ls-hpack)（未链接，`src/hpack` 部分代码源于它） | MIT |
+| [`ls-qpack`](https://github.com/litespeedtech/ls-qpack) | MIT（随附的 xxhash 为 BSD 2-Clause） |
 | [`lsquic`](https://github.com/litespeedtech/lsquic)                                                                                              | MIT（部分代码源自 Chromium proto-quic，采用 BSD 3-Clause 许可证）                                |
-| [`mimalloc`](https://github.com/microsoft/mimalloc)                                                                                              | MIT                                                                                          |
-| [`picohttp`](https://github.com/h2o/picohttp)                                                                                              | Perl 许可证或 MIT 许可证（双重许可）                                      |
-| [`zstd`](https://github.com/facebook/zstd)                                                                                                       | BSD 许可证或 GPLv2 许可证（双重许可）                                         |
+| [`mimalloc`](https://github.com/microsoft/mimalloc)（未链接，`src/malloc` 采用其接口，部分代码源于它） | MIT |
+| [`picohttpparser`](https://github.com/h2o/picohttpparser)（未链接，`src/http1` 部分代码源于它） | 可按 Perl License 或 MIT License 使用 |
+| [`rcedit`](https://github.com/electron/rcedit)（未链接，`src/sys` 的部分 Windows 代码源于它） | MIT |
+| [`zstd`](https://github.com/facebook/zstd)（未链接，`src/zstd` 部分代码源于它） | 可按 BSD License 或 GPLv2 使用 |
 | [`simdutf`](https://github.com/simdutf/simdutf)                                                                                                  | Apache 2.0                                                                                   |
 | [`tinycc`](https://github.com/tinycc/tinycc)                                                                                                     | LGPL v2.1                                                                                    |
 | [`uSockets`](https://github.com/uNetworking/uSockets)                                                                                            | Apache 2.0                                                                                   |
-| [`zlib-ng`](https://github.com/zlib-ng/zlib-ng)                                                                                                  | zlib                                                                                         |
-| [`c-ares`](https://github.com/c-ares/c-ares)                                                                                                     | MIT 许可                                                                                 |
-| [`libicu`](https://github.com/unicode-org/icu) 78                                                                                                | [ICU 许可证](https://github.com/unicode-org/icu/blob/main/icu4c/LICENSE)                    |
+| [`zlib-ng`](https://github.com/zlib-ng/zlib-ng)（未链接，`src/zlib` 部分代码源于它） | zlib |
+| [`c-ares`](https://github.com/c-ares/c-ares)（未链接，`src/dns` 部分代码源于它） | MIT |
+| [`libicu`](https://github.com/unicode-org/icu) 79（链接其数据，`src/icu` 的部分代码源自它） | [ICU 许可证](https://github.com/unicode-org/icu/blob/main/icu4c/LICENSE) |
 | [`libbase64`](https://github.com/aklomp/base64/blob/master/LICENSE)                                                                              | BSD 2-Clause                                                                                 |
-| [`libuv`](https://github.com/libuv/libuv)（在 Windows 上）                                                                                           | MIT                                                                                          |
-| [`libdeflate`](https://github.com/ebiggers/libdeflate)                                                                                           | MIT                                                                                          |
-| [`libjpeg-turbo`](https://github.com/libjpeg-turbo/libjpeg-turbo)                                                                                | BSD 3-Clause / IJG / zlib                                                                    |
-| [`libspng`](https://github.com/randy408/libspng)                                                                                                 | BSD 2-Clause（部分代码源自 libpng，采用 PNG Reference Library License v2）                |
-| [`libwebp`](https://github.com/webmproject/libwebp)                                                                                              | BSD 3-Clause                                                                                 |
+| [`libuv`](https://github.com/libuv/libuv)（未链接，`src/jsc/bindings/libuv` 包含其头文件，部分 Windows 代码源于它） | MIT |
+| [`libdeflate`](https://github.com/ebiggers/libdeflate)（未链接，`src/deflate`、`src/zlib/one_shot` 和校验和计算内核部分源于它） | MIT |
+| [`libjpeg-turbo`](https://github.com/libjpeg-turbo/libjpeg-turbo)（未链接，JPEG 编解码器部分源于它） | BSD 3-Clause / IJG / zlib（部分基于 Independent JPEG Group 的成果） |
+| [`libspng`](https://github.com/randy408/libspng)（未链接，`src/png` 部分代码源于它） | BSD 2-Clause（部分源自 libpng，采用 PNG Reference Library License v2） |
+| [`stb_image`](https://github.com/nothings/stb)（未链接，PNG 编解码器使用它的 Paeth 预测算法实现） | MIT 或公有领域 |
+| [`libwebp`](https://github.com/webmproject/libwebp)（未链接，`src/webp` 部分代码源于它） | BSD 3-Clause |
 | [`highway`](https://github.com/google/highway)                                                                                                   | Apache 2.0                                                                                   |
-| [`HdrHistogram_c`](https://github.com/HdrHistogram/HdrHistogram_c)                                                                               | 根据 CC0 1.0 或 BSD 2-Clause 许可证双重许可                                      |
+| [`HdrHistogram_c`](https://github.com/HdrHistogram/HdrHistogram_c) 的一部分，使用 Rust 重写 | CC0 1.0 或 BSD 2-Clause 双许可证 |
+| 移植到 `node:zlib` 的 [Node.js](https://github.com/nodejs/node) ZIP 类（`src/zip` 使用它们的错误消息） | MIT |
 | [`sqlite`](https://sqlite.org)（在 Linux 和 Windows 上）                                                                                            | [公共领域](https://sqlite.org/copyright.html)                                           |
-| [`uWebsockets`](https://github.com/jarred-sumner/uwebsockets) 的一个分支                                                                          | 采用 Apache 2.0 许可证                                                                          |
+| [`uWebsockets`](https://github.com/jarred-sumner/uwebsockets) 的派生版本（`src/http1` 和 `src/websocket` 的部分代码源于它） | Apache 2.0 |
 | [Tigerbeetle 的 IO 代码](https://github.com/tigerbeetle/tigerbeetle/blob/532c8b70b9142c17e07737ab6d3da68d7500cbca/src/io/windows.zig#L1) 的部分代码 | 采用 Apache 2.0 许可证                                                                          |
 
 ## Polyfill
@@ -82,6 +88,21 @@ Bun 静态链接以下库：
 | [`url`](https://npmjs.com/package/url)                                   | MIT     |
 | [`util`](https://npmjs.com/package/util)                                 | MIT     |
 | [`vm-browserify`](https://npmjs.com/package/vm-browserify)               | MIT     |
+
+<a id="type-declarations" />
+
+## 类型声明
+
+Bun 将下列软件包的类型声明嵌入可执行文件。`bun build --compile --aot` 会在未安装 `@types/bun` 的项目中读取它们。嵌入时会移除除版权声明外的注释。`@types/node` 和 `undici-types` 的 `LICENSE` 文件与这些类型声明一起嵌入。
+
+| 软件包                                                                  | 许可证 |
+| ----------------------------------------------------------------------------------------- | ---------- |
+| [`@types/node`](https://npmjs.com/package/@types/node) | MIT |
+| [`undici-types`](https://npmjs.com/package/undici-types) | MIT |
+| `bun-types` 中包含的 [`expect-type`](https://npmjs.com/package/expect-type) | Apache 2.0 |
+| `bun-types` 所包含、来自 [`jest-mock`](https://npmjs.com/package/jest-mock) 的类型 | MIT |
+
+<a id="additional-credits" />
 
 ## 额外鸣谢
 
